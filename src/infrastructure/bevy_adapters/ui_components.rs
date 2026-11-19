@@ -51,6 +51,18 @@ pub struct UiPointerState {
     pub is_over_ui: bool,
 }
 
+/// A tap resolved by the touch layer, in logical screen pixels.
+///
+/// Touch input cannot reuse the desktop mouse path by moving the window cursor:
+/// `ui_focus_system` treats any non-`None` `Window` cursor as authoritative and
+/// then stops looking at `Touches`, which leaves every on-screen button
+/// unresponsive for the rest of the session (bevyengine/bevy#2333). Producers
+/// publish a position here instead; the selection raycast consumes it.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct TapSelectionRequest {
+    pub position: Vec2,
+}
+
 // Notification types for user feedback
 #[derive(Clone, Debug)]
 pub enum NotificationType {

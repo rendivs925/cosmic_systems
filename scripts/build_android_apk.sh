@@ -107,15 +107,18 @@ cp "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarc
 echo "==> Writing android/local.properties"
 printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > android/local.properties
 
-echo "==> Assembling $VARIANT APK"
-(cd android && "$GRADLE_BIN" --no-daemon \
-    -Pandroid.aapt2FromMavenOverride="$AAPT2_OVERRIDE" \
-    "$GRADLE_TASK")
-
+# AGP reuses the previous output file when packaging; removing it first avoids
+# a stale tail being left behind by an interrupted or re-run packaging step.
 if [ "$VARIANT" = debug ]; then
     APK=android/app/build/outputs/apk/debug/app-debug.apk
 else
     APK=android/app/build/outputs/apk/release/app-release-unsigned.apk
 fi
+rm -f "$APK"
+
+echo "==> Assembling $VARIANT APK"
+(cd android && "$GRADLE_BIN" --no-daemon \
+    -Pandroid.aapt2FromMavenOverride="$AAPT2_OVERRIDE" \
+    "$GRADLE_TASK")
 
 echo "==> APK: $APK ($(du -h "$APK" | cut -f1))"

@@ -46,7 +46,8 @@ pub fn main() {
     let mut options = LaunchOptions::solar();
     options.mode = mode;
     let mut app = build_app(options);
-    presentation::install(&mut app);
+    // `build_app` already installs the Android presentation systems; installing
+    // them here again would run every touch system twice per frame.
     // Disable control panel on Android - use touch camera instead
     // controls::install(&mut app, mode);
     diagnostics::log("entry: app built, entering event loop");

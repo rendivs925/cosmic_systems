@@ -24,7 +24,68 @@ struct TouchState {
 
 /// Register the Android-only presentation systems.
 pub fn install(app: &mut App) {
-    app.add_systems(Update, touch_camera_controls);
+    app.add_systems(Update, (touch_camera_controls, log_touch_state));
+}
+
+/// Record touch and focus state on every press and release.
+///
+/// UI focus is the only path from a tap to a button, and it silently prefers
+/// `Window`'s cursor over `Touches` whenever a cursor is set. One line per tap
+/// keeps a dead UI diagnosable from the startup log alone.
+fn log_touch_state(
+    touches: Res<Touches>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    interactions: Query<&Interaction>,
+    nodes: Query<(
+        &ComputedNode,
+        &UiGlobalTransform,
+        Option<&bevy::ui::ComputedUiTargetCamera>,
+    )>,
+    ui_scale: Res<bevy::ui::UiScale>,
+    ui_stack: Res<bevy::ui::UiStack>,
+) {
+    let down = touches.iter_just_pressed().count();
+    let up = touches.iter_just_released().count();
+    if down == 0 && up == 0 {
+        return;
+    }
+
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let scale_factor = window.scale_factor();
+    let cursor = window.physical_cursor_position();
+    let first = touches.iter().next().map(|touch| touch.position());
+    let physical = first.map(|position| position * scale_factor);
+
+    // What `ui_focus_system` should consider hovered at the touch point, and
+    // how many nodes even carry the camera link it requires.
+    let mut hits = 0;
+    let mut targeted = 0;
+    for (node, transform, target) in &nodes {
+        if target.is_some() {
+            targeted += 1;
+        }
+        if let Some(point) = physical {
+            if node.contains_point(*transform, point) {
+                hits += 1;
+            }
+        }
+    }
+    let interactive = interactions.iter().count();
+    let pressed = interactions
+        .iter()
+        .filter(|interaction| **interaction == Interaction::Pressed)
+        .count();
+
+    crate::android::diagnostics::log(&format!(
+        "touch: down={down} up={up} first={first:?} scale={scale_factor} win={:?} \
+         cursor={cursor:?} ui_scale={} stack={} hits={hits} interactive={interactive} \
+         targeted={targeted} pressed={pressed}",
+        window.physical_size(),
+        ui_scale.0,
+        ui_stack.uinodes.len()
+    ));
 }
 
 /// One-finger drag looks/orbits; two-finger pinch zooms (or dollies in free

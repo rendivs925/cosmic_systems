@@ -17,6 +17,7 @@ use crate::android::diagnostics;
 use crate::android::theme::*;
 use crate::application::modes::Mode;
 use crate::infrastructure::bevy_adapters::input_systems::handle_mouse_planet_selection;
+use crate::infrastructure::bevy_adapters::ui_components::TapSelectionRequest;
 
 /// Height of the on-screen panel in logical pixels, measured after layout so
 /// camera drags can be excluded precisely instead of using a fixed fraction.
@@ -235,15 +236,18 @@ fn measure_panel(
     }
 }
 
-/// A short touch that starts above the control panel selects the body under it,
-/// reusing the desktop mouse-selection raycast by synthesising one click.
+/// A short touch that starts above the control panel selects the body under it.
+///
+/// The position is published as a [`TapSelectionRequest`] instead of being
+/// pushed into `Window`'s cursor: `ui_focus_system` gives the cursor priority
+/// over `Touches`, so writing it would disable every UI button from then on.
 fn tap_select(
     touches: Res<Touches>,
     extent: Res<ControlPanelExtent>,
-    mut windows: Query<&mut Window>,
-    mut mouse: ResMut<ButtonInput<MouseButton>>,
+    windows: Query<&Window>,
+    mut requests: MessageWriter<TapSelectionRequest>,
 ) {
-    let Ok(mut window) = windows.single_mut() else {
+    let Ok(window) = windows.single() else {
         return;
     };
     let panel_top = if extent.0 > 0.0 {
@@ -256,9 +260,8 @@ fn tap_select(
         if travel > 24.0 || touch.start_position().y > panel_top {
             continue;
         }
-        window.set_cursor_position(Some(touch.position()));
-        // just_pressed is visible to consumers for this frame even after release.
-        mouse.press(MouseButton::Left);
-        mouse.release(MouseButton::Left);
+        requests.write(TapSelectionRequest {
+            position: touch.position(),
+        });
     }
 }

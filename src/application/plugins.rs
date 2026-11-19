@@ -192,8 +192,8 @@ use crate::infrastructure::bevy_adapters::terrain::streaming::{
     share_elevation_tile_source, TerrainStreamingResource,
 };
 use crate::infrastructure::bevy_adapters::ui_components::{
-    CameraInputState, NotificationQueue, ScreenshotState, SelectedPlanet, UiPointerState,
-    VideoRecordingState, ZenMode,
+    CameraInputState, NotificationQueue, ScreenshotState, SelectedPlanet, TapSelectionRequest,
+    UiPointerState, VideoRecordingState, ZenMode,
 };
 use crate::presentation::ui::*;
 use crate::presentation::ui_setup::setup_ui;
@@ -254,6 +254,10 @@ impl Plugin for SharedSimulationPlugin {
         app.insert_resource(performance_config);
         app.init_resource::<PerformanceMetricsReporter>();
         app.insert_resource(UiPointerState::default());
+        // Touch taps reach the selection raycast through this message rather
+        // than through `Window`'s cursor, which `ui_focus_system` treats as
+        // authoritative once set (bevyengine/bevy#2333).
+        app.add_message::<TapSelectionRequest>();
         app.insert_resource(CameraInputState::default());
         app.insert_resource(ZenMode::default());
         app.insert_resource(UiIdleState::default());

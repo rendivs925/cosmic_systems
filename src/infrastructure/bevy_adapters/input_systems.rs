@@ -83,6 +83,7 @@ pub fn handle_planet_selection(
 )]
 pub fn handle_mouse_planet_selection(
     mouse_buttons: Res<ButtonInput<MouseButton>>,
+    mut tap_requests: MessageReader<TapSelectionRequest>,
     camera_query: Query<(&Camera, &Transform), Or<(With<CameraController>, With<CraftCameraTag>)>>,
     windows: Query<&Window>,
     solar_params: Res<SolarSystemParameters>,
@@ -92,11 +93,13 @@ pub fn handle_mouse_planet_selection(
     mut craft_target: Option<ResMut<CraftTravelTarget>>,
     mut selectable_query: Query<(Entity, &mut Selectable, &PlanetComponent, &SolarMapPosition)>,
 ) {
-    // Only handle left mouse button clicks
-    if !mouse_buttons.just_pressed(MouseButton::Left) {
-        return;
-    }
-    if ui_state.is_over_ui {
+    // Touch devices have no cursor; the tap layer reports the position directly.
+    let tap_position = tap_requests.read().last().map(|request| request.position);
+
+    // Desktop path: a left click while the pointer is not over the UI.
+    if tap_position.is_none()
+        && (!mouse_buttons.just_pressed(MouseButton::Left) || ui_state.is_over_ui)
+    {
         return;
     }
 
@@ -108,7 +111,7 @@ pub fn handle_mouse_planet_selection(
         Ok(window) => window,
         Err(_) => return,
     };
-    let cursor_pos = match window.cursor_position() {
+    let cursor_pos = match tap_position.or_else(|| window.cursor_position()) {
         Some(pos) => pos,
         None => return,
     };
