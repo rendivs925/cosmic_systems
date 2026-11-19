@@ -127,6 +127,18 @@ Accept the licenses once if Gradle reports they are missing:
 yes | "$SDK/cmdline-tools/bin/sdkmanager" --sdk_root="$SDK" --licenses
 ```
 
+### Kotlin stdlib alignment
+
+`games-activity:4.4.0` depends on `kotlin-stdlib:1.8.22`, while
+`kotlinx-coroutines-core-jvm:1.6.4` (pulled in by AppCompat) depends on
+`kotlin-stdlib-jdk8:1.6.21`, which in turn depends on
+`kotlin-stdlib-jdk7:1.6.21`. Since Kotlin 1.8 the `-jdk7`/`-jdk8` artifacts are
+empty shims merged into `kotlin-stdlib`, but the 1.6.21 jars still contain the
+same classes, so `d8` fails with *Duplicate class
+kotlin.internal.jdk7.JDK7PlatformImplementations*. `android/app/build.gradle`
+therefore imports `org.jetbrains.kotlin:kotlin-bom:1.8.22`, which aligns every
+Kotlin stdlib artifact to the version `games-activity` already needs.
+
 ### NDK shell wrappers
 
 The repacked NDK ships shell wrappers with a `/usr/bin/env bash` shebang, which

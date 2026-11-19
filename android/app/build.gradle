@@ -66,4 +66,11 @@ dependencies {
     // Must match android-activity 0.6.1 exactly; the native glue is compiled
     // against this release's GameActivity ABI.
     implementation 'androidx.games:games-activity:4.4.0'
+
+    // kotlinx-coroutines (via AppCompat) requests kotlin-stdlib-jdk8 1.6.21,
+    // while games-activity requests kotlin-stdlib 1.8.22. Since Kotlin 1.8 the
+    // jdk7/jdk8 artifacts are empty shims merged into kotlin-stdlib, but the
+    // old versions still ship the same classes, so d8 rejects the duplicate
+    // classes. The BOM aligns every Kotlin stdlib artifact to one version.
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
 }
