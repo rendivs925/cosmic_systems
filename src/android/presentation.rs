@@ -199,7 +199,9 @@ fn is_touch_over_ui_element(
     physical: Vec2,
     ui_interactions: &Query<(&Interaction, &UiGlobalTransform, &ComputedNode)>,
 ) -> bool {
-    ui_interactions.iter().any(|(interaction, transform, node)| {
-        *interaction == Interaction::Pressed && node.contains_point(*transform, physical)
-    })
+    ui_interactions
+        .iter()
+        .any(|(interaction, transform, node)| {
+            *interaction == Interaction::Pressed && node.contains_point(*transform, physical)
+        })
 }

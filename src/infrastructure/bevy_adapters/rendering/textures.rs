@@ -236,11 +236,11 @@ pub fn asset_exists(path: &str) -> bool {
 
     #[cfg(target_os = "android")]
     {
-        // On Android, assets are bundled in the APK and accessed through Bevy's
-        // asset system. We can't check the filesystem, so we trust that configured
-        // texture paths exist. Bevy's AssetServer will handle missing assets gracefully.
-        let _ = path;
-        true
+        // The APK's asset tree cannot be probed from the filesystem. `build.rs`
+        // records every packaged texture, so the check stays truthful: optional
+        // layers whose image is not shipped (Titan's clouds today) are skipped
+        // exactly as they are on desktop instead of binding a failed handle.
+        crate::generated_assets::PRELOAD_TEXTURES.contains(&path)
     }
 
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]

@@ -16,12 +16,28 @@ use crate::presentation::ui_helpers::*;
 pub(crate) fn update_ui_idle(
     mut cursor_moved: MessageReader<CursorMoved>,
     mut mouse_motion: MessageReader<MouseMotion>,
+    touches: Res<Touches>,
     mut idle_state: ResMut<UiIdleState>,
     time: Res<Time>,
 ) {
-    if cursor_moved.read().next().is_some() || mouse_motion.read().next().is_some() {
+    let pointer_activity =
+        cursor_moved.read().next().is_some() || mouse_motion.read().next().is_some();
+    // Touch devices have no cursor. Without counting taps as activity the UI
+    // hides three seconds after launch and never comes back.
+    if pointer_activity || touches.iter().next().is_some() {
         idle_state.last_activity = time.elapsed_secs();
     }
+}
+
+/// Record a UI press.
+///
+/// Android cannot read logcat from Termux, so presses go to the startup log;
+/// desktop keeps them at debug level. Only called on `Pressed`, never per frame.
+fn log_ui(message: &str) {
+    #[cfg(target_os = "android")]
+    crate::android::diagnostics::log(message);
+    #[cfg(not(target_os = "android"))]
+    debug!("{message}");
 }
 
 #[expect(
@@ -32,6 +48,7 @@ pub(crate) fn handle_nav_interactions(
     interactions: Query<(&Interaction, &NavButton), Changed<Interaction>>,
     menu_interactions: Query<(&Interaction, &MenuButton), Changed<Interaction>>,
     info_card_interactions: Query<&Interaction, (Changed<Interaction>, With<InfoCardToggleButton>)>,
+    backdrop_interactions: Query<&Interaction, (Changed<Interaction>, With<SelectorBackdrop>)>,
     mut selected_planet: ResMut<SelectedPlanet>,
     mut selectable_query: Query<(Entity, &mut Selectable)>,
     mut solar_params: ResMut<SolarSystemParameters>,
@@ -45,9 +62,11 @@ pub(crate) fn handle_nav_interactions(
         match button.action {
             MenuAction::Explore => {
                 menu_state.selector_open = !menu_state.selector_open;
+                log_ui(&format!("ui: explore open={}", menu_state.selector_open));
             }
             MenuAction::Orbits => {
                 solar_params.show_orbits = !solar_params.show_orbits;
+                log_ui(&format!("ui: orbits on={}", solar_params.show_orbits));
             }
         }
     }
@@ -55,6 +74,16 @@ pub(crate) fn handle_nav_interactions(
     for interaction in info_card_interactions.iter() {
         if *interaction == Interaction::Pressed {
             menu_state.info_card_open = !menu_state.info_card_open;
+            log_ui(&format!("ui: info open={}", menu_state.info_card_open));
+        }
+    }
+
+    // A tap on the dimmed area around the body list dismisses it. Without this
+    // the full-screen overlay has no exit on a touch device except reselecting.
+    for interaction in backdrop_interactions.iter() {
+        if *interaction == Interaction::Pressed && menu_state.selector_open {
+            menu_state.selector_open = false;
+            log_ui("ui: backdrop closed selector");
         }
     }
 
@@ -75,6 +104,7 @@ pub(crate) fn handle_nav_interactions(
             target.entity = target_entity;
             target.name = target_entity.map(|_| button.name.clone());
         }
+        log_ui(&format!("ui: nav select={}", button.name));
 
         // Only update selection if it's different (idempotent)
         if selected_planet.entity != target_entity {

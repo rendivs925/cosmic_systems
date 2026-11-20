@@ -305,6 +305,33 @@ am start -n com.rendivs925.cosmicsystems/.MainActivity --es mode rocket
 am start -n com.rendivs925.cosmicsystems/.MainActivity --es mode craft
 ```
 
+### Overlay stacking
+
+Every top-level panel (`navbar`, body selector, info card, info toggle,
+notifications) is its own UI **root**, and `ZIndex` only orders *siblings* inside
+one hierarchy. Cross-root ordering therefore needs `GlobalZIndex`:
+
+| Root | `GlobalZIndex` |
+| --- | --- |
+| body selector backdrop | 10 |
+| navigation bar | 11 |
+| info card | 15 |
+| info toggle | 20 |
+| notifications | 30 |
+
+Without this the selector backdrop sat above the navigation bar, so "Explore"
+could not be tapped a second time and the modal could not be dismissed; the same
+ambiguity could put the info card above its own toggle. The backdrop now also
+carries `Interaction`, so tapping outside the body list closes it, while the
+panel itself absorbs taps on the gaps between buttons.
+
+### Texture availability
+
+`asset_exists` cannot stat the APK, so on Android it consults `PRELOAD_TEXTURES`
+(the list `build.rs` generates from `assets/textures`). Optional layers whose
+image is not shipped — Titan has no `clouds.png` — are skipped exactly as on
+desktop instead of binding a handle that will never load.
+
 ## Mobile UI system
 
 `src/android/theme.rs` is the single source for the mobile interface:

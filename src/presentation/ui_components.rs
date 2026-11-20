@@ -41,6 +41,14 @@ pub enum MenuAction {
 #[derive(Component)]
 pub(crate) struct SelectorPanelRoot;
 
+/// The dimmed full-screen area behind the body selector.
+///
+/// It carries `Interaction` so a tap outside the list dismisses the selector:
+/// without it the overlay is an unresponsive shield that also covers the
+/// navigation bar, leaving no way out on a touch device.
+#[derive(Component)]
+pub(crate) struct SelectorBackdrop;
+
 #[derive(Resource, Default)]
 pub(crate) struct UiMenuState {
     pub selector_open: bool,
