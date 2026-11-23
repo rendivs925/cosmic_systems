@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 
+use crate::infrastructure::bevy_adapters::ui_components::VideoRecordingState;
 use crate::presentation::ui_components::*;
 use crate::presentation::ui_helpers::*;
 
@@ -18,9 +19,7 @@ pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
     }
 
     commands.insert_resource(UiMenuState::default());
-    commands.insert_resource(
-        crate::infrastructure::bevy_adapters::ui_components::VideoRecordingState::default(),
-    );
+    commands.insert_resource(VideoRecordingState::default());
 
     let navbar = commands
         .spawn((

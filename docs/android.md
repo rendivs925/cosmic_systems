@@ -54,6 +54,12 @@ graph is not invalidated:
 android_cargo check --target aarch64-linux-android --lib
 ```
 
+Always go through `android_cargo`, never a bare `cargo check`. Cargo hashes the
+effective rustflags into every unit, including the build-script and proc-macro
+units that both `check` and `build` share; a single plain `cargo check` on this
+target re-fingerprints the graph and turns the next APK build into a full
+~30 minute rebuild of all 124 crates.
+
 ## Termux toolchain
 
 ```sh
@@ -96,6 +102,13 @@ export ANDROID_SDK_HOME="$HOME"
 export HOST=linux
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
+
+Termux itself pre-exports `ANDROID_SDK_ROOT`/`ANDROID_HOME` for the platform's
+read-only `/opt/android-sdk`, which has no `build-tools` and no NDK. Rather than
+trusting whatever a shell inherits, `scripts/android_env.sh` validates both
+roots (a `build-tools` + `platforms` directory for the SDK, a host `clang` for
+the NDK) and falls back to the repacked on-device toolchains when the inherited
+value is unusable.
 
 ### SDK packages
 
@@ -355,6 +368,27 @@ rotation reflows the UI instead of recreating (and restarting) the simulation.
 The loading screen has a branded wordmark, animated pulse indicator, and
 cycling contextual tips. On completion it fades out smoothly (0.45 s) into the
 scene.
+
+### Per-frame UI cost
+
+The presentation UI runs every frame on a device with far less CPU headroom than
+a desktop, so each update system only writes what actually changed:
+
+- `update_navbar` compares before assigning. Assigning through `Mut` marks the
+  component changed, which re-runs taffy layout and text shaping for that node;
+  rewriting ~40 body buttons every frame re-laid out the whole bar for nothing.
+- `update_info_card` rebuilds its three `Text` nodes only when the visible
+  selection changes, instead of re-shaping the full body text sixty times a
+  second.
+- `update_notifications_ui` rebuilds the toast entities only when the visible
+  set changes (compared by spawn time, message length and kind) rather than
+  despawning and respawning every toast each frame.
+- `update_ui_hover_state` writes `UiPointerState` only on a transition, so a
+  stationary pointer does not wake every reader.
+
+Both simulation modes register the same UI update set. `update_notifications_ui`
+in particular is not solar-only: the shared screenshot and performance systems
+queue toasts in every mode, so rocket mode must drain them too.
 
 ## Current status
 

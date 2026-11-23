@@ -821,7 +821,16 @@ impl Plugin for RocketModePlugin {
         );
         app.add_systems(
             Update,
-            (handle_nav_interactions, update_navbar, update_info_card),
+            (
+                handle_nav_interactions,
+                update_ui_idle,
+                update_navbar,
+                update_info_card,
+                // Shared screenshot/performance systems queue notifications in
+                // every mode, so rocket mode must drain and render them too;
+                // otherwise an F12 press would sit in the queue forever.
+                update_notifications_ui,
+            ),
         );
 
         // Flight recorder input (runs in Update).

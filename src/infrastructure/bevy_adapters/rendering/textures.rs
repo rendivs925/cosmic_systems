@@ -3,6 +3,9 @@ use std::f32::consts::TAU;
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use std::path::Path;
 
+#[cfg(target_os = "android")]
+use crate::generated_assets::PRELOAD_TEXTURES;
+
 pub struct PlanetTextureSet {
     pub albedo: Option<&'static str>,
     pub emissive: Option<&'static str>,
@@ -240,7 +243,7 @@ pub fn asset_exists(path: &str) -> bool {
         // records every packaged texture, so the check stays truthful: optional
         // layers whose image is not shipped (Titan's clouds today) are skipped
         // exactly as they are on desktop instead of binding a failed handle.
-        crate::generated_assets::PRELOAD_TEXTURES.contains(&path)
+        PRELOAD_TEXTURES.contains(&path)
     }
 
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]

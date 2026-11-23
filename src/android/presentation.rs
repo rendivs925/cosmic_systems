@@ -11,9 +11,11 @@
 
 use bevy::math::Dir3;
 use bevy::prelude::*;
-use bevy::ui::UiGlobalTransform;
+use bevy::ui::{UiGlobalTransform, UiStack};
 use bevy::window::PrimaryWindow;
 
+use crate::android::diagnostics;
+use crate::infrastructure::bevy_adapters::camera_systems::apply_camera_transform;
 use crate::infrastructure::bevy_adapters::entity_components::{CameraController, CameraMode};
 
 #[derive(Default)]
@@ -24,7 +26,14 @@ struct TouchState {
 
 /// Register the Android-only presentation systems.
 pub fn install(app: &mut App) {
-    app.add_systems(Update, (touch_camera_controls, log_touch_state));
+    // Touch writes `CameraController.orbit_angle`/`orbit_distance`, which
+    // `apply_camera_transform` turns into a `Transform` later in the same
+    // schedule. Ordering it explicitly keeps a drag responsive instead of
+    // depending on system registration order.
+    app.add_systems(
+        Update,
+        (touch_camera_controls, log_touch_state).before(apply_camera_transform),
+    );
 }
 
 /// Record touch and focus state on every press and release.
@@ -39,10 +48,10 @@ fn log_touch_state(
     nodes: Query<(
         &ComputedNode,
         &UiGlobalTransform,
-        Option<&bevy::ui::ComputedUiTargetCamera>,
+        Option<&ComputedUiTargetCamera>,
     )>,
-    ui_scale: Res<bevy::ui::UiScale>,
-    ui_stack: Res<bevy::ui::UiStack>,
+    ui_scale: Res<UiScale>,
+    ui_stack: Res<UiStack>,
 ) {
     let down = touches.iter_just_pressed().count();
     let up = touches.iter_just_released().count();
@@ -78,7 +87,7 @@ fn log_touch_state(
         .filter(|interaction| **interaction == Interaction::Pressed)
         .count();
 
-    crate::android::diagnostics::log(&format!(
+    diagnostics::log(&format!(
         "touch: down={down} up={up} first={first:?} scale={scale_factor} win={:?} \
          cursor={cursor:?} ui_scale={} stack={} hits={hits} interactive={interactive} \
          targeted={targeted} pressed={pressed}",

@@ -3,7 +3,7 @@ use bevy::prelude::*;
 use crate::domain::services::vacuum_physics;
 use crate::infrastructure::bevy_adapters::craft::components::{CraftComponent, CraftControlState};
 use crate::presentation::education_state::{EducationState, JournalCategory, JournalDatabase};
-use crate::presentation::markdown_renderer::{parse_markdown, spawn_markdown_blocks};
+use crate::presentation::markdown_renderer::{parse_markdown, spawn_markdown_blocks, MdBlock};
 
 #[derive(Component)]
 pub struct EducationPanelRoot;
@@ -230,7 +230,7 @@ fn build_entry_markdown(journal: &JournalDatabase, index: usize) -> String {
 fn replace_wrapper(
     container: Entity,
     marker: impl Component,
-    blocks: &[crate::presentation::markdown_renderer::MdBlock],
+    blocks: &[MdBlock],
     commands: &mut Commands,
     children_query: &Query<&Children>,
 ) {

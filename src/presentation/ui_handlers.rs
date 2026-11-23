@@ -3,12 +3,15 @@ use bevy::prelude::*;
 #[cfg(not(target_os = "android"))]
 use bevy::window::{CursorIcon, SystemCursorIcon};
 
+#[cfg(target_os = "android")]
+use crate::android::diagnostics;
 use crate::domain::value_objects::solar_system_params::SolarSystemParameters;
 use crate::infrastructure::bevy_adapters::craft::components::CraftTravelTarget;
 use crate::infrastructure::bevy_adapters::entity_components::{PlanetComponent, Selectable};
 use crate::infrastructure::bevy_adapters::performance_components::PerformanceStats;
 use crate::infrastructure::bevy_adapters::ui_components::{
-    NotificationQueue, ScreenshotState, SelectedPlanet, UiPointerState, ZenMode,
+    NotificationQueue, NotificationType, SelectedPlanet, UiPointerState, VideoRecordingState,
+    ZenMode,
 };
 use crate::presentation::ui_components::*;
 use crate::presentation::ui_helpers::*;
@@ -35,7 +38,7 @@ pub(crate) fn update_ui_idle(
 /// desktop keeps them at debug level. Only called on `Pressed`, never per frame.
 fn log_ui(message: &str) {
     #[cfg(target_os = "android")]
-    crate::android::diagnostics::log(message);
+    diagnostics::log(message);
     #[cfg(not(target_os = "android"))]
     debug!("{message}");
 }
@@ -131,9 +134,7 @@ pub(crate) fn update_navbar(
     selected_planet: Res<SelectedPlanet>,
     solar_params: Res<SolarSystemParameters>,
     performance_stats: Res<PerformanceStats>,
-    _screenshot_state: Res<ScreenshotState>,
-    video_state: Res<crate::infrastructure::bevy_adapters::ui_components::VideoRecordingState>,
-    _notifications: Res<NotificationQueue>,
+    video_state: Res<VideoRecordingState>,
     zen_mode: Res<ZenMode>,
     idle_state: Res<UiIdleState>,
     menu_state: Res<UiMenuState>,
@@ -171,46 +172,52 @@ pub(crate) fn update_navbar(
     *last_update = current_time;
 
     let selected_name = selected_planet.name.as_deref();
-    let _active_parent = selected_name.map(|name| {
-        if is_primary_body(name) {
-            name
-        } else {
-            get_parent_body(name)
-        }
-    });
-
     let show_selector = menu_state.selector_open;
 
-    // No longer need moon visibility logic - all bodies shown in unified list
-
+    // Every write below is guarded by a comparison. Assigning through `Mut`
+    // marks the component changed, which re-runs layout and text shaping for
+    // that node, so an unguarded per-frame rewrite of ~40 buttons would redo
+    // the whole bar's layout sixty times a second for no visual change.
     if let Ok(mut style) = queries.p3().single_mut() {
-        style.display = if show_selector && !hide_ui {
+        let display = if show_selector && !hide_ui {
             Display::Flex
         } else {
             Display::None
         };
+        if style.display != display {
+            style.display = display;
+        }
     }
 
     for (button, mut style, mut background, mut border) in queries.p0().iter_mut() {
         let is_selected = selected_name == Some(button.name.as_str());
+
+        // No longer need moon visibility logic - all bodies shown in unified list
+        let display = if hide_ui || !show_selector {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        if style.display != display {
+            style.display = display;
+        }
+
         if hide_ui {
-            style.display = Display::None;
             continue;
         }
-        // Unified celestial body list - show all when selector is open
-        let show_button = show_selector;
 
-        style.display = if show_button {
-            Display::Flex
-        } else {
-            Display::None
-        };
+        let background_color = nav_button_color(is_selected);
+        if background.0 != background_color {
+            background.0 = background_color;
+        }
 
-        *background = BackgroundColor(nav_button_color(is_selected));
-        border.top = nav_button_border_color(is_selected);
-        border.right = nav_button_border_color(is_selected);
-        border.bottom = nav_button_border_color(is_selected);
-        border.left = nav_button_border_color(is_selected);
+        let stroke = nav_button_border_color(is_selected);
+        if border.top != stroke {
+            border.top = stroke;
+            border.right = stroke;
+            border.bottom = stroke;
+            border.left = stroke;
+        }
     }
 
     for (button, mut style, mut background, mut border) in queries.p1().iter_mut() {
@@ -218,30 +225,43 @@ pub(crate) fn update_navbar(
             MenuAction::Orbits => solar_params.show_orbits,
             MenuAction::Explore => menu_state.selector_open,
         };
-        if hide_ui {
-            style.display = Display::None;
-            *background = BackgroundColor(Color::NONE);
-            border.top = Color::NONE;
-            border.right = Color::NONE;
-            border.bottom = Color::NONE;
-            border.left = Color::NONE;
-            continue;
+
+        let display = if hide_ui {
+            Display::None
+        } else {
+            Display::Flex
+        };
+        if style.display != display {
+            style.display = display;
         }
-        style.display = Display::Flex;
-        let (bg, stroke) = menu_button_colors(button.primary, active);
-        *background = BackgroundColor(bg);
-        border.top = stroke;
-        border.right = stroke;
-        border.bottom = stroke;
-        border.left = stroke;
+
+        let (background_color, stroke) = if hide_ui {
+            (Color::NONE, Color::NONE)
+        } else {
+            menu_button_colors(button.primary, active)
+        };
+        if background.0 != background_color {
+            background.0 = background_color;
+        }
+        if border.top != stroke {
+            border.top = stroke;
+            border.right = stroke;
+            border.bottom = stroke;
+            border.left = stroke;
+        }
     }
 
     if let Ok(mut text) = queries.p2().single_mut() {
-        let display_fps = performance_stats.fps_display;
-        if hide_ui {
-            *text = Text::new("");
+        // Formatting allocates, so only rebuild the label when the rounded
+        // value changes; the smoothed FPS moves every frame but displays as an
+        // integer.
+        let label = if hide_ui {
+            String::new()
         } else {
-            *text = Text::new(format!("fps {:.0}", display_fps));
+            format!("fps {:.0}", performance_stats.fps_display)
+        };
+        if text.0 != label {
+            *text = Text::new(label);
         }
     }
 }
@@ -261,27 +281,38 @@ pub(crate) fn update_info_card(
         Query<&mut Text, With<InfoCardSubtitle>>,
         Query<&mut Text, With<InfoCardBody>>,
     )>,
+    mut rendered: Local<Option<(Option<Entity>, bool)>>,
 ) {
+    // The card's content is a pure function of the selected body, so rebuilding
+    // it every frame (three `Text` allocations plus full glyph shaping) is pure
+    // waste on a phone. Rebuild only when the visible selection changes.
+    let visible =
+        !zen_mode.enabled && menu_state.info_card_open && selected_planet.entity.is_some();
+    let key = (selected_planet.entity.filter(|_| visible), visible);
+    if *rendered == Some(key) {
+        return;
+    }
+
     let Ok(mut root_style) = root_query.single_mut() else {
         return;
     };
 
-    if zen_mode.enabled || !menu_state.info_card_open {
-        root_style.display = Display::None;
+    let planet = selected_planet
+        .entity
+        .filter(|_| visible)
+        .and_then(|entity| planet_query.get(entity).ok());
+    let Some(planet) = planet else {
+        *rendered = Some((None, false));
+        if root_style.display != Display::None {
+            root_style.display = Display::None;
+        }
         return;
     };
 
-    let Some(entity) = selected_planet.entity else {
-        root_style.display = Display::None;
-        return;
-    };
-
-    let Ok(planet) = planet_query.get(entity) else {
-        root_style.display = Display::None;
-        return;
-    };
-
-    root_style.display = Display::Flex;
+    if root_style.display != Display::Flex {
+        root_style.display = Display::Flex;
+    }
+    *rendered = Some(key);
 
     if let Ok(mut title) = text_queries.p0().single_mut() {
         *title = Text::new(planet.domain_planet.name.clone());
@@ -302,8 +333,9 @@ pub(crate) fn update_notifications_ui(
     roots: Res<UiRoots>,
     children_query: Query<&Children>,
     time: Res<Time>,
-    video_state: Res<crate::infrastructure::bevy_adapters::ui_components::VideoRecordingState>,
+    video_state: Res<VideoRecordingState>,
     mut last_update: Local<f32>,
+    mut rendered: Local<Option<Vec<(u32, usize, u8)>>>,
 ) {
     let current_time = time.elapsed_secs();
 
@@ -315,9 +347,17 @@ pub(crate) fn update_notifications_ui(
     }
     *last_update = current_time;
 
-    notifications
+    // `ResMut` marks the resource changed as soon as it is dereferenced mutably,
+    // so only expire entries when one has actually expired.
+    if notifications
         .notifications
-        .retain(|n| current_time - n.created_at < n.duration);
+        .iter()
+        .any(|n| current_time - n.created_at >= n.duration)
+    {
+        notifications
+            .notifications
+            .retain(|n| current_time - n.created_at < n.duration);
+    }
 
     // Keep only the most recent few notifications to avoid stacking long lists
     const MAX_NOTIFICATIONS: usize = 3;
@@ -325,6 +365,39 @@ pub(crate) fn update_notifications_ui(
         let excess = notifications.notifications.len() - MAX_NOTIFICATIONS;
         notifications.notifications.drain(0..excess);
     }
+
+    // Despawning and respawning every toast each frame re-shapes its glyphs and
+    // queues a fresh entity per message. Rebuild only when the visible set
+    // changes: the signature is the list of (spawn time, message length, kind).
+    let unchanged = rendered.as_ref().is_some_and(|previous| {
+        previous.len() == notifications.notifications.len()
+            && previous.iter().zip(notifications.notifications.iter()).all(
+                |(cached, notification)| {
+                    *cached
+                        == (
+                            notification.created_at.to_bits(),
+                            notification.message.len(),
+                            notification_kind(&notification.notification_type),
+                        )
+                },
+            )
+    });
+    if unchanged {
+        return;
+    }
+    *rendered = Some(
+        notifications
+            .notifications
+            .iter()
+            .map(|notification| {
+                (
+                    notification.created_at.to_bits(),
+                    notification.message.len(),
+                    notification_kind(&notification.notification_type),
+                )
+            })
+            .collect(),
+    );
 
     // Clear any existing notification UI elements before spawning new ones
     if let Ok(children) = children_query.get(roots.notifications) {
@@ -359,13 +432,28 @@ pub(crate) fn update_notifications_ui(
         });
 }
 
+/// Compact tag for the notification signature above.
+fn notification_kind(kind: &NotificationType) -> u8 {
+    match kind {
+        NotificationType::Success => 0,
+        NotificationType::Error => 1,
+        NotificationType::Info => 2,
+        NotificationType::Warning => 3,
+    }
+}
+
 pub(crate) fn update_ui_hover_state(
     mut ui_state: ResMut<UiPointerState>,
     query: Query<&Interaction, With<UiCapture>>,
 ) {
-    ui_state.is_over_ui = query
+    let is_over_ui = query
         .iter()
         .any(|interaction| matches!(interaction, Interaction::Hovered | Interaction::Pressed));
+    // Writing through `ResMut` marks the resource changed; keep it quiet when
+    // the pointer is simply staying over the same surface.
+    if ui_state.is_over_ui != is_over_ui {
+        ui_state.is_over_ui = is_over_ui;
+    }
 }
 
 #[cfg(not(target_os = "android"))]

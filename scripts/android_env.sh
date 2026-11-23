@@ -14,8 +14,24 @@
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 
-: "${ANDROID_NDK_ROOT:=$HOME/android/android-ndk-r29}"
-: "${ANDROID_SDK_ROOT:=$HOME/android/android-sdk}"
+# Termux itself exports ANDROID_SDK_ROOT/ANDROID_HOME for the platform's
+# read-only SDK (/opt/android-sdk), which has no build-tools or NDK. Honour an
+# explicitly configured SDK only when it is actually usable, otherwise fall back
+# to the repacked on-device toolchains this project installs.
+sdk_usable() {
+    [ -d "$1/build-tools" ] && [ -d "$1/platforms" ]
+}
+
+ndk_usable() {
+    [ -x "$1/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]
+}
+
+if [ -z "${ANDROID_SDK_ROOT:-}" ] || ! sdk_usable "$ANDROID_SDK_ROOT"; then
+    ANDROID_SDK_ROOT=$HOME/android/android-sdk
+fi
+if [ -z "${ANDROID_NDK_ROOT:-}" ] || ! ndk_usable "$ANDROID_NDK_ROOT"; then
+    ANDROID_NDK_ROOT=$HOME/android/android-ndk-r29
+fi
 
 export HOST=linux
 export ANDROID_NDK_ROOT

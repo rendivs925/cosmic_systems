@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 
+use crate::domain::entities::planet::Planet;
 use crate::infrastructure::bevy_adapters::ui_components::NotificationType;
 use crate::presentation::ui_components::*;
 
@@ -133,7 +134,7 @@ pub fn get_celestial_type(name: &str) -> &'static str {
     }
 }
 
-pub fn build_info_body(planet: &crate::domain::entities::planet::Planet) -> String {
+pub fn build_info_body(planet: &Planet) -> String {
     let mut lines = Vec::new();
     let name = planet.name.as_str();
 
