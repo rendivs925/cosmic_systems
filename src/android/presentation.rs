@@ -17,6 +17,7 @@ use bevy::window::PrimaryWindow;
 use crate::android::diagnostics;
 use crate::infrastructure::bevy_adapters::camera_systems::apply_camera_transform;
 use crate::infrastructure::bevy_adapters::entity_components::{CameraController, CameraMode};
+use crate::infrastructure::bevy_adapters::ui_components::{CameraInputState, SelectedPlanet};
 
 #[derive(Default)]
 struct TouchState {
@@ -103,11 +104,18 @@ fn log_touch_state(
 ///
 /// A touch that Bevy's focus system reports as `Pressed` on a widget is left to
 /// that widget, so pressing a button never rotates the view.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "One system receives the independent touch, camera and selection inputs."
+)]
 fn touch_camera_controls(
     touches: Res<Touches>,
     windows: Query<&Window, With<PrimaryWindow>>,
     ui_interactions: Query<(&Interaction, &UiGlobalTransform, &ComputedNode)>,
+    selected_planet: Res<SelectedPlanet>,
+    mut input_state: ResMut<CameraInputState>,
     mut state: Local<TouchState>,
+    mut camera_touches: Local<Vec<Vec2>>,
     mut cameras: Query<(&mut CameraController, &mut Transform)>,
 ) {
     // `Touch::position()` is in logical pixels while UI layout (`ComputedNode`)
@@ -115,8 +123,10 @@ fn touch_camera_controls(
     // before hit-testing, so the camera must too.
     let scale_factor = windows.single().map(|w| w.scale_factor()).unwrap_or(1.0);
 
-    // Collect touches that are not owned by a UI widget.
-    let mut camera_touches: Vec<Vec2> = Vec::new();
+    // Collect touches that are not owned by a UI widget. The buffer is reused
+    // across frames: this system runs every frame, and a fresh `Vec` per frame
+    // is an allocation on the render thread for no benefit.
+    camera_touches.clear();
     for touch in touches.iter() {
         let position = touch.position();
         let physical = position * scale_factor;
@@ -126,6 +136,7 @@ fn touch_camera_controls(
     }
 
     // Process camera controls with non-UI touches.
+    let mut user_input = false;
     match camera_touches.len() {
         0 => {
             state.last_position = None;
@@ -135,6 +146,7 @@ fn touch_camera_controls(
             let position = camera_touches[0];
             if let Some(previous) = state.last_position {
                 let delta = position - previous;
+                user_input = delta != Vec2::ZERO;
                 for (mut controller, mut transform) in &mut cameras {
                     match controller.mode {
                         CameraMode::FreeFlight => {
@@ -175,6 +187,7 @@ fn touch_camera_controls(
 
             if let Some(previous) = state.pinch_distance {
                 let ratio = (distance / previous.max(1.0) - 1.0).clamp(-0.25, 0.25);
+                user_input = ratio != 0.0;
                 for (mut controller, mut transform) in &mut cameras {
                     match controller.mode {
                         CameraMode::FreeFlight => {
@@ -196,6 +209,16 @@ fn touch_camera_controls(
             }
             state.pinch_distance = Some(distance);
             state.last_position = None;
+        }
+    }
+
+    // `auto_inspect_selected_planet` re-frames the selected body every frame, so
+    // a gesture has to claim the camera exactly as mouse-look does; otherwise
+    // the next inspection pass overwrites the rotation and dollies the camera
+    // back, which on a touch device looks like a drag that will not hold.
+    if user_input {
+        if let Some(entity) = selected_planet.entity {
+            input_state.suppress_auto_inspect_for = Some(entity);
         }
     }
 }

@@ -189,7 +189,10 @@ pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
                 padding: UiRect::new(Val::Px(14.0), Val::Px(14.0), Val::Px(12.0), Val::Px(12.0)),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(6.0),
-                max_height: Val::Px(520.0),
+                // Viewport-relative so the card cannot extend past the bottom
+                // edge on a landscape phone; the body scrolls (see
+                // `scroll_info_card`) instead of running off-screen.
+                max_height: Val::Vh(70.0),
                 overflow: Overflow {
                     x: OverflowAxis::Clip,
                     y: OverflowAxis::Scroll,
@@ -202,6 +205,10 @@ pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
             BorderRadius::all(Val::Px(10.0)),
             // Above the selector backdrop and navbar, below the info toggle.
             GlobalZIndex(15),
+            // Without this component layout has no offset to apply, so
+            // `overflow: Scroll` would only clip and the body would stay
+            // unreachable below the fold. `scroll_info_card` writes it.
+            ScrollPosition::default(),
             InfoCardRoot,
             UiCapture,
             Interaction::default(),

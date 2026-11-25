@@ -89,6 +89,7 @@ fn stage_shipped_assets() {
     let destination = base.join("assets");
     let mut copied = 0usize;
     let mut missing = Vec::new();
+    let started = std::time::Instant::now();
     diagnostics::log(&format!(
         "staging: copying {} shipped files into {}",
         SHIPPED_FILES.len(),
@@ -104,7 +105,13 @@ fn stage_shipped_assets() {
             }
         }
         if index % 25 == 0 {
-            diagnostics::log(&format!("staging: {index}/{} files", SHIPPED_FILES.len()));
+            // Timestamped because this runs before the window exists: a slow
+            // first launch looks like a hang, and only this log can tell.
+            diagnostics::log(&format!(
+                "staging: {index}/{} files ({:.1}s)",
+                SHIPPED_FILES.len(),
+                started.elapsed().as_secs_f32()
+            ));
         }
     }
 
@@ -131,8 +138,9 @@ fn stage_shipped_assets() {
         diagnostics::log(&format!("staging: cannot write marker: {error}"));
     }
     diagnostics::log(&format!(
-        "staging: {copied} files staged into {}",
-        base.display()
+        "staging: {copied} files staged into {} in {:.1}s",
+        base.display(),
+        started.elapsed().as_secs_f32()
     ));
 }
 

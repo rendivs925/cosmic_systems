@@ -10,7 +10,7 @@
 use bevy_android::android_activity::AndroidApp;
 use jni::objects::{JObject, JString, JValue};
 use jni::{JNIEnv, JavaVM};
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -21,6 +21,17 @@ const PACKAGE_ID: &str = env!("ANDROID_PACKAGE");
 
 /// URI of this process's log document, created on first write.
 static LOG_URI: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+/// Open handle to `cosmic_startup.log`, kept for the process lifetime.
+///
+/// Every UI press and every touch phase appends a line, and `/sdcard` is a FUSE
+/// mount: reopening the file per line costs a path lookup plus a MediaProvider
+/// round-trip on the render thread, which is exactly where a tap must stay
+/// responsive.
+static LOG_FILE: OnceLock<Mutex<Option<File>>> = OnceLock::new();
+
+/// Rotate the log once it grows past this, so many launches stay readable.
+const MAX_LOG_BYTES: u64 = 128 * 1024;
 
 /// Install a panic hook that appends the panic message to the startup log
 /// before the default hook aborts the process.
@@ -201,19 +212,38 @@ fn file_name() -> String {
 /// Returns `false` when the directory is not writable so the caller can fall
 /// back to MediaStore.
 fn append_media_file(message: &str) -> bool {
-    let directory = media_directory();
-    if std::fs::create_dir_all(&directory).is_err() {
-        return false;
-    }
-    let path = directory.join("cosmic_startup.log");
-    // Keep the file bounded across many launches.
-    if std::fs::metadata(&path).is_ok_and(|metadata| metadata.len() > 128 * 1024) {
-        let _ = std::fs::write(&path, b"");
-    }
-    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) else {
+    let slot = LOG_FILE.get_or_init(|| Mutex::new(None));
+    let Ok(mut guard) = slot.lock() else {
         return false;
     };
+    if guard.is_none() {
+        *guard = open_media_log();
+    }
+    let Some(file) = guard.as_mut() else {
+        return false;
+    };
+    // `fstat` on the open handle, not a second path lookup.
+    if file
+        .metadata()
+        .is_ok_and(|metadata| metadata.len() > MAX_LOG_BYTES)
+        && file.set_len(0).is_err()
+    {
+        return false;
+    }
+    // `O_APPEND` places each write at the end of the file, so truncation above
+    // needs no seek.
     writeln!(file, "{message}").is_ok()
+}
+
+/// Create (or reopen) the media-directory log file.
+fn open_media_log() -> Option<File> {
+    let directory = media_directory();
+    std::fs::create_dir_all(&directory).ok()?;
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(directory.join("cosmic_startup.log"))
+        .ok()
 }
 
 pub(crate) fn media_directory() -> PathBuf {

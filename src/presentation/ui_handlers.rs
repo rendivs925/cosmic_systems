@@ -1,5 +1,6 @@
-use bevy::input::mouse::MouseMotion;
+use bevy::input::mouse::{MouseMotion, MouseWheel};
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 #[cfg(not(target_os = "android"))]
 use bevy::window::{CursorIcon, SystemCursorIcon};
 
@@ -275,7 +276,7 @@ pub(crate) fn update_info_card(
     planet_query: Query<&PlanetComponent>,
     menu_state: Res<UiMenuState>,
     zen_mode: Res<ZenMode>,
-    mut root_query: Query<&mut Node, With<InfoCardRoot>>,
+    mut root_query: Query<(&mut Node, &mut ScrollPosition), With<InfoCardRoot>>,
     mut text_queries: ParamSet<(
         Query<&mut Text, With<InfoCardTitle>>,
         Query<&mut Text, With<InfoCardSubtitle>>,
@@ -293,7 +294,7 @@ pub(crate) fn update_info_card(
         return;
     }
 
-    let Ok(mut root_style) = root_query.single_mut() else {
+    let Ok((mut root_style, mut scroll)) = root_query.single_mut() else {
         return;
     };
 
@@ -312,6 +313,11 @@ pub(crate) fn update_info_card(
     if root_style.display != Display::Flex {
         root_style.display = Display::Flex;
     }
+    // A newly shown body (or a reopened card) starts at the top instead of
+    // inheriting the previous body's offset.
+    if scroll.0 != Vec2::ZERO {
+        scroll.0 = Vec2::ZERO;
+    }
     *rendered = Some(key);
 
     if let Ok(mut title) = text_queries.p0().single_mut() {
@@ -324,6 +330,70 @@ pub(crate) fn update_info_card(
 
     if let Ok(mut body) = text_queries.p2().single_mut() {
         *body = Text::new(build_info_body(&planet.domain_planet));
+    }
+}
+
+/// Logical pixels scrolled per mouse-wheel notch.
+const WHEEL_STEP: f32 = 28.0;
+
+/// Drag or wheel the info card's body.
+///
+/// `Overflow::Scroll` only tells layout to clip and offset children: Bevy 0.17
+/// never moves `ScrollPosition` on its own, so without this the tail of every
+/// body text is unreachable. That is worst on a phone, where the card is taller
+/// than the landscape viewport, but nothing scrolled it on desktop either.
+///
+/// Layout clamps the offset to the content, so this only accumulates pointer
+/// movement; it never has to know the content height.
+pub(crate) fn scroll_info_card(
+    mut wheel: MessageReader<MouseWheel>,
+    touches: Res<Touches>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut drag: Local<Option<(u64, f32)>>,
+    mut cards: Query<(&ComputedNode, &UiGlobalTransform, &mut ScrollPosition), With<InfoCardRoot>>,
+) {
+    let Ok((node, transform, mut scroll)) = cards.single_mut() else {
+        *drag = None;
+        return;
+    };
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let scale_factor = window.scale_factor();
+
+    // Desktop: one notch per event, but only while the pointer is over the
+    // card. Every event is still read so the camera's zoom keeps its own.
+    let cursor_over_card = window
+        .physical_cursor_position()
+        .is_some_and(|cursor| node.contains_point(*transform, cursor));
+    let mut delta = 0.0;
+    for event in wheel.read() {
+        if cursor_over_card {
+            // Positive `y` means the wheel moved away from the user: content
+            // moves down, so the offset shrinks.
+            delta -= event.y * WHEEL_STEP;
+        }
+    }
+
+    // Touch: follow one finger that is inside the card. `ui_focus_system` keeps
+    // the card `Pressed` for the whole gesture, so the camera ignores it.
+    let touch = touches
+        .iter()
+        .find(|touch| node.contains_point(*transform, touch.position() * scale_factor));
+    match (touch, *drag) {
+        (Some(touch), Some((id, last_y))) if touch.id() == id => {
+            // A finger moving up drags the content up, which increases the
+            // offset. `ScrollPosition` is in UI pixels, which equal window
+            // logical pixels while `UiScale` is 1.
+            delta -= touch.position().y - last_y;
+            *drag = Some((id, touch.position().y));
+        }
+        (Some(touch), _) => *drag = Some((touch.id(), touch.position().y)),
+        (None, _) => *drag = None,
+    }
+
+    if delta != 0.0 {
+        scroll.0.y += delta;
     }
 }
 
