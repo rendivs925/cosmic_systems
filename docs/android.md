@@ -227,9 +227,16 @@ If that directory is unavailable, the same lines are written to
 the panic message before the process aborts.
 
 The first line identifies the build; `staging:` lines report how many files came
-out of the APK; `entry: app built, entering event loop` marks the hand-off to
-Bevy. If the log is missing entirely, the library never reached `android_main`
-(dlopen/linker failure) rather than a Rust panic.
+out of the APK and how long it took (this runs before the window exists, so a
+slow first launch would otherwise look like a hang); `entry: app built, entering
+event loop` marks the hand-off to Bevy. If the log is missing entirely, the
+library never reached `android_main` (dlopen/linker failure) rather than a Rust
+panic.
+
+The file handle stays open for the process lifetime and the log is capped at
+128 KiB. Every tap and UI press appends a line, and reopening the path per line
+cost a FUSE round-trip on the render thread — precisely where a tap has to stay
+responsive.
 
 `build.rs` reads the package id from `ANDROID_PACKAGE_NAME` (set by the build
 script); `CARGO_APK2_PACKAGE` remains as a fallback for the legacy pipeline.
@@ -364,6 +371,24 @@ desktop instead of binding a handle that will never load.
 
 The activity declares `sensorLandscape` and a full `configChanges` list, so
 rotation reflows the UI instead of recreating (and restarting) the simulation.
+
+### Camera and overlays on touch
+
+`auto_inspect_selected_planet` re-frames the selected body every frame and
+overwrites the camera transform. Any input path that moves the camera must
+therefore claim it by setting `CameraInputState::suppress_auto_inspect_for`,
+which is what mouse and keyboard input already did. `touch_camera_controls` does
+the same on the first drag or pinch; without it the next inspection pass undoes
+the gesture.
+
+The body list and the info card are separate UI roots, so `GlobalZIndex` orders
+them (backdrop 10 < navbar 11 < info card 15 < info toggle 20 < toasts 30), and
+the backdrop absorbs a tap so it can dismiss the list. The info card is capped at
+70 vh and owns a `ScrollPosition`: Bevy 0.17 clips `overflow: Scroll` but never
+moves the offset itself, so `scroll_info_card` accumulates touch drags and
+desktop wheel notches into it and layout clamps the result. It runs before
+`update_camera_controller`, which clears wheel messages while the pointer is over
+UI.
 
 The loading screen has a branded wordmark, animated pulse indicator, and
 cycling contextual tips. On completion it fades out smoothly (0.45 s) into the
