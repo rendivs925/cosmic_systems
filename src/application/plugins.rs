@@ -377,6 +377,12 @@ impl Plugin for SolarSystemModePlugin {
         app.add_systems(Update, update_navbar);
         app.add_systems(Update, update_info_card);
         app.add_systems(Update, dismiss_card_on_scene_tap);
+        // The single writer of overlay visibility. PostUpdate before layout so a
+        // toggle is on screen in the same frame.
+        app.add_systems(
+            PostUpdate,
+            sync_panel_visibility.before(bevy::ui::UiSystems::Layout),
+        );
         app.add_systems(Update, update_notifications_ui);
         // `update_camera_controller` clears wheel messages while the pointer is
         // over the UI, so the card must read them first or its scroll would
@@ -837,6 +843,10 @@ impl Plugin for RocketModePlugin {
                 // otherwise an F12 press would sit in the queue forever.
                 update_notifications_ui,
             ),
+        );
+        app.add_systems(
+            PostUpdate,
+            sync_panel_visibility.before(bevy::ui::UiSystems::Layout),
         );
 
         // Flight recorder input (runs in Update).

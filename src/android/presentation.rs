@@ -67,23 +67,36 @@ pub fn install(app: &mut App) {
     reason = "The cached tuple is the whole point: one comparison decides whether to log."
 )]
 fn log_panel_geometry(
-    mut last: Local<Option<(Option<Display>, Vec2, Option<Display>, Vec2)>>,
+    mut last: Local<Option<(Option<Display>, Vec2, usize, Option<Display>, Vec2, usize)>>,
     selector: Query<(&ComputedNode, &Node), With<SelectorPanelRoot>>,
     card: Query<(&ComputedNode, &Node), With<InfoCardRoot>>,
 ) {
+    // The counts are part of the line on purpose: a duplicated root used to make
+    // `single_mut()` fail silently, so "one panel never hides" looked identical
+    // to "the state never flipped".
+    let selector_count = selector.iter().count();
+    let card_count = card.iter().count();
     let read = |node: Option<(&ComputedNode, &Node)>| match node {
         Some((computed, style)) => (Some(style.display), computed.size()),
         None => (None, Vec2::ZERO),
     };
     let (selector_display, selector_size) = read(selector.iter().next());
     let (card_display, card_size) = read(card.iter().next());
-    let current = (selector_display, selector_size, card_display, card_size);
+    let current = (
+        selector_display,
+        selector_size,
+        selector_count,
+        card_display,
+        card_size,
+        card_count,
+    );
     if *last == Some(current) {
         return;
     }
     *last = Some(current);
     diagnostics::log(&format!(
-        "panel: selector={selector_display:?} {:?} card={card_display:?} {:?}",
+        "panel: selector={selector_display:?} {:?} n={selector_count} \
+         card={card_display:?} {:?} n={card_count}",
         selector_size, card_size
     ));
 }

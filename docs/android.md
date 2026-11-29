@@ -242,10 +242,12 @@ UI lines are one per event, never per frame: `ui: explore open=…`,
 `ui: orbits on=…`, `ui: nav select=…`, `ui: info open=…`,
 `ui: scene tap closed info`, `select: tap <body>`. They prove that a press
 reached the handler and what the state became. `panel:` lines are the other half
-of the answer: they log the drawn `Display` and pixel size of the list and the
-info card whenever either changes, so "the panel will not close" can be split
-into "the state never flipped" (`ui:` line missing) and "layout never followed
-it" (`panel:` line still reports `Flex` with a non-zero size).
+of the answer: they log the drawn `Display`, pixel size and **entity count** of
+the list and the info card whenever any of them changes. So "the panel will not
+close" splits into "the state never flipped" (`ui:` line missing), "layout never
+followed it" (`panel:` still reports `Flex` with a non-zero size) and "there is
+more than one root" (`n=` other than 1 — the old `single_mut()` write would then
+have failed silently).
 
 A `perf: alive` heartbeat is written every 30 s after the first 30 s. If the log
 stops right after a `ui:` line with no heartbeat following, the process hung; if
@@ -408,11 +410,34 @@ button. The only exits are the buttons themselves — Explore toggles the list,
 Orbits toggles the orbit overlay and closes the list, the info toggle opens and
 closes the card — which is also what a touch user expects from a toggle.
 
-Panel visibility is never cached. `update_info_card` applies `Display` every
-frame (guarded by a comparison) and caches only the *text* it builds, and
-`update_navbar` applies the list's `Display` before its 16 ms rate limit. A
-cached "already hidden" decision is exactly what leaves a panel stuck on screen
-after the state has already flipped.
+**One system owns overlay visibility.** `sync_panel_visibility` runs every frame
+in `PostUpdate` before `UiSystems::Layout` and is the only writer of `Display`
+and `Visibility` for the two roots. It reads `UiMenuState` alone:
+`selector_open` ⇔ list visible, `info_card_open` ⇔ card visible, both suppressed
+by Zen mode.
+
+That replaced three separate failure modes:
+
+- `update_navbar` derived the list's visibility from `selector_open && !hide_ui`
+  and `update_info_card` derived the card's from `info_card_open &&
+  selected_planet.entity.is_some()`. Both conditions could disagree with the
+  toggle, so a panel could stay up while its toggle was closed, or never appear
+  while its toggle was open.
+- Both writes used `single_mut()`, which fails silently. A second root would
+  have turned visibility into a permanent no-op with no error.
+- The list's `Display` was applied behind `update_navbar`'s 16 ms rate limit.
+
+Because the card is now visible whenever `info_card_open` is set, it shows a
+placeholder ("Body Info" / "Tap a body in the scene…") when nothing is selected.
+Previously the toggle could be "open" with nothing on screen — the button looked
+dead on a phone.
+
+**The idle auto-hide is disabled on Android.** `ui_focus_system` runs in
+`PreUpdate`, and a `Display::None` button has zero size, so the tap that wakes an
+auto-hidden bar is consumed restoring it and never reaches Explore or Info. On
+desktop the cursor keeps resetting the timer, so the bar rarely hides; on a phone
+the screen sits untouched and the first tap on a toggle is swallowed. Desktop
+behaviour is unchanged.
 
 The card must never reach the navbar. Anchoring it with `top: 72px` and
 `max_height: 70vh` alone was not enough: on an 832x384 logical landscape screen

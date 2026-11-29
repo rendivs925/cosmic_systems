@@ -85,13 +85,8 @@ pub(crate) fn handle_nav_interactions(
         if *interaction != Interaction::Pressed {
             continue;
         }
-        // Nothing to describe without a selected body: the card would stay
-        // hidden while `info_card_open` claimed otherwise, which also kept the
-        // whole interface awake.
-        if selected_planet.entity.is_none() {
-            log_ui("ui: info ignored (no selection)");
-            continue;
-        }
+        // The card is now visible whenever this flag is set, with a placeholder
+        // when nothing is selected, so the toggle always has a visible effect.
         menu_state.info_card_open = !menu_state.info_card_open;
         menu_state.selector_open = false;
         log_ui(&format!("ui: info open={}", menu_state.info_card_open));
@@ -166,32 +161,22 @@ pub(crate) fn update_navbar(
             &mut BorderColor,
         )>,
         Query<&mut Text, With<FpsText>>,
-        Query<&mut Node, With<SelectorPanelRoot>>,
     )>,
 ) {
-    // A card with no body selected is not drawn, so it must not keep the whole
-    // interface awake either.
-    let has_open_panels =
-        menu_state.selector_open || (menu_state.info_card_open && selected_planet.entity.is_some());
-    let is_idle = time.elapsed_secs() - idle_state.last_activity > idle_state.idle_timeout;
+    // A panel that is open keeps the interface awake, so an open panel and an
+    // idle-hidden bar cannot happen at the same time.
+    let has_open_panels = menu_state.selector_open || menu_state.info_card_open;
+    // A touch device has no cursor to keep resetting the timer, so the first
+    // tap after the bar auto-hides lands on zero-sized buttons (`Display::None`)
+    // and is consumed restoring them. On a phone that reads as a dead Explore
+    // or Info button. Desktop keeps the auto-hide, where the mouse provides
+    // continuous activity.
+    let idle_hide_enabled = !cfg!(target_os = "android");
+    let is_idle = idle_hide_enabled
+        && time.elapsed_secs() - idle_state.last_activity > idle_state.idle_timeout;
     let hide_ui = zen_mode.enabled || (is_idle && !has_open_panels);
 
     let current_time = time.elapsed_secs();
-
-    // Panel visibility is applied *before* the rate limit below. A toggle must
-    // take effect on the frame it happens; leaving it behind a 16 ms gate is
-    // how a panel can look like it ignored the tap.
-    let show_selector = menu_state.selector_open;
-    if let Ok(mut style) = queries.p3().single_mut() {
-        let display = if show_selector && !hide_ui {
-            Display::Flex
-        } else {
-            Display::None
-        };
-        if style.display != display {
-            style.display = display;
-        }
-    }
 
     // Reduce update frequency during video recording to prevent UI flickering
     let update_interval = if video_state.is_recording { 0.1 } else { 0.016 }; // 10 FPS during recording, 60 FPS normally
@@ -202,7 +187,9 @@ pub(crate) fn update_navbar(
     *last_update = current_time;
 
     let selected_name = selected_planet.name.as_deref();
+    let show_selector = menu_state.selector_open;
 
+    // Panel visibility is not handled here: `sync_panel_visibility` owns it.
     // Every write below is guarded by a comparison. Assigning through `Mut`
     // marks the component changed, which re-runs layout and text shaping for
     // that node, so an unguarded per-frame rewrite of ~40 buttons would redo
@@ -284,6 +271,65 @@ pub(crate) fn update_navbar(
     }
 }
 
+/// Apply panel visibility from the toggle state.
+///
+/// This is the *only* system that shows or hides the two overlays. It used to
+/// be split between `update_navbar` (the body list) and `update_info_card` (the
+/// card), each with its own condition, and each using `single_mut()` — which
+/// fails silently. Between a derived condition that disagreed with the toggle
+/// and a write that could no-op, a panel could stay on screen while its toggle
+/// was already closed, with nothing logged and no way to tell why.
+///
+/// Running in `PostUpdate` before layout means the value is applied on the same
+/// frame as the toggle, and iterating (rather than `single_mut`) means even a
+/// duplicated root is hidden instead of breaking the write.
+#[expect(
+    clippy::type_complexity,
+    reason = "The two mutable root queries need `Without` to prove they are disjoint."
+)]
+pub(crate) fn sync_panel_visibility(
+    menu_state: Res<UiMenuState>,
+    zen_mode: Res<ZenMode>,
+    mut selector_roots: Query<(&mut Node, &mut Visibility), With<SelectorPanelRoot>>,
+    mut card_roots: Query<
+        (&mut Node, &mut Visibility),
+        (With<InfoCardRoot>, Without<SelectorPanelRoot>),
+    >,
+) {
+    let interactive = !zen_mode.enabled;
+    let selector_visible = menu_state.selector_open && interactive;
+    let card_visible = menu_state.info_card_open && interactive;
+
+    for (mut node, mut visibility) in selector_roots.iter_mut() {
+        set_panel_visible(&mut node, &mut visibility, selector_visible);
+    }
+    for (mut node, mut visibility) in card_roots.iter_mut() {
+        set_panel_visible(&mut node, &mut visibility, card_visible);
+    }
+}
+
+/// `Display::None` takes the node out of layout *and* hit-testing; `Visibility`
+/// is what the renderer consults. Setting both from one predicate means a panel
+/// cannot be laid out but invisible, or visible but unclickable.
+fn set_panel_visible(node: &mut Node, visibility: &mut Visibility, visible: bool) {
+    let display = if visible {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    if node.display != display {
+        node.display = display;
+    }
+    let wanted = if visible {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    if *visibility != wanted {
+        *visibility = wanted;
+    }
+}
+
 /// Dismiss the info card when the user touches the 3D view.
 ///
 /// The card has no full-screen backdrop, because one would either cover the
@@ -313,7 +359,6 @@ pub(crate) fn update_info_card(
     selected_planet: Res<SelectedPlanet>,
     planet_query: Query<&PlanetComponent>,
     menu_state: Res<UiMenuState>,
-    zen_mode: Res<ZenMode>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut root_query: Query<&mut Node, With<InfoCardRoot>>,
     mut scroll_query: Query<&mut ScrollPosition, With<InfoCardBodyScroll>>,
@@ -323,34 +368,27 @@ pub(crate) fn update_info_card(
         Query<&mut Text, With<InfoCardBody>>,
     )>,
     mut rendered: Local<Option<(Option<Entity>, i32)>>,
+    mut was_open: Local<bool>,
 ) {
-    // The card's content is a pure function of the selected body, so rebuilding
-    // it every frame (three `Text` allocations plus full glyph shaping) is pure
-    // waste on a phone. Only the *content* is cached; visibility is applied
-    // every frame, because a cached "already hidden" decision is exactly what
-    // leaves a panel stuck on screen.
-    let window_height = windows
-        .single()
-        .map(|window| window.height().round() as i32)
-        .unwrap_or(0);
-    let visible =
-        !zen_mode.enabled && menu_state.info_card_open && selected_planet.entity.is_some();
-
+    // This system only fills the card in. Whether the card is on screen is
+    // decided in one place — `sync_panel_visibility` — from `info_card_open`
+    // alone. Deriving visibility here as well meant the card could be hidden
+    // while the toggle said "open" (a card with no selected body), so the
+    // button appeared dead.
+    if !menu_state.info_card_open {
+        *was_open = false;
+        return;
+    }
+    let just_opened = !*was_open;
+    *was_open = true;
     let Ok(mut root_style) = root_query.single_mut() else {
         return;
     };
 
-    let display = if visible {
-        Display::Flex
-    } else {
-        Display::None
-    };
-    if root_style.display != display {
-        root_style.display = display;
-    }
-    if !visible {
-        return;
-    }
+    let window_height = windows
+        .single()
+        .map(|window| window.height().round() as i32)
+        .unwrap_or(0);
 
     // Cap the card at the space between the info toggle and the navbar. A
     // percentage alone cannot do this: on a short landscape screen 70 vh
@@ -365,15 +403,12 @@ pub(crate) fn update_info_card(
         }
     }
 
-    let Some(entity) = selected_planet.entity.filter(|_| visible) else {
-        return;
-    };
-    let Ok(planet) = planet_query.get(entity) else {
-        return;
-    };
-
-    let key = (Some(entity), window_height);
-    if *rendered == Some(key) {
+    // The content is a pure function of the selection, so only rebuild when it
+    // changes: three `Text` allocations plus full glyph shaping per frame is
+    // pure waste on a phone.
+    let entity = selected_planet.entity;
+    let key = (entity, window_height);
+    if !just_opened && *rendered == Some(key) {
         return;
     }
     *rendered = Some(key);
@@ -385,6 +420,23 @@ pub(crate) fn update_info_card(
             scroll.0 = Vec2::ZERO;
         }
     }
+
+    let planet = entity.and_then(|entity| planet_query.get(entity).ok());
+    let Some(planet) = planet else {
+        // The card is open, so it must show *something*. A body-less card is
+        // what makes the info toggle look broken on a phone: the panel never
+        // appears and the only feedback is a log line.
+        if let Ok(mut title) = text_queries.p0().single_mut() {
+            *title = Text::new("Body Info");
+        }
+        if let Ok(mut subtitle) = text_queries.p1().single_mut() {
+            *subtitle = Text::new("Tap a body in the scene, or pick one from Explore.");
+        }
+        if let Ok(mut body) = text_queries.p2().single_mut() {
+            *body = Text::new("");
+        }
+        return;
+    };
 
     if let Ok(mut title) = text_queries.p0().single_mut() {
         *title = Text::new(planet.domain_planet.name.clone());
