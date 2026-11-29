@@ -4,19 +4,24 @@ use crate::infrastructure::bevy_adapters::ui_components::VideoRecordingState;
 use crate::presentation::ui_components::*;
 use crate::presentation::ui_helpers::*;
 
-pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
-    // Rocket mode provides an alpha-blended HUD camera. Reusing it avoids a
-    // second UI camera replacing the already-rendered 3D scene.
-    if ui_cameras.is_empty() {
-        commands.spawn((
-            Camera2d,
-            Camera {
-                order: 10,
-                clear_color: ClearColorConfig::None,
-                ..default()
-            },
-        ));
-    }
+pub fn setup_ui(mut commands: Commands) {
+    // No dedicated UI camera.
+    //
+    // This used to spawn a `Camera2d { order: 10, clear_color: None }`, which
+    // makes the UI the *highest order* camera on the window — and therefore the
+    // default UI target. The scene camera then cleared the target in pass one and
+    // the UI camera drew in pass two with `LoadOp::Load`, i.e. compositing on top
+    // of the previous pass's image.
+    //
+    // On the device that composition left closed panels visible: the log showed
+    // `panel: … n=0` — the entity was gone — while its pixels stayed on screen.
+    // Without a second camera the UI renders in the scene camera's own pass, which
+    // *clears* the target every frame, so geometry that no longer exists cannot
+    // leave anything behind. It is also one pass instead of two.
+    //
+    // Craft and rocket modes already provide a HUD `Camera2d` with an
+    // alpha-blended clear; it is the highest-order camera there and stays the UI
+    // target, exactly as before.
 
     commands.insert_resource(UiMenuState::default());
     commands.insert_resource(VideoRecordingState::default());
