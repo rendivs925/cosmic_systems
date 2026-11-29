@@ -373,6 +373,12 @@ impl Plugin for SolarSystemModePlugin {
         );
 
         // UI systems
+        // Create/destroy the overlays after their toggles have been read, so a
+        // tap that opens or closes a panel takes effect in the same frame.
+        app.add_systems(
+            Update,
+            reconcile_panel_lifecycle.after(handle_nav_interactions),
+        );
         app.add_systems(Update, update_ui_idle);
         app.add_systems(Update, update_navbar);
         app.add_systems(Update, update_info_card);
@@ -837,6 +843,7 @@ impl Plugin for RocketModePlugin {
                 update_navbar,
                 update_info_card,
                 dismiss_panels_on_scene_tap,
+                reconcile_panel_lifecycle,
                 scroll_info_card,
                 // Shared screenshot/performance systems queue notifications in
                 // every mode, so rocket mode must drain and render them too;

@@ -89,11 +89,43 @@ pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
         ));
     });
 
-    // A compact strip anchored above the navbar — deliberately *not* a
-    // full-screen modal. A modal needs a full-screen backdrop to catch
-    // outside taps, and that backdrop is what makes the app look frozen:
-    // it covers the scene, hides the navbar's own state, and on a phone
-    // leaves no reliable way out. Explore toggles this strip instead.
+    // The two overlays are spawned on demand and destroyed when closed; see
+    // `reconcile_panel_lifecycle`. An entity that does not exist cannot be
+    // drawn, which is the only visibility guarantee that does not rely on
+    // `Display`/`Visibility` reaching the renderer.
+
+    let notifications = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: Val::Px(80.0),
+                left: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: Val::Px(8.0),
+                ..default()
+            },
+            // Toasts sit above every panel so a notification is never hidden.
+            GlobalZIndex(30),
+            NotificationLayer,
+        ))
+        .id();
+
+    commands.insert_resource(UiRoots {
+        _navbar: navbar,
+        notifications,
+    });
+}
+
+/// Build the Select Body panel.
+///
+/// Spawned when Explore opens and despawned when it closes, so a closed panel
+/// is not merely hidden but gone. It is a compact strip anchored above the
+/// navbar, not a full-screen modal: a modal needs a backdrop that covers the
+/// scene and traps input, which is what made the app look frozen on a phone.
+pub(crate) fn spawn_selector_panel(commands: &mut Commands) {
+    // Anchored above the navbar, sized to its content.
     commands
         .spawn((
             Node {
@@ -105,7 +137,7 @@ pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
                 width: Val::Percent(100.0),
                 flex_direction: FlexDirection::Row,
                 justify_content: JustifyContent::Center,
-                display: Display::None,
+                display: Display::Flex,
                 ..default()
             },
             // Above the navbar (11) so it is never drawn under it, and below
@@ -174,14 +206,20 @@ pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
                         });
                 });
         });
+}
 
+/// Build the info card.
+///
+/// Spawned when the info toggle opens and despawned when it closes. The body
+/// owns the `ScrollPosition` so only the text scrolls; the header stays put.
+pub(crate) fn spawn_info_card(commands: &mut Commands) {
     let info_card = commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(20.0),
-                // Clears the 44 px info toggle above it, so the button that
-                // opened the card can always be tapped again to close it.
+                // Below the navbar's top edge, far from the status-bar and
+                // gesture zones.
                 top: Val::Px(INFO_CARD_TOP_PX),
                 // Starting cap only. `update_info_card` replaces this with a
                 // pixel value derived from the window height, because a
@@ -200,7 +238,7 @@ pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
                 // The header stays put; only the body scrolls (see
                 // `scroll_info_card`).
                 overflow: Overflow::clip(),
-                display: Display::None,
+                display: Display::Flex,
                 ..default()
             },
             BackgroundColor(Color::srgba(0.031, 0.039, 0.063, 0.88)),
@@ -279,29 +317,5 @@ pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
                     InfoCardBody,
                 ));
             });
-    });
-
-    let notifications = commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                bottom: Val::Px(80.0),
-                left: Val::Px(0.0),
-                width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: Val::Px(8.0),
-                ..default()
-            },
-            // Toasts sit above every panel so a notification is never hidden.
-            GlobalZIndex(30),
-            NotificationLayer,
-        ))
-        .id();
-
-    commands.insert_resource(UiRoots {
-        _navbar: navbar,
-        _info_card: info_card,
-        notifications,
     });
 }

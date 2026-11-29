@@ -6,7 +6,6 @@ pub(crate) struct UiCapture;
 #[derive(Resource)]
 pub(crate) struct UiRoots {
     pub _navbar: Entity,
-    pub _info_card: Entity,
     pub notifications: Entity,
 }
 

@@ -16,6 +16,7 @@ use crate::infrastructure::bevy_adapters::ui_components::{
 };
 use crate::presentation::ui_components::*;
 use crate::presentation::ui_helpers::*;
+use crate::presentation::ui_setup::{spawn_info_card, spawn_selector_panel};
 
 pub(crate) fn update_ui_idle(
     mut cursor_moved: MessageReader<CursorMoved>,
@@ -345,6 +346,43 @@ fn set_panel_visible(node: &mut Node, visibility: &mut Visibility, visible: bool
     }
 }
 
+/// Create the panels when their toggle opens, destroy them when it closes.
+///
+/// `Display::None` is only a layout switch: the node still exists, keeps its
+/// components, and relies on the value reaching layout and extraction every
+/// frame. On the device a closed panel was measured at `0x0` and still visible
+/// on screen, so `Display` was not a strong enough guarantee. Despawning is:
+/// an entity that does not exist has no geometry to draw.
+///
+/// The cost is bounded — a panel is ~20 buttons plus text, rebuilt on a tap,
+/// never per frame.
+pub(crate) fn reconcile_panel_lifecycle(
+    mut commands: Commands,
+    menu_state: Res<UiMenuState>,
+    selector: Query<Entity, With<SelectorPanelRoot>>,
+    card: Query<Entity, With<InfoCardRoot>>,
+) {
+    if menu_state.selector_open {
+        if selector.is_empty() {
+            spawn_selector_panel(&mut commands);
+        }
+    } else {
+        for entity in &selector {
+            commands.entity(entity).despawn();
+        }
+    }
+
+    if menu_state.info_card_open {
+        if card.is_empty() {
+            spawn_info_card(&mut commands);
+        }
+    } else {
+        for entity in &card {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
 /// Dismiss any open panel when the user touches the 3D view.
 ///
 /// The panels have no full-screen backdrop, because one would either cover the
@@ -379,14 +417,14 @@ pub(crate) fn update_info_card(
     planet_query: Query<&PlanetComponent>,
     menu_state: Res<UiMenuState>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut root_query: Query<&mut Node, With<InfoCardRoot>>,
+    mut root_query: Query<(Entity, &mut Node), With<InfoCardRoot>>,
     mut scroll_query: Query<&mut ScrollPosition, With<InfoCardBodyScroll>>,
     mut text_queries: ParamSet<(
         Query<&mut Text, With<InfoCardTitle>>,
         Query<&mut Text, With<InfoCardSubtitle>>,
         Query<&mut Text, With<InfoCardBody>>,
     )>,
-    mut rendered: Local<Option<(Option<Entity>, i32)>>,
+    mut rendered: Local<Option<(Entity, Option<Entity>, i32)>>,
     mut was_open: Local<bool>,
 ) {
     // This system only fills the card in. Whether the card is on screen is
@@ -400,7 +438,7 @@ pub(crate) fn update_info_card(
     }
     let just_opened = !*was_open;
     *was_open = true;
-    let Ok(mut root_style) = root_query.single_mut() else {
+    let Ok((card_entity, mut root_style)) = root_query.single_mut() else {
         return;
     };
 
@@ -426,7 +464,10 @@ pub(crate) fn update_info_card(
     // changes: three `Text` allocations plus full glyph shaping per frame is
     // pure waste on a phone.
     let entity = selected_planet.entity;
-    let key = (entity, window_height);
+    // The card entity is part of the key: the card is destroyed when closed and
+    // rebuilt when opened, so a freshly spawned card must be filled in even when
+    // the selection did not change.
+    let key = (card_entity, entity, window_height);
     if !just_opened && *rendered == Some(key) {
         return;
     }
