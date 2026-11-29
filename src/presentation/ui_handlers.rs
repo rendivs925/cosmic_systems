@@ -52,12 +52,6 @@ pub(crate) fn handle_nav_interactions(
     interactions: Query<(&Interaction, &NavButton), Changed<Interaction>>,
     menu_interactions: Query<(&Interaction, &MenuButton), Changed<Interaction>>,
     info_card_interactions: Query<&Interaction, (Changed<Interaction>, With<InfoCardToggleButton>)>,
-    info_close_interactions: Query<&Interaction, (Changed<Interaction>, With<InfoCardCloseButton>)>,
-    selector_close_interactions: Query<
-        &Interaction,
-        (Changed<Interaction>, With<SelectorCloseButton>),
-    >,
-    backdrop_interactions: Query<&Interaction, (Changed<Interaction>, With<SelectorBackdrop>)>,
     mut selected_planet: ResMut<SelectedPlanet>,
     mut selectable_query: Query<(Entity, &mut Selectable)>,
     mut solar_params: ResMut<SolarSystemParameters>,
@@ -68,18 +62,20 @@ pub(crate) fn handle_nav_interactions(
         if *interaction != Interaction::Pressed {
             continue;
         }
+        // Any navbar button dismisses an open panel, so Explore, Orbits and the
+        // info toggle are all ways out. Two overlays at once would leave no
+        // area to tap through, and on a phone the body list covers most of the
+        // card anyway.
         match button.action {
             MenuAction::Explore => {
                 menu_state.selector_open = !menu_state.selector_open;
-                // Two overlays at once leave no area to tap through, and on a
-                // phone the body list covers most of the card anyway.
-                if menu_state.selector_open {
-                    menu_state.info_card_open = false;
-                }
+                menu_state.info_card_open = false;
                 log_ui(&format!("ui: explore open={}", menu_state.selector_open));
             }
             MenuAction::Orbits => {
                 solar_params.show_orbits = !solar_params.show_orbits;
+                menu_state.selector_open = false;
+                menu_state.info_card_open = false;
                 log_ui(&format!("ui: orbits on={}", solar_params.show_orbits));
             }
         }
@@ -97,38 +93,8 @@ pub(crate) fn handle_nav_interactions(
             continue;
         }
         menu_state.info_card_open = !menu_state.info_card_open;
-        if menu_state.info_card_open {
-            menu_state.selector_open = false;
-        }
+        menu_state.selector_open = false;
         log_ui(&format!("ui: info open={}", menu_state.info_card_open));
-    }
-
-    // The card's own close target, so dismissing it never depends on finding
-    // the 44 px toggle in the screen corner.
-    for interaction in info_close_interactions.iter() {
-        if *interaction == Interaction::Pressed && menu_state.info_card_open {
-            menu_state.info_card_open = false;
-            log_ui("ui: info closed");
-        }
-    }
-
-    // A tap on the dimmed area around the body list dismisses it. Without this
-    // the full-screen overlay has no exit on a touch device except reselecting.
-    for interaction in backdrop_interactions.iter() {
-        if *interaction == Interaction::Pressed && menu_state.selector_open {
-            menu_state.selector_open = false;
-            log_ui("ui: backdrop closed selector");
-        }
-    }
-
-    // The list's own close target. The backdrop margin around a 90 %-wide panel
-    // is only a few pixels on a phone, and the panel body absorbs taps, so
-    // without this the list looks stuck open.
-    for interaction in selector_close_interactions.iter() {
-        if *interaction == Interaction::Pressed && menu_state.selector_open {
-            menu_state.selector_open = false;
-            log_ui("ui: selector closed");
-        }
     }
 
     for (interaction, button) in interactions.iter() {
@@ -212,21 +178,10 @@ pub(crate) fn update_navbar(
 
     let current_time = time.elapsed_secs();
 
-    // Reduce update frequency during video recording to prevent UI flickering
-    let update_interval = if video_state.is_recording { 0.1 } else { 0.016 }; // 10 FPS during recording, 60 FPS normally
-
-    if current_time - *last_update < update_interval {
-        return;
-    }
-    *last_update = current_time;
-
-    let selected_name = selected_planet.name.as_deref();
+    // Panel visibility is applied *before* the rate limit below. A toggle must
+    // take effect on the frame it happens; leaving it behind a 16 ms gate is
+    // how a panel can look like it ignored the tap.
     let show_selector = menu_state.selector_open;
-
-    // Every write below is guarded by a comparison. Assigning through `Mut`
-    // marks the component changed, which re-runs layout and text shaping for
-    // that node, so an unguarded per-frame rewrite of ~40 buttons would redo
-    // the whole bar's layout sixty times a second for no visual change.
     if let Ok(mut style) = queries.p3().single_mut() {
         let display = if show_selector && !hide_ui {
             Display::Flex
@@ -238,6 +193,20 @@ pub(crate) fn update_navbar(
         }
     }
 
+    // Reduce update frequency during video recording to prevent UI flickering
+    let update_interval = if video_state.is_recording { 0.1 } else { 0.016 }; // 10 FPS during recording, 60 FPS normally
+
+    if current_time - *last_update < update_interval {
+        return;
+    }
+    *last_update = current_time;
+
+    let selected_name = selected_planet.name.as_deref();
+
+    // Every write below is guarded by a comparison. Assigning through `Mut`
+    // marks the component changed, which re-runs layout and text shaping for
+    // that node, so an unguarded per-frame rewrite of ~40 buttons would redo
+    // the whole bar's layout sixty times a second for no visual change.
     for (button, mut style, mut background, mut border) in queries.p0().iter_mut() {
         let is_selected = selected_name == Some(button.name.as_str());
 
@@ -353,47 +322,36 @@ pub(crate) fn update_info_card(
         Query<&mut Text, With<InfoCardSubtitle>>,
         Query<&mut Text, With<InfoCardBody>>,
     )>,
-    mut rendered: Local<Option<(Option<Entity>, bool, i32)>>,
+    mut rendered: Local<Option<(Option<Entity>, i32)>>,
 ) {
     // The card's content is a pure function of the selected body, so rebuilding
     // it every frame (three `Text` allocations plus full glyph shaping) is pure
-    // waste on a phone. Rebuild only when the visible selection changes. The
-    // window height is part of the key because the card's height cap is derived
-    // from it, so a rotation must recompute it.
+    // waste on a phone. Only the *content* is cached; visibility is applied
+    // every frame, because a cached "already hidden" decision is exactly what
+    // leaves a panel stuck on screen.
     let window_height = windows
         .single()
         .map(|window| window.height().round() as i32)
         .unwrap_or(0);
     let visible =
         !zen_mode.enabled && menu_state.info_card_open && selected_planet.entity.is_some();
-    let key = (
-        selected_planet.entity.filter(|_| visible),
-        visible,
-        window_height,
-    );
-    if *rendered == Some(key) {
-        return;
-    }
 
     let Ok(mut root_style) = root_query.single_mut() else {
         return;
     };
 
-    let planet = selected_planet
-        .entity
-        .filter(|_| visible)
-        .and_then(|entity| planet_query.get(entity).ok());
-    let Some(planet) = planet else {
-        *rendered = Some((None, false, window_height));
-        if root_style.display != Display::None {
-            root_style.display = Display::None;
-        }
-        return;
+    let display = if visible {
+        Display::Flex
+    } else {
+        Display::None
     };
-
-    if root_style.display != Display::Flex {
-        root_style.display = Display::Flex;
+    if root_style.display != display {
+        root_style.display = display;
     }
+    if !visible {
+        return;
+    }
+
     // Cap the card at the space between the info toggle and the navbar. A
     // percentage alone cannot do this: on a short landscape screen 70 vh
     // reaches past the bar, and because the card is above the navbar in
@@ -406,6 +364,20 @@ pub(crate) fn update_info_card(
             root_style.max_height = max_height;
         }
     }
+
+    let Some(entity) = selected_planet.entity.filter(|_| visible) else {
+        return;
+    };
+    let Ok(planet) = planet_query.get(entity) else {
+        return;
+    };
+
+    let key = (Some(entity), window_height);
+    if *rendered == Some(key) {
+        return;
+    }
+    *rendered = Some(key);
+
     // A newly shown body (or a reopened card) starts at the top instead of
     // inheriting the previous body's offset.
     if let Ok(mut scroll) = scroll_query.single_mut() {
@@ -413,7 +385,6 @@ pub(crate) fn update_info_card(
             scroll.0 = Vec2::ZERO;
         }
     }
-    *rendered = Some(key);
 
     if let Ok(mut title) = text_queries.p0().single_mut() {
         *title = Text::new(planet.domain_planet.name.clone());
@@ -640,7 +611,6 @@ pub(crate) fn update_cursor_icon(
     menu_buttons: Query<&Interaction, With<MenuButton>>,
     toggle_buttons: Query<&Interaction, With<InfoCardToggleButton>>,
     ext_buttons: Query<&Interaction, With<InfoCardExternalToggle>>,
-    close_buttons: Query<&Interaction, Or<(With<InfoCardCloseButton>, With<SelectorCloseButton>)>>,
 ) {
     let Ok(window_entity) = windows.single() else {
         return;
@@ -650,7 +620,6 @@ pub(crate) fn update_cursor_icon(
         .chain(menu_buttons.iter())
         .chain(toggle_buttons.iter())
         .chain(ext_buttons.iter())
-        .chain(close_buttons.iter())
         .any(|interaction| *interaction == Interaction::Hovered);
 
     let new_cursor = if hovering {

@@ -239,14 +239,18 @@ cost a FUSE round-trip on the render thread — precisely where a tap has to sta
 responsive.
 
 UI lines are one per event, never per frame: `ui: explore open=…`,
-`ui: orbits on=…`, `ui: nav select=…`, `ui: info open=…`, `ui: info closed`,
-`ui: selector closed`, `ui: scene tap closed info`, `ui: backdrop closed
-selector`, `select: tap <body>`. They prove that a press reached the handler and
-what the state became. `panel:` lines are the other half of the answer: they log
-the drawn `Display` and pixel size of the selector and the info card whenever
-either changes, so "the panel will not close" can be split into "the state never
-flipped" (`ui:` line missing) and "layout never followed it" (`panel:` line
-still reports `Flex` with a non-zero size).
+`ui: orbits on=…`, `ui: nav select=…`, `ui: info open=…`,
+`ui: scene tap closed info`, `select: tap <body>`. They prove that a press
+reached the handler and what the state became. `panel:` lines are the other half
+of the answer: they log the drawn `Display` and pixel size of the list and the
+info card whenever either changes, so "the panel will not close" can be split
+into "the state never flipped" (`ui:` line missing) and "layout never followed
+it" (`panel:` line still reports `Flex` with a non-zero size).
+
+A `perf: alive` heartbeat is written every 30 s after the first 30 s. If the log
+stops right after a `ui:` line with no heartbeat following, the process hung; if
+the heartbeat continues, the app is running and the problem is input or
+visibility. That distinction is otherwise impossible without adb.
 
 `build.rs` reads the package id from `ANDROID_PACKAGE_NAME` (set by the build
 script); `CARGO_APK2_PACKAGE` remains as a fallback for the legacy pipeline.
@@ -392,15 +396,23 @@ the same on the first drag or pinch; without it the next inspection pass undoes
 the gesture.
 
 The body list and the info card are separate UI roots, so `GlobalZIndex` orders
-them (backdrop 10 < navbar 11 < info card 15 < info toggle 20 < toasts 30), and
-the backdrop absorbs a tap so it can dismiss the list. Because the navbar is
-*above* the backdrop, the backdrop root reserves `NAVBAR_RESERVE_PX` of bottom
-padding, so a centred panel cannot end up underneath the bar where its rows
-would be untappable.
+them (navbar 11 < body list 12 < info card 15 < info toggle 20 < toasts 30).
 
-Both overlays have their own `Close` button. On a phone the backdrop margin
-around a 90 %-wide panel is only a few pixels, and the panel body absorbs taps,
-so "tap outside" alone is a poor way out and the list looks stuck open.
+**Neither overlay is a modal.** The body list used to be a full-screen root with
+a dimmed backdrop: it covered the scene, sat above/below the navbar in ways that
+were hard to reason about, and absorbed the taps meant for the rest of the UI,
+so the app looked frozen with no way out. It is now a compact strip anchored
+`NAVBAR_RESERVE_PX` above the navbar and sized to its content. There is no
+backdrop and nothing full-screen, so a stray tap always reaches the scene or a
+button. The only exits are the buttons themselves — Explore toggles the list,
+Orbits toggles the orbit overlay and closes the list, the info toggle opens and
+closes the card — which is also what a touch user expects from a toggle.
+
+Panel visibility is never cached. `update_info_card` applies `Display` every
+frame (guarded by a comparison) and caches only the *text* it builds, and
+`update_navbar` applies the list's `Display` before its 16 ms rate limit. A
+cached "already hidden" decision is exactly what leaves a panel stuck on screen
+after the state has already flipped.
 
 The card must never reach the navbar. Anchoring it with `top: 72px` and
 `max_height: 70vh` alone was not enough: on an 832x384 logical landscape screen
@@ -409,22 +421,20 @@ above the navbar in z-order — covered the upper half of Explore/Orbits and
 swallowed the taps aimed at them. `update_info_card` now replaces the cap with
 `min(70% of the window height, window height - 160px)`, i.e. the space between
 the info toggle and the navbar (the 160 px are the 72 px top offset and the
-88 px the bar occupies at the bottom). The card also opens with its own `Close`
-button, so dismissing it never depends on the 44 px toggle in the screen corner.
+88 px the bar occupies at the bottom).
 
 Only the card's body scrolls. Bevy 0.17 clips `overflow: Scroll` but never moves
 the offset itself, so the body wrapper owns a `ScrollPosition` and
 `scroll_info_card` accumulates touch drags and desktop wheel notches into it,
 clamping to `content_size - size` (converted to logical pixels). It runs before
 `update_camera_controller`, which clears wheel messages while the pointer is
-over UI. The header stays outside the scrolling node so the close button cannot
-be scrolled away.
+over UI. The header stays outside the scrolling node so the title cannot be
+scrolled away.
 
 Opening one overlay closes the other: two stacked panels on a phone leave no
-area to tap through. A tap in the scene also closes the card — it has no
-full-screen backdrop, because that would either cover the navbar or swallow
-camera drags, so `dismiss_card_on_scene_tap` reacts to the `TapSelectionRequest`
-the touch layer already publishes.
+area to tap through. A tap in the scene also closes the card, via
+`dismiss_card_on_scene_tap`, which reacts to the `TapSelectionRequest` the touch
+layer already publishes.
 
 Picking a body from the list always closes the list. It used to close only when
 the selection changed, so tapping the body that was already selected left the

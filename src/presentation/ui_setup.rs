@@ -83,36 +83,31 @@ pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
         ));
     });
 
+    // A compact strip anchored above the navbar — deliberately *not* a
+    // full-screen modal. A modal needs a full-screen backdrop to catch
+    // outside taps, and that backdrop is what makes the app look frozen:
+    // it covers the scene, hides the navbar's own state, and on a phone
+    // leaves no reliable way out. Explore toggles this strip instead.
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
                 left: Val::Px(0.0),
                 right: Val::Px(0.0),
-                top: Val::Px(0.0),
-                bottom: Val::Px(0.0),
+                // Sits directly on top of the navbar instead of overlapping it.
+                bottom: Val::Px(NAVBAR_RESERVE_PX),
                 width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                min_height: Val::Percent(100.0),
-                // Centre the panel in the space *above* the navbar. Without
-                // this the panel is centred on the whole screen and its lower
-                // rows end up underneath the bar, which is above the backdrop
-                // in z-order — so those rows could not be tapped at all.
-                padding: UiRect::bottom(Val::Px(NAVBAR_RESERVE_PX)),
                 flex_direction: FlexDirection::Row,
-                align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 display: Display::None,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.35)),
-            // Full-screen roots are separate hierarchies, so ordering must be
-            // global: 10 backdrop < 11 navbar < 15 info card < 20 info toggle.
-            GlobalZIndex(10),
+            // Above the navbar (11) so it is never drawn under it, and below
+            // the info card (15). Roots are separate hierarchies, so the order
+            // must be global.
+            GlobalZIndex(12),
             SelectorPanelRoot,
-            SelectorBackdrop,
             UiCapture,
-            Interaction::default(),
         ))
         .with_children(|container| {
             container
@@ -130,79 +125,29 @@ pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
                         row_gap: Val::Px(8.0),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.02, 0.025, 0.035, 0.75)), // More minimal background
-                    BorderColor::all(Color::srgba(0.15, 0.2, 0.3, 0.3)),     // Subtler border
-                    BorderRadius::all(Val::Px(8.0)), // Smaller border radius
-                    // Absorbs taps on the panel itself (gaps between body
-                    // buttons) so only the backdrop around it dismisses.
+                    BackgroundColor(Color::srgba(0.02, 0.025, 0.035, 0.9)),
+                    BorderColor::all(Color::srgba(0.15, 0.2, 0.3, 0.3)),
+                    BorderRadius::all(Val::Px(8.0)),
+                    // Keeps taps on the strip from reaching the scene behind
+                    // it, without a backdrop that would cover the screen.
                     Interaction::default(),
                 ))
                 .with_children(|panel| {
-                    panel
-                        .spawn(Node {
-                            width: Val::Percent(100.0),
-                            flex_direction: FlexDirection::Row,
-                            align_items: AlignItems::Center,
-                            justify_content: JustifyContent::SpaceBetween,
-                            column_gap: Val::Px(8.0),
-                            ..default()
-                        })
-                        .with_children(|header| {
-                            header.spawn((
-                                Text::new("Select Body"),
-                                TextFont {
-                                    font_size: 14.0,
-                                    ..default()
-                                },
-                                TextColor(Color::srgb(0.75, 0.8, 0.85)),
-                            ));
-                            header
-                                .spawn((
-                                    Button,
-                                    Node {
-                                        width: Val::Px(64.0),
-                                        height: Val::Px(32.0),
-                                        border: UiRect::all(Val::Px(1.0)),
-                                        justify_content: JustifyContent::Center,
-                                        align_items: AlignItems::Center,
-                                        ..default()
-                                    },
-                                    BackgroundColor(Color::srgba(0.09, 0.11, 0.16, 0.9)),
-                                    BorderColor::all(Color::srgba(0.196, 0.275, 0.431, 0.5)),
-                                    BorderRadius::all(Val::Px(8.0)),
-                                    SelectorCloseButton,
-                                    UiCapture,
-                                    Interaction::default(),
-                                ))
-                                .with_children(|button| {
-                                    button.spawn((
-                                        Text::new("Close"),
-                                        TextFont {
-                                            font_size: 13.0,
-                                            ..default()
-                                        },
-                                        TextColor(Color::srgb(0.82, 0.87, 0.92)),
-                                    ));
-                                });
-                        });
-
                     panel.spawn((
-                        Text::new("All Bodies"),
+                        Text::new("Select Body"),
                         TextFont {
-                            font_size: 13.0,
+                            font_size: 14.0,
                             ..default()
                         },
-                        TextColor(Color::srgb(0.51, 0.59, 0.71)),
+                        TextColor(Color::srgb(0.75, 0.8, 0.85)),
                     ));
 
                     panel
                         .spawn(Node {
                             flex_direction: FlexDirection::Row,
                             flex_wrap: FlexWrap::Wrap,
-                            column_gap: Val::Px(4.0), // Tighter horizontal spacing
-                            row_gap: Val::Px(4.0),    // Tighter vertical spacing
-                            max_height: Val::Px(250.0), // More compact height
-                            overflow: Overflow::clip_y(),
+                            column_gap: Val::Px(4.0),
+                            row_gap: Val::Px(4.0),
                             ..default()
                         })
                         .with_children(|bodies| {
@@ -260,75 +205,34 @@ pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
         .id();
 
     commands.entity(info_card).with_children(|parent| {
+        // Fixed header: the info toggle is the way to close the card, and a
+        // header that scrolls away would leave the card with no visible exit.
         parent
             .spawn(Node {
                 width: Val::Percent(100.0),
-                flex_direction: FlexDirection::Row,
-                align_items: AlignItems::FlexStart,
-                justify_content: JustifyContent::SpaceBetween,
-                column_gap: Val::Px(8.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(2.0),
                 ..default()
             })
             .with_children(|header| {
-                header
-                    .spawn(Node {
-                        flex_direction: FlexDirection::Column,
-                        flex_grow: 1.0,
-                        row_gap: Val::Px(2.0),
+                header.spawn((
+                    Text::new(""),
+                    TextFont {
+                        font_size: 16.0,
                         ..default()
-                    })
-                    .with_children(|text| {
-                        text.spawn((
-                            Text::new(""),
-                            TextFont {
-                                font_size: 16.0,
-                                ..default()
-                            },
-                            TextColor(Color::srgb(0.82, 0.87, 0.92)),
-                            InfoCardTitle,
-                        ));
-                        text.spawn((
-                            Text::new(""),
-                            TextFont {
-                                font_size: 12.0,
-                                ..default()
-                            },
-                            TextColor(Color::srgb(0.55, 0.62, 0.72)),
-                            InfoCardSubtitle,
-                        ));
-                    });
-
-                // In-card close target. The 44 px toggle above the card is the
-                // only other way out, and on a phone it sits in the corner that
-                // the status bar and gesture areas also claim.
-                header
-                    .spawn((
-                        Button,
-                        Node {
-                            width: Val::Px(64.0),
-                            height: Val::Px(36.0),
-                            border: UiRect::all(Val::Px(1.0)),
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.09, 0.11, 0.16, 0.9)),
-                        BorderColor::all(Color::srgba(0.196, 0.275, 0.431, 0.5)),
-                        BorderRadius::all(Val::Px(8.0)),
-                        InfoCardCloseButton,
-                        UiCapture,
-                        Interaction::default(),
-                    ))
-                    .with_children(|button| {
-                        button.spawn((
-                            Text::new("Close"),
-                            TextFont {
-                                font_size: 13.0,
-                                ..default()
-                            },
-                            TextColor(Color::srgb(0.82, 0.87, 0.92)),
-                        ));
-                    });
+                    },
+                    TextColor(Color::srgb(0.82, 0.87, 0.92)),
+                    InfoCardTitle,
+                ));
+                header.spawn((
+                    Text::new(""),
+                    TextFont {
+                        font_size: 12.0,
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.55, 0.62, 0.72)),
+                    InfoCardSubtitle,
+                ));
             });
 
         // The only part of the card that scrolls. `min_height` lets it shrink

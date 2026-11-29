@@ -41,21 +41,6 @@ pub enum MenuAction {
 #[derive(Component)]
 pub(crate) struct SelectorPanelRoot;
 
-/// The dimmed full-screen area behind the body selector.
-///
-/// It carries `Interaction` so a tap outside the list dismisses the selector:
-/// without it the overlay is an unresponsive shield that also covers the
-/// navigation bar, leaving no way out on a touch device.
-#[derive(Component)]
-pub(crate) struct SelectorBackdrop;
-
-/// Close target inside the body selector panel.
-///
-/// The panel can cover most of a phone screen, and its own body absorbs taps,
-/// so the backdrop margin around it is a poor way out.
-#[derive(Component)]
-pub(crate) struct SelectorCloseButton;
-
 #[derive(Resource, Default)]
 pub(crate) struct UiMenuState {
     pub selector_open: bool,
@@ -94,9 +79,6 @@ pub(crate) struct InfoCardToggleButton;
 /// scrolling header would carry that button off-screen on a phone.
 #[derive(Component)]
 pub(crate) struct InfoCardBodyScroll;
-
-#[derive(Component)]
-pub(crate) struct InfoCardCloseButton;
 
 #[derive(Component)]
 pub(crate) struct InfoCardExternalToggle;

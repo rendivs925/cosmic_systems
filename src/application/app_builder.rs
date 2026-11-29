@@ -329,6 +329,18 @@ fn android_diagnostics(
             ));
         }
         state.samples += 1;
+        // After the detailed start-up samples, keep a slow heartbeat. It is the
+        // only way to tell "the app is frozen" apart from "the UI stopped
+        // reacting" from a log file alone: a heartbeat that stops at a `ui:`
+        // line means the process hung, one that continues means it is alive.
+        if state.samples >= 6 && state.samples.is_multiple_of(6) {
+            let fps = state.frames as f32 / state.elapsed_s;
+            let memory = crate::android::diagnostics::memory_mb().unwrap_or(0);
+            diagnostics::log(&format!(
+                "perf: alive fps={fps:.1} mem_mb={memory} stalls={}",
+                state.stalls
+            ));
+        }
         state.elapsed_s = 0.0;
         state.frames = 0;
         state.max_delta_s = 0.0;
