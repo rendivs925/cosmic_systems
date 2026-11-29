@@ -21,11 +21,11 @@ pub fn spawn_menu_button(
     primary: bool,
 ) {
     let padding = if primary {
-        UiRect::new(Val::Px(16.0), Val::Px(16.0), Val::Px(10.0), Val::Px(10.0))
+        UiRect::new(Val::Px(13.0), Val::Px(13.0), Val::Px(8.0), Val::Px(8.0))
     } else {
-        UiRect::new(Val::Px(14.0), Val::Px(14.0), Val::Px(8.0), Val::Px(8.0))
+        UiRect::new(Val::Px(11.0), Val::Px(11.0), Val::Px(7.0), Val::Px(7.0))
     };
-    let radius = if primary { 16.0 } else { 12.0 };
+    let radius = if primary { 14.0 } else { 11.0 };
 
     parent
         .spawn((
@@ -43,7 +43,7 @@ pub fn spawn_menu_button(
             Interaction::default(),
         ))
         .with_children(|button| {
-            let (font, color) = text_style(14.0, Color::srgb(0.75, 0.8, 0.85)); // Larger font
+            let (font, color) = text_style(13.0, Color::srgb(0.75, 0.8, 0.85));
             button.spawn((Text::new(label), font, color));
         });
 }
@@ -367,10 +367,52 @@ pub fn build_info_body(planet: &Planet) -> String {
         }
     }
 
+    // Derived block. Everything here is computed from the same constants the
+    // simulation integrates (`PlanetConfig`), so it cannot drift from the
+    // authored numbers above and cannot be a typo. This is the physics lesson:
+    // gravity, escape velocity, density and orbital speed all follow from mass,
+    // radius and orbit.
+    append_derived_physics(&mut lines, planet);
+
     lines.join(
         "
 ",
     )
+}
+
+/// Append gravity, escape velocity, density and mean orbital speed.
+fn append_derived_physics(lines: &mut Vec<String>, planet: &Planet) {
+    use crate::domain::services::body_physics::{
+        escape_velocity_mps, mean_density_kgm3, mean_orbital_speed_mps, surface_gravity_mps2,
+    };
+
+    let mut derived = Vec::new();
+
+    if let Some(g) = surface_gravity_mps2(planet.mass_kg, planet.radius_km) {
+        derived.push(format!(
+            "Surface gravity: {g:.2} m/s^2 ({:.2} g)",
+            g / 9.806_65
+        ));
+    }
+    if let Some(v) = escape_velocity_mps(planet.mass_kg, planet.radius_km) {
+        derived.push(format!("Escape velocity: {:.1} km/s", v / 1_000.0));
+    }
+    if let Some(rho) = mean_density_kgm3(planet.mass_kg, planet.radius_km) {
+        derived.push(format!("Mean density: {rho:.0} kg/m^3"));
+    }
+    if let Some(v) = mean_orbital_speed_mps(planet.orbital_distance_au, planet.orbital_period_days)
+    {
+        derived.push(format!("Mean orbital speed: {:.1} km/s", v / 1_000.0));
+    }
+
+    if derived.is_empty() {
+        return;
+    }
+
+    section_header(lines, "Derived (from this simulation's constants)");
+    for line in derived {
+        lines.push(line);
+    }
 }
 
 pub fn section_header(lines: &mut Vec<String>, title: &str) {

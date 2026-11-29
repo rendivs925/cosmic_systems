@@ -68,12 +68,6 @@ pub fn setup_ui(mut commands: Commands) {
                 .with_children(|menu| {
                     spawn_menu_button(menu, "Explore", MenuAction::Explore, true);
                     spawn_menu_button(menu, "Orbits", MenuAction::Orbits, false);
-                    // The info card's toggle. It used to be a 44x44 button in the
-                    // top-right corner, which sat in the status-bar/gesture zone
-                    // and was missed constantly: the device log showed closing
-                    // taps landing 11-196 px to the left of it, hitting nothing.
-                    // The navbar is where the thumb already is.
-                    spawn_menu_button(menu, "Info", MenuAction::Info, false);
                 });
             });
 
@@ -98,6 +92,57 @@ pub fn setup_ui(mut commands: Commands) {
     // `reconcile_panel_lifecycle`. An entity that does not exist cannot be
     // drawn, which is the only visibility guarantee that does not rely on
     // `Display`/`Visibility` reaching the renderer.
+
+    // Info toggle: the same 44 px top-right icon the desktop layout uses. It is
+    // a permanent root so it survives the card being destroyed on close.
+    commands
+        .spawn((
+            Button,
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(20.0),
+                top: Val::Px(20.0),
+                width: Val::Px(44.0),
+                height: Val::Px(44.0),
+                border: UiRect::all(Val::Px(1.0)),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.031, 0.039, 0.063, 0.78)),
+            BorderColor::all(Color::srgba(0.196, 0.275, 0.431, 0.35)),
+            BorderRadius::all(Val::Px(8.0)),
+            InfoCardToggleButton,
+            // Above the card (15) so the toggle that opened it stays tappable.
+            GlobalZIndex(20),
+            UiCapture,
+            Interaction::default(),
+        ))
+        .with_children(|button| {
+            button
+                .spawn(Node {
+                    width: Val::Px(8.0),
+                    height: Val::Px(13.0),
+                    flex_direction: FlexDirection::Column,
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    row_gap: Val::Px(2.0),
+                    ..default()
+                })
+                .with_children(|icon| {
+                    for height in [2.5, 8.0, 2.5] {
+                        icon.spawn((
+                            Node {
+                                width: Val::Px(2.5),
+                                height: Val::Px(height),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.78, 0.84, 0.94)),
+                            BorderRadius::all(Val::Px(8.0)),
+                        ));
+                    }
+                });
+        });
 
     let notifications = commands
         .spawn((

@@ -76,6 +76,26 @@ authoritative f64 simulation state
   orientation and flight `RenderOrigin` as terrain meshes. The view is shown
   only when both master debug and its F10 category toggle are enabled.
 
+## Lighting and composition
+
+- The Sun is a single `PointLight` at the origin whose intensity is derived from
+  the solar constant; light direction is therefore radial and physically
+  correct. Do not add a directional light for the Sun.
+- Night sides are genuinely unlit for an airless body. `AmbientLight` is the
+  presentation term that keeps them *legible* rather than crushed to black — it
+  is a rendering choice, not modelled radiance, and must stay low enough that
+  the terminator and phase geometry are still driven by the Sun. It is applied
+  after the physically scaled irradiance, so it cannot invert day/night.
+  Current value: `brightness: 0.22`, cool tint, in
+  `src/application/solar_system_startup.rs`.
+- Never fake a night-side fill with albedo-derived emissive: an earlier revision
+  did that and it erased the terminator. Emissive is reserved for the Sun and
+  bodies with a real emission texture (for example Earth's city lights).
+- One camera per window. The UI renders in the scene camera's pass; a second
+  overlay camera (`Camera2d` with `clear_color: None`) becomes the default UI
+  target and composites with `LoadOp::Load`, which left closed panels visible on
+  the target Android GPU. See the `android-ui-presentation` skill.
+
 ## Validation
 
 Test pure conversions and interpolation behaviour without opening a window. For

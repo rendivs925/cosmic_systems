@@ -343,23 +343,32 @@ am start -n com.rendivs925.cosmicsystems/.MainActivity --es mode craft
 
 ### Overlay stacking
 
-Every top-level panel (`navbar`, body selector, info card, info toggle,
+Every top-level panel (`navbar`, body list, info card, info toggle,
 notifications) is its own UI **root**, and `ZIndex` only orders *siblings* inside
 one hierarchy. Cross-root ordering therefore needs `GlobalZIndex`:
 
 | Root | `GlobalZIndex` |
 | --- | --- |
-| body selector backdrop | 10 |
 | navigation bar | 11 |
+| body list | 12 |
 | info card | 15 |
 | info toggle | 20 |
 | notifications | 30 |
 
-Without this the selector backdrop sat above the navigation bar, so "Explore"
-could not be tapped a second time and the modal could not be dismissed; the same
-ambiguity could put the info card above its own toggle. The backdrop now also
-carries `Interaction`, so tapping outside the body list closes it, while the
-panel itself absorbs taps on the gaps between buttons.
+There is no backdrop. It used to be a full-screen root at z=10 that sat above
+the navigation bar in the wrong order and absorbed taps, which is what made the
+panel look stuck. The body list is now a compact strip anchored
+`NAVBAR_RESERVE_PX` above the bar, and it does not cover the scene.
+
+### Overlay lifetime
+
+`reconcile_panel_lifecycle` (registered after `handle_nav_interactions`) spawns
+the body list when `selector_open` becomes true and despawns it when it becomes
+false; the same for the info card and `info_card_open`. Nothing is created at
+startup, so there is no hidden entity to come back.
+
+`Display` and `Visibility` are still applied by `sync_panel_visibility` for Zen
+mode, but they are not what makes a closed panel disappear — despawning is.
 
 ### Texture availability
 
@@ -399,42 +408,39 @@ the gesture.
 
 The body list and the info card are separate UI roots, so `GlobalZIndex` orders
 them (navbar 11 < body list 12 < info card 15 < info toggle 20 < toasts 30).
+The layout is identical to desktop — there is no `cfg` branch — so button
+positions, sizes and ordering match; only the window size differs.
 
-**Neither overlay is a modal.** The body list used to be a full-screen root with
-a dimmed backdrop: it covered the scene, sat above/below the navbar in ways that
-were hard to reason about, and absorbed the taps meant for the rest of the UI,
-so the app looked frozen with no way out. It is now a compact strip anchored
-`NAVBAR_RESERVE_PX` above the navbar and sized to its content. There is no
-backdrop and nothing full-screen, so a stray tap always reaches the scene or a
-button. The only exits are the buttons themselves — Explore toggles the list,
-Orbits toggles the orbit overlay and closes the list, the info toggle opens and
-closes the card — which is also what a touch user expects from a toggle.
+**One camera per window.** `setup_ui` no longer spawns a `Camera2d`.
+`ComputedUiTargetCamera` picks the highest-`order` camera as the default UI
+target, so a separate UI camera became the target and rendered in a second pass
+with `clear_color: None`, i.e. `LoadOp::Load`. On the target GPU (Samsung
+Xclipse 550, Vulkan) that second pass did not reliably preserve the first pass's
+image: a closed panel kept its pixels while its entity no longer existed
+(`panel: … n=0`). With one camera the UI renders in the scene camera's pass,
+which clears the target every frame, so nothing stale can survive.
 
-**One system owns overlay visibility.** `sync_panel_visibility` runs every frame
-in `PostUpdate` before `UiSystems::Layout` and is the only writer of `Display`
-and `Visibility` for the two roots. It reads `UiMenuState` alone:
-`selector_open` ⇔ list visible, `info_card_open` ⇔ card visible, both suppressed
-by Zen mode.
+**Closed overlays are destroyed, not hidden.** `reconcile_panel_lifecycle`
+spawns a panel when its toggle opens and despawns it (children included) when it
+closes. `Display::None` and `Visibility::Hidden` were both measured correctly at
+`Vec2(0,0)` and still left pixels on screen; an entity that does not exist has
+no geometry.
 
-That replaced three separate failure modes:
+**Three ways out of every overlay**, because a 44 px corner target is missed
+constantly on a phone (the log showed closing taps landing 11–196 px away):
 
-- `update_navbar` derived the list's visibility from `selector_open && !hide_ui`
-  and `update_info_card` derived the card's from `info_card_open &&
-  selected_planet.entity.is_some()`. Both conditions could disagree with the
-  toggle, so a panel could stay up while its toggle was closed, or never appear
-  while its toggle was open.
-- Both writes used `single_mut()`, which fails silently. A second root would
-  have turned visibility into a permanent no-op with no error.
-- The list's `Display` was applied behind `update_navbar`'s 16 ms rate limit.
+- the toggle itself — Explore and Orbits in the navbar, the info icon top-right,
+  exactly as on desktop;
+- a tap on the panel body anywhere that is not one of its buttons;
+- a tap in the 3D scene.
 
-Because the card is now visible whenever `info_card_open` is set, it shows a
-placeholder ("Body Info" / "Tap a body in the scene…") when nothing is selected.
-Previously the toggle could be "open" with nothing on screen — the button looked
-dead on a phone.
+**The card is visible whenever `info_card_open` is set.** With no selection it
+shows a placeholder ("Body Info" / "Tap a body in the scene…") instead of being
+silently hidden while its toggle claimed to be open.
 
 **The idle auto-hide is disabled on Android.** `ui_focus_system` runs in
 `PreUpdate`, and a `Display::None` button has zero size, so the tap that wakes an
-auto-hidden bar is consumed restoring it and never reaches Explore or Info. On
+auto-hidden bar is consumed restoring it and never reaches Explore or Orbits. On
 desktop the cursor keeps resetting the timer, so the bar rarely hides; on a phone
 the screen sits untouched and the first tap on a toggle is swallowed. Desktop
 behaviour is unchanged.
@@ -443,7 +449,7 @@ The card must never reach the navbar. Anchoring it with `top: 72px` and
 `max_height: 70vh` alone was not enough: on an 832x384 logical landscape screen
 70 vh ended at y=341 while the navbar starts at y=302, so the card — which is
 above the navbar in z-order — covered the upper half of Explore/Orbits and
-swallowed the taps aimed at them. `update_info_card` now replaces the cap with
+swallowed the taps aimed at them. `update_info_card` replaces the cap with
 `min(70% of the window height, window height - 160px)`, i.e. the space between
 the info toggle and the navbar (the 160 px are the 72 px top offset and the
 88 px the bar occupies at the bottom).

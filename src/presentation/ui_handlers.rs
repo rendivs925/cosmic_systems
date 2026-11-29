@@ -54,6 +54,7 @@ pub(crate) fn handle_nav_interactions(
     menu_interactions: Query<(&Interaction, &MenuButton), Changed<Interaction>>,
     panel_backgrounds: Query<&Interaction, (Changed<Interaction>, With<SelectorPanelBackground>)>,
     card_backgrounds: Query<&Interaction, (Changed<Interaction>, With<InfoCardRoot>)>,
+    info_toggle: Query<&Interaction, (Changed<Interaction>, With<InfoCardToggleButton>)>,
     mut selected_planet: ResMut<SelectedPlanet>,
     mut selectable_query: Query<(Entity, &mut Selectable)>,
     mut solar_params: ResMut<SolarSystemParameters>,
@@ -79,12 +80,17 @@ pub(crate) fn handle_nav_interactions(
                 menu_state.info_card_open = false;
                 log_ui(&format!("ui: orbits on={}", solar_params.show_orbits));
             }
-            MenuAction::Info => {
-                menu_state.info_card_open = !menu_state.info_card_open;
-                menu_state.selector_open = false;
-                log_ui(&format!("ui: info open={}", menu_state.info_card_open));
-            }
         }
+    }
+
+    // The top-right info icon, the same toggle as on desktop.
+    for interaction in info_toggle.iter() {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        menu_state.info_card_open = !menu_state.info_card_open;
+        menu_state.selector_open = false;
+        log_ui(&format!("ui: info open={}", menu_state.info_card_open));
     }
 
     // A tap on the body list itself — anywhere that is not a body button —
@@ -244,7 +250,6 @@ pub(crate) fn update_navbar(
         let active = match button.action {
             MenuAction::Orbits => solar_params.show_orbits,
             MenuAction::Explore => menu_state.selector_open,
-            MenuAction::Info => menu_state.info_card_open,
         };
 
         let display = if hide_ui {
@@ -721,6 +726,7 @@ pub(crate) fn update_cursor_icon(
     windows: Query<Entity, With<Window>>,
     nav_buttons: Query<&Interaction, With<NavButton>>,
     menu_buttons: Query<&Interaction, With<MenuButton>>,
+    info_toggles: Query<&Interaction, With<InfoCardToggleButton>>,
 ) {
     let Ok(window_entity) = windows.single() else {
         return;
@@ -728,6 +734,7 @@ pub(crate) fn update_cursor_icon(
     let hovering = nav_buttons
         .iter()
         .chain(menu_buttons.iter())
+        .chain(info_toggles.iter())
         .any(|interaction| *interaction == Interaction::Hovered);
 
     let new_cursor = if hovering {

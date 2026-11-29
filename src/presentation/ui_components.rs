@@ -35,7 +35,6 @@ pub(crate) struct MenuButton {
 pub enum MenuAction {
     Explore,
     Orbits,
-    Info,
 }
 
 #[derive(Component)]
@@ -44,9 +43,7 @@ pub(crate) struct SelectorPanelRoot;
 /// The visible body of the body list.
 ///
 /// It carries `Interaction` so a tap on the panel *itself* — anywhere that is
-/// not a body button — closes it. The panel is a large target, unlike the 44 px
-/// corner toggle it replaced, so "tap the panel to dismiss" is a reliable exit
-/// on a phone.
+/// not a body button — closes it.
 #[derive(Component)]
 pub(crate) struct SelectorPanelBackground;
 
@@ -59,8 +56,13 @@ pub(crate) struct UiMenuState {
 #[derive(Component)]
 pub(crate) struct InfoCardRoot;
 
+/// The info toggle in the top-right corner, matching the desktop layout.
+#[derive(Component)]
+pub(crate) struct InfoCardToggleButton;
+
 /// Distance from the top of the screen to the info card, in logical pixels.
-pub(crate) const INFO_CARD_TOP_PX: f32 = 16.0;
+/// It clears the 44 px info toggle, which sits at `top: 20`.
+pub(crate) const INFO_CARD_TOP_PX: f32 = 72.0;
 
 /// Space the navbar occupies at the bottom of the screen, in logical pixels:
 /// its 10 px margin plus the 56 px bar and 8 px padding on either side.

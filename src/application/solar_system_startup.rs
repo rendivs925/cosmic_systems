@@ -75,9 +75,17 @@ pub fn setup_space(
 
     // Set up dark space environment with restrained ambient light for premium contrast.
     commands.insert_resource(ClearColor(Color::srgb(0.005, 0.005, 0.01))); // Extremely dark space
+                                                                           // Night-side fill. Physically, a body with no atmosphere and no emission is
+                                                                           // black on its night side, and an earlier revision made it exactly that —
+                                                                           // which made the surface unreadable in an educational view. This is the same
+                                                                           // compromise planetarium software makes: a low, slightly cool ambient term
+                                                                           // keeps the dark limb legible while the terminator and the day side stay
+                                                                           // dominated by the Sun. Brightness is a presentation choice, not a modelled
+                                                                           // radiance; it is applied after the physically scaled solar irradiance, so it
+                                                                           // cannot change the day/night contrast direction or the phase geometry.
     commands.insert_resource(AmbientLight {
-        color: Color::srgb(0.2, 0.25, 0.3),
-        brightness: 0.07,
+        color: Color::srgb(0.22, 0.25, 0.32),
+        brightness: 0.22,
         affects_lightmapped_meshes: true,
     });
 
