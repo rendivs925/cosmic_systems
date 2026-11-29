@@ -238,6 +238,16 @@ The file handle stays open for the process lifetime and the log is capped at
 cost a FUSE round-trip on the render thread — precisely where a tap has to stay
 responsive.
 
+UI lines are one per event, never per frame: `ui: explore open=…`,
+`ui: orbits on=…`, `ui: nav select=…`, `ui: info open=…`, `ui: info closed`,
+`ui: selector closed`, `ui: scene tap closed info`, `ui: backdrop closed
+selector`, `select: tap <body>`. They prove that a press reached the handler and
+what the state became. `panel:` lines are the other half of the answer: they log
+the drawn `Display` and pixel size of the selector and the info card whenever
+either changes, so "the panel will not close" can be split into "the state never
+flipped" (`ui:` line missing) and "layout never followed it" (`panel:` line
+still reports `Flex` with a non-zero size).
+
 `build.rs` reads the package id from `ANDROID_PACKAGE_NAME` (set by the build
 script); `CARGO_APK2_PACKAGE` remains as a fallback for the legacy pipeline.
 
@@ -383,12 +393,61 @@ the gesture.
 
 The body list and the info card are separate UI roots, so `GlobalZIndex` orders
 them (backdrop 10 < navbar 11 < info card 15 < info toggle 20 < toasts 30), and
-the backdrop absorbs a tap so it can dismiss the list. The info card is capped at
-70 vh and owns a `ScrollPosition`: Bevy 0.17 clips `overflow: Scroll` but never
-moves the offset itself, so `scroll_info_card` accumulates touch drags and
-desktop wheel notches into it and layout clamps the result. It runs before
-`update_camera_controller`, which clears wheel messages while the pointer is over
-UI.
+the backdrop absorbs a tap so it can dismiss the list. Because the navbar is
+*above* the backdrop, the backdrop root reserves `NAVBAR_RESERVE_PX` of bottom
+padding, so a centred panel cannot end up underneath the bar where its rows
+would be untappable.
+
+Both overlays have their own `Close` button. On a phone the backdrop margin
+around a 90 %-wide panel is only a few pixels, and the panel body absorbs taps,
+so "tap outside" alone is a poor way out and the list looks stuck open.
+
+The card must never reach the navbar. Anchoring it with `top: 72px` and
+`max_height: 70vh` alone was not enough: on an 832x384 logical landscape screen
+70 vh ended at y=341 while the navbar starts at y=302, so the card — which is
+above the navbar in z-order — covered the upper half of Explore/Orbits and
+swallowed the taps aimed at them. `update_info_card` now replaces the cap with
+`min(70% of the window height, window height - 160px)`, i.e. the space between
+the info toggle and the navbar (the 160 px are the 72 px top offset and the
+88 px the bar occupies at the bottom). The card also opens with its own `Close`
+button, so dismissing it never depends on the 44 px toggle in the screen corner.
+
+Only the card's body scrolls. Bevy 0.17 clips `overflow: Scroll` but never moves
+the offset itself, so the body wrapper owns a `ScrollPosition` and
+`scroll_info_card` accumulates touch drags and desktop wheel notches into it,
+clamping to `content_size - size` (converted to logical pixels). It runs before
+`update_camera_controller`, which clears wheel messages while the pointer is
+over UI. The header stays outside the scrolling node so the close button cannot
+be scrolled away.
+
+Opening one overlay closes the other: two stacked panels on a phone leave no
+area to tap through. A tap in the scene also closes the card — it has no
+full-screen backdrop, because that would either cover the navbar or swallow
+camera drags, so `dismiss_card_on_scene_tap` reacts to the `TapSelectionRequest`
+the touch layer already publishes.
+
+Picking a body from the list always closes the list. It used to close only when
+the selection changed, so tapping the body that was already selected left the
+panel covering the screen with no visible effect — the panel looked stuck open.
+
+### Selecting a body by tapping it
+
+`handle_mouse_planet_selection` reads `Window`'s cursor, which winit's Android
+backend never sets, so a tap on a planet used to do nothing. `publish_tap_selection`
+in `src/android/presentation.rs` turns a short touch (under 20 logical px of
+travel) that does not land on a widget into a `TapSelectionRequest`, which the
+existing raycast already consumes. The request is a message rather than a cursor
+write because `ui_focus_system` gives the cursor priority over `Touches`
+(bevyengine/bevy#2333), which would disable every button.
+
+Both the start and the end of the touch are checked against the UI, not just the
+release point: a body button closes the Explore panel on touch-down, so at
+release that widget is gone and the same finger would otherwise be re-read as a
+scene tap, re-selecting whatever body happened to sit behind the panel.
+
+A tap also never *deselects*. Desktop keeps the click-to-toggle behaviour, but a
+finger tap has no hover cue to show that the body is already selected, and a
+stray tap in space would clear the selection and hide the info card.
 
 The loading screen has a branded wordmark, animated pulse indicator, and
 cycling contextual tips. On completion it fades out smoothly (0.45 s) into the

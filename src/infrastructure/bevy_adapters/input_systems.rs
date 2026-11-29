@@ -95,6 +95,7 @@ pub fn handle_mouse_planet_selection(
 ) {
     // Touch devices have no cursor; the tap layer reports the position directly.
     let tap_position = tap_requests.read().last().map(|request| request.position);
+    let from_touch = tap_position.is_some();
 
     // Desktop path: a left click while the pointer is not over the UI.
     if tap_position.is_none()
@@ -147,17 +148,26 @@ pub fn handle_mouse_planet_selection(
     }
 
     // Update selection (idempotent - clicking selected planet deselects it)
+    //
+    // A touch tap only ever *selects*. Desktop has a hover cue and a deliberate
+    // click, so toggling off is reasonable there; a finger tap does not, and a
+    // stray tap in space would otherwise clear the selection and hide the
+    // selected body's info card. `tap_position` is only produced by the touch
+    // layer, so it distinguishes the two inputs.
     if let Some(selected_entity) = closest_entity {
         // Check if this planet is already selected
         if selected_planet.entity == Some(selected_entity) {
-            // Clicking on already selected planet - deselect it
-            selected_planet.entity = None;
-            selected_planet.name = None;
-            if let Some(target) = craft_target.as_mut() {
-                target.entity = None;
-                target.name = None;
+            // Tapping the selected body again is a no-op on touch (see above);
+            // on desktop it deselects.
+            if !from_touch {
+                selected_planet.entity = None;
+                selected_planet.name = None;
+                if let Some(target) = craft_target.as_mut() {
+                    target.entity = None;
+                    target.name = None;
+                }
+                println!("Deselected planet (clicked on selected)");
             }
-            println!("Deselected planet (clicked on selected)");
         } else {
             // Clicking on different planet - select it
             if let Ok((_, selectable, _, _)) = selectable_query.get(selected_entity) {
@@ -169,11 +179,14 @@ pub fn handle_mouse_planet_selection(
                     println!("Craft traveling to {}", selectable.name);
                 }
                 println!("Selected planet: {}", selectable.name);
+                // The device log is the only way to see this on a phone.
+                #[cfg(target_os = "android")]
+                crate::android::diagnostics::log(&format!("select: tap {}", selectable.name));
             }
         }
     } else {
         // Clicked on empty space - only deselect if something is selected
-        if selected_planet.entity.is_some() {
+        if !from_touch && selected_planet.entity.is_some() {
             selected_planet.entity = None;
             selected_planet.name = None;
             if let Some(target) = craft_target.as_mut() {

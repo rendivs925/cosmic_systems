@@ -17,7 +17,15 @@ use bevy::window::PrimaryWindow;
 use crate::android::diagnostics;
 use crate::infrastructure::bevy_adapters::camera_systems::apply_camera_transform;
 use crate::infrastructure::bevy_adapters::entity_components::{CameraController, CameraMode};
-use crate::infrastructure::bevy_adapters::ui_components::{CameraInputState, SelectedPlanet};
+use crate::infrastructure::bevy_adapters::input_systems::handle_mouse_planet_selection;
+use crate::infrastructure::bevy_adapters::ui_components::{
+    CameraInputState, SelectedPlanet, TapSelectionRequest,
+};
+use crate::presentation::ui_components::{InfoCardRoot, SelectorPanelRoot};
+
+/// Maximum finger travel, in logical pixels, for a touch to still count as a tap
+/// rather than a camera drag.
+const TAP_SLOP: f32 = 20.0;
 
 #[derive(Default)]
 struct TouchState {
@@ -33,8 +41,93 @@ pub fn install(app: &mut App) {
     // depending on system registration order.
     app.add_systems(
         Update,
-        (touch_camera_controls, log_touch_state).before(apply_camera_transform),
+        (
+            touch_camera_controls,
+            log_touch_state,
+            // Selection must be published before the raycast consumes it.
+            publish_tap_selection.before(handle_mouse_planet_selection),
+        )
+            .before(apply_camera_transform),
     );
+    // Runs after layout so the reported size is the one actually drawn.
+    app.add_systems(
+        PostUpdate,
+        log_panel_geometry.after(bevy::ui::UiSystems::Layout),
+    );
+}
+
+/// Log the drawn geometry of the two dismissable panels whenever it changes.
+///
+/// "The panel will not close" has two very different causes — the state did not
+/// flip, or layout never followed it — and only the device can tell them apart.
+/// One line per change keeps that answer in the startup log without touching
+/// the log on steady frames.
+#[expect(
+    clippy::type_complexity,
+    reason = "The cached tuple is the whole point: one comparison decides whether to log."
+)]
+fn log_panel_geometry(
+    mut last: Local<Option<(Option<Display>, Vec2, Option<Display>, Vec2)>>,
+    selector: Query<(&ComputedNode, &Node), With<SelectorPanelRoot>>,
+    card: Query<(&ComputedNode, &Node), With<InfoCardRoot>>,
+) {
+    let read = |node: Option<(&ComputedNode, &Node)>| match node {
+        Some((computed, style)) => (Some(style.display), computed.size()),
+        None => (None, Vec2::ZERO),
+    };
+    let (selector_display, selector_size) = read(selector.iter().next());
+    let (card_display, card_size) = read(card.iter().next());
+    let current = (selector_display, selector_size, card_display, card_size);
+    if *last == Some(current) {
+        return;
+    }
+    *last = Some(current);
+    diagnostics::log(&format!(
+        "panel: selector={selector_display:?} {:?} card={card_display:?} {:?}",
+        selector_size, card_size
+    ));
+}
+
+/// Turn a short touch on the 3D view into a body-selection request.
+///
+/// `handle_mouse_planet_selection` reads `Window`'s cursor on desktop, but
+/// winit's Android backend never sets one, so without this a tap on a planet
+/// does nothing and the scene looks frozen. The position is published as a
+/// message rather than written into the cursor: `ui_focus_system` prefers the
+/// cursor over `Touches` (bevyengine/bevy#2333), so writing it would disable
+/// every UI button.
+fn publish_tap_selection(
+    touches: Res<Touches>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    ui_nodes: Query<(&UiGlobalTransform, &ComputedNode)>,
+    mut requests: MessageWriter<TapSelectionRequest>,
+) {
+    let scale_factor = windows.single().map(|w| w.scale_factor()).unwrap_or(1.0);
+    let over_ui = |position: Vec2| {
+        // Hidden nodes have a zero size, so a closed panel cannot swallow a
+        // scene tap.
+        let physical = position * scale_factor;
+        ui_nodes
+            .iter()
+            .any(|(transform, node)| node.contains_point(*transform, physical))
+    };
+    for touch in touches.iter_just_released() {
+        if touch.start_position().distance(touch.position()) > TAP_SLOP {
+            continue;
+        }
+        // A tap that *starts* on a widget belongs to that widget. Checking only
+        // the release point was not enough: a body button closes the Explore
+        // panel on touch-down, so at release the widget is gone and the same
+        // finger would be re-read as a scene tap — re-selecting whatever body
+        // happened to be behind the panel and undoing the user's choice.
+        if over_ui(touch.start_position()) || over_ui(touch.position()) {
+            continue;
+        }
+        requests.write(TapSelectionRequest {
+            position: touch.position(),
+        });
+        diagnostics::log(&format!("tap: scene tap at {:?}", touch.position()));
+    }
 }
 
 /// Record touch and focus state on every press and release.

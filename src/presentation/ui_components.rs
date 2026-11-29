@@ -49,6 +49,13 @@ pub(crate) struct SelectorPanelRoot;
 #[derive(Component)]
 pub(crate) struct SelectorBackdrop;
 
+/// Close target inside the body selector panel.
+///
+/// The panel can cover most of a phone screen, and its own body absorbs taps,
+/// so the backdrop margin around it is a poor way out.
+#[derive(Component)]
+pub(crate) struct SelectorCloseButton;
+
 #[derive(Resource, Default)]
 pub(crate) struct UiMenuState {
     pub selector_open: bool,
@@ -57,6 +64,17 @@ pub(crate) struct UiMenuState {
 
 #[derive(Component)]
 pub(crate) struct InfoCardRoot;
+
+/// Distance from the top of the screen to the info card, in logical pixels.
+/// It clears the 44 px info toggle, which sits at `top: 20`.
+pub(crate) const INFO_CARD_TOP_PX: f32 = 72.0;
+
+/// Space the navbar occupies at the bottom of the screen, in logical pixels:
+/// its 10 px margin plus the 56 px bar and 8 px padding on either side.
+///
+/// Both the info card and the body selector must stay above it, because the
+/// navbar is *higher* in z-order than their shared backdrop.
+pub(crate) const NAVBAR_RESERVE_PX: f32 = 88.0;
 
 #[derive(Component)]
 pub(crate) struct InfoCardTitle;
@@ -69,6 +87,16 @@ pub(crate) struct InfoCardBody;
 
 #[derive(Component)]
 pub(crate) struct InfoCardToggleButton;
+
+/// The only scrolling part of the info card.
+///
+/// The card itself must not scroll: its header holds the close button, and a
+/// scrolling header would carry that button off-screen on a phone.
+#[derive(Component)]
+pub(crate) struct InfoCardBodyScroll;
+
+#[derive(Component)]
+pub(crate) struct InfoCardCloseButton;
 
 #[derive(Component)]
 pub(crate) struct InfoCardExternalToggle;

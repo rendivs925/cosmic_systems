@@ -376,6 +376,7 @@ impl Plugin for SolarSystemModePlugin {
         app.add_systems(Update, update_ui_idle);
         app.add_systems(Update, update_navbar);
         app.add_systems(Update, update_info_card);
+        app.add_systems(Update, dismiss_card_on_scene_tap);
         app.add_systems(Update, update_notifications_ui);
         // `update_camera_controller` clears wheel messages while the pointer is
         // over the UI, so the card must read them first or its scroll would
@@ -829,6 +830,7 @@ impl Plugin for RocketModePlugin {
                 update_ui_idle,
                 update_navbar,
                 update_info_card,
+                dismiss_card_on_scene_tap,
                 scroll_info_card,
                 // Shared screenshot/performance systems queue notifications in
                 // every mode, so rocket mode must drain and render them too;

@@ -11,8 +11,8 @@ use crate::infrastructure::bevy_adapters::craft::components::CraftTravelTarget;
 use crate::infrastructure::bevy_adapters::entity_components::{PlanetComponent, Selectable};
 use crate::infrastructure::bevy_adapters::performance_components::PerformanceStats;
 use crate::infrastructure::bevy_adapters::ui_components::{
-    NotificationQueue, NotificationType, SelectedPlanet, UiPointerState, VideoRecordingState,
-    ZenMode,
+    NotificationQueue, NotificationType, SelectedPlanet, TapSelectionRequest, UiPointerState,
+    VideoRecordingState, ZenMode,
 };
 use crate::presentation::ui_components::*;
 use crate::presentation::ui_helpers::*;
@@ -52,6 +52,11 @@ pub(crate) fn handle_nav_interactions(
     interactions: Query<(&Interaction, &NavButton), Changed<Interaction>>,
     menu_interactions: Query<(&Interaction, &MenuButton), Changed<Interaction>>,
     info_card_interactions: Query<&Interaction, (Changed<Interaction>, With<InfoCardToggleButton>)>,
+    info_close_interactions: Query<&Interaction, (Changed<Interaction>, With<InfoCardCloseButton>)>,
+    selector_close_interactions: Query<
+        &Interaction,
+        (Changed<Interaction>, With<SelectorCloseButton>),
+    >,
     backdrop_interactions: Query<&Interaction, (Changed<Interaction>, With<SelectorBackdrop>)>,
     mut selected_planet: ResMut<SelectedPlanet>,
     mut selectable_query: Query<(Entity, &mut Selectable)>,
@@ -66,6 +71,11 @@ pub(crate) fn handle_nav_interactions(
         match button.action {
             MenuAction::Explore => {
                 menu_state.selector_open = !menu_state.selector_open;
+                // Two overlays at once leave no area to tap through, and on a
+                // phone the body list covers most of the card anyway.
+                if menu_state.selector_open {
+                    menu_state.info_card_open = false;
+                }
                 log_ui(&format!("ui: explore open={}", menu_state.selector_open));
             }
             MenuAction::Orbits => {
@@ -76,9 +86,29 @@ pub(crate) fn handle_nav_interactions(
     }
 
     for interaction in info_card_interactions.iter() {
-        if *interaction == Interaction::Pressed {
-            menu_state.info_card_open = !menu_state.info_card_open;
-            log_ui(&format!("ui: info open={}", menu_state.info_card_open));
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        // Nothing to describe without a selected body: the card would stay
+        // hidden while `info_card_open` claimed otherwise, which also kept the
+        // whole interface awake.
+        if selected_planet.entity.is_none() {
+            log_ui("ui: info ignored (no selection)");
+            continue;
+        }
+        menu_state.info_card_open = !menu_state.info_card_open;
+        if menu_state.info_card_open {
+            menu_state.selector_open = false;
+        }
+        log_ui(&format!("ui: info open={}", menu_state.info_card_open));
+    }
+
+    // The card's own close target, so dismissing it never depends on finding
+    // the 44 px toggle in the screen corner.
+    for interaction in info_close_interactions.iter() {
+        if *interaction == Interaction::Pressed && menu_state.info_card_open {
+            menu_state.info_card_open = false;
+            log_ui("ui: info closed");
         }
     }
 
@@ -88,6 +118,16 @@ pub(crate) fn handle_nav_interactions(
         if *interaction == Interaction::Pressed && menu_state.selector_open {
             menu_state.selector_open = false;
             log_ui("ui: backdrop closed selector");
+        }
+    }
+
+    // The list's own close target. The backdrop margin around a 90 %-wide panel
+    // is only a few pixels on a phone, and the panel body absorbs taps, so
+    // without this the list looks stuck open.
+    for interaction in selector_close_interactions.iter() {
+        if *interaction == Interaction::Pressed && menu_state.selector_open {
+            menu_state.selector_open = false;
+            log_ui("ui: selector closed");
         }
     }
 
@@ -110,11 +150,16 @@ pub(crate) fn handle_nav_interactions(
         }
         log_ui(&format!("ui: nav select={}", button.name));
 
+        // Picking a body always dismisses the list. It used to close only when
+        // the selection *changed*, so tapping the body that was already
+        // selected left the panel covering the screen with no visible effect —
+        // the panel looked stuck open.
+        menu_state.selector_open = false;
+
         // Only update selection if it's different (idempotent)
         if selected_planet.entity != target_entity {
             selected_planet.entity = target_entity;
             selected_planet.name = target_entity.map(|_| button.name.clone());
-            menu_state.selector_open = false;
 
             for (entity, mut selectable) in selectable_query.iter_mut() {
                 selectable.selected = Some(entity) == target_entity;
@@ -158,7 +203,10 @@ pub(crate) fn update_navbar(
         Query<&mut Node, With<SelectorPanelRoot>>,
     )>,
 ) {
-    let has_open_panels = menu_state.selector_open || menu_state.info_card_open;
+    // A card with no body selected is not drawn, so it must not keep the whole
+    // interface awake either.
+    let has_open_panels =
+        menu_state.selector_open || (menu_state.info_card_open && selected_planet.entity.is_some());
     let is_idle = time.elapsed_secs() - idle_state.last_activity > idle_state.idle_timeout;
     let hide_ui = zen_mode.enabled || (is_idle && !has_open_panels);
 
@@ -267,34 +315,67 @@ pub(crate) fn update_navbar(
     }
 }
 
+/// Dismiss the info card when the user touches the 3D view.
+///
+/// The card has no full-screen backdrop, because one would either cover the
+/// navbar or swallow camera drags. A tap in the scene is published as a
+/// [`TapSelectionRequest`] instead, and that is enough to make "tap outside to
+/// close" work without adding anything that can block input.
+pub(crate) fn dismiss_card_on_scene_tap(
+    mut taps: MessageReader<TapSelectionRequest>,
+    mut menu_state: ResMut<UiMenuState>,
+) {
+    if taps.read().count() == 0 {
+        return;
+    }
+    if menu_state.info_card_open {
+        menu_state.info_card_open = false;
+        log_ui("ui: scene tap closed info");
+    }
+}
+
 #[expect(
     clippy::type_complexity,
-    reason = "The ParamSet keeps mutually exclusive UI text queries borrow-safe."
+    clippy::too_many_arguments,
+    reason = "The ParamSet keeps mutually exclusive UI text queries borrow-safe, and this \
+              system receives the independent window, card, scroll and text queries."
 )]
 pub(crate) fn update_info_card(
     selected_planet: Res<SelectedPlanet>,
     planet_query: Query<&PlanetComponent>,
     menu_state: Res<UiMenuState>,
     zen_mode: Res<ZenMode>,
-    mut root_query: Query<(&mut Node, &mut ScrollPosition), With<InfoCardRoot>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut root_query: Query<&mut Node, With<InfoCardRoot>>,
+    mut scroll_query: Query<&mut ScrollPosition, With<InfoCardBodyScroll>>,
     mut text_queries: ParamSet<(
         Query<&mut Text, With<InfoCardTitle>>,
         Query<&mut Text, With<InfoCardSubtitle>>,
         Query<&mut Text, With<InfoCardBody>>,
     )>,
-    mut rendered: Local<Option<(Option<Entity>, bool)>>,
+    mut rendered: Local<Option<(Option<Entity>, bool, i32)>>,
 ) {
     // The card's content is a pure function of the selected body, so rebuilding
     // it every frame (three `Text` allocations plus full glyph shaping) is pure
-    // waste on a phone. Rebuild only when the visible selection changes.
+    // waste on a phone. Rebuild only when the visible selection changes. The
+    // window height is part of the key because the card's height cap is derived
+    // from it, so a rotation must recompute it.
+    let window_height = windows
+        .single()
+        .map(|window| window.height().round() as i32)
+        .unwrap_or(0);
     let visible =
         !zen_mode.enabled && menu_state.info_card_open && selected_planet.entity.is_some();
-    let key = (selected_planet.entity.filter(|_| visible), visible);
+    let key = (
+        selected_planet.entity.filter(|_| visible),
+        visible,
+        window_height,
+    );
     if *rendered == Some(key) {
         return;
     }
 
-    let Ok((mut root_style, mut scroll)) = root_query.single_mut() else {
+    let Ok(mut root_style) = root_query.single_mut() else {
         return;
     };
 
@@ -303,7 +384,7 @@ pub(crate) fn update_info_card(
         .filter(|_| visible)
         .and_then(|entity| planet_query.get(entity).ok());
     let Some(planet) = planet else {
-        *rendered = Some((None, false));
+        *rendered = Some((None, false, window_height));
         if root_style.display != Display::None {
             root_style.display = Display::None;
         }
@@ -313,10 +394,24 @@ pub(crate) fn update_info_card(
     if root_style.display != Display::Flex {
         root_style.display = Display::Flex;
     }
+    // Cap the card at the space between the info toggle and the navbar. A
+    // percentage alone cannot do this: on a short landscape screen 70 vh
+    // reaches past the bar, and because the card is above the navbar in
+    // z-order it would swallow taps meant for Explore/Orbits.
+    if window_height > 0 {
+        let height = window_height as f32;
+        let available = (height - INFO_CARD_TOP_PX - NAVBAR_RESERVE_PX).max(120.0);
+        let max_height = Val::Px(available.min(height * 0.7));
+        if root_style.max_height != max_height {
+            root_style.max_height = max_height;
+        }
+    }
     // A newly shown body (or a reopened card) starts at the top instead of
     // inheriting the previous body's offset.
-    if scroll.0 != Vec2::ZERO {
-        scroll.0 = Vec2::ZERO;
+    if let Ok(mut scroll) = scroll_query.single_mut() {
+        if scroll.0 != Vec2::ZERO {
+            scroll.0 = Vec2::ZERO;
+        }
     }
     *rendered = Some(key);
 
@@ -350,7 +445,10 @@ pub(crate) fn scroll_info_card(
     touches: Res<Touches>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut drag: Local<Option<(u64, f32)>>,
-    mut cards: Query<(&ComputedNode, &UiGlobalTransform, &mut ScrollPosition), With<InfoCardRoot>>,
+    mut cards: Query<
+        (&ComputedNode, &UiGlobalTransform, &mut ScrollPosition),
+        With<InfoCardBodyScroll>,
+    >,
 ) {
     let Ok((node, transform, mut scroll)) = cards.single_mut() else {
         *drag = None;
@@ -393,7 +491,14 @@ pub(crate) fn scroll_info_card(
     }
 
     if delta != 0.0 {
-        scroll.0.y += delta;
+        // Layout clamps what it *draws*, but the stored value is what the next
+        // drag continues from, so an unclamped offset would keep growing and
+        // the user would have to drag the excess back before the top of the
+        // body reappeared. `ComputedNode` is in physical pixels, while
+        // `ScrollPosition` is in logical ones (layout scales it by the window
+        // scale factor), so convert before clamping.
+        let max_offset = ((node.content_size().y - node.size().y) / scale_factor).max(0.0);
+        scroll.0.y = (scroll.0.y + delta).clamp(0.0, max_offset);
     }
 }
 
@@ -535,6 +640,7 @@ pub(crate) fn update_cursor_icon(
     menu_buttons: Query<&Interaction, With<MenuButton>>,
     toggle_buttons: Query<&Interaction, With<InfoCardToggleButton>>,
     ext_buttons: Query<&Interaction, With<InfoCardExternalToggle>>,
+    close_buttons: Query<&Interaction, Or<(With<InfoCardCloseButton>, With<SelectorCloseButton>)>>,
 ) {
     let Ok(window_entity) = windows.single() else {
         return;
@@ -544,6 +650,7 @@ pub(crate) fn update_cursor_icon(
         .chain(menu_buttons.iter())
         .chain(toggle_buttons.iter())
         .chain(ext_buttons.iter())
+        .chain(close_buttons.iter())
         .any(|interaction| *interaction == Interaction::Hovered);
 
     let new_cursor = if hovering {
