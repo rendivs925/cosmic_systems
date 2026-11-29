@@ -67,27 +67,43 @@ pub fn install(app: &mut App) {
     reason = "The cached tuple is the whole point: one comparison decides whether to log."
 )]
 fn log_panel_geometry(
-    mut last: Local<Option<(Option<Display>, Vec2, usize, Option<Display>, Vec2, usize)>>,
-    selector: Query<(&ComputedNode, &Node), With<SelectorPanelRoot>>,
-    card: Query<(&ComputedNode, &Node), With<InfoCardRoot>>,
+    mut last: Local<
+        Option<(
+            Option<Display>,
+            Vec2,
+            Vec2,
+            usize,
+            Option<Display>,
+            Vec2,
+            Vec2,
+            usize,
+        )>,
+    >,
+    selector: Query<(&ComputedNode, &UiGlobalTransform, &Node), With<SelectorPanelRoot>>,
+    card: Query<(&ComputedNode, &UiGlobalTransform, &Node), With<InfoCardRoot>>,
 ) {
     // The counts are part of the line on purpose: a duplicated root used to make
     // `single_mut()` fail silently, so "one panel never hides" looked identical
-    // to "the state never flipped".
+    // to "the state never flipped". The translation is logged because size alone
+    // cannot show that the drawn rect is somewhere other than the hit-test rect.
     let selector_count = selector.iter().count();
     let card_count = card.iter().count();
-    let read = |node: Option<(&ComputedNode, &Node)>| match node {
-        Some((computed, style)) => (Some(style.display), computed.size()),
-        None => (None, Vec2::ZERO),
+    let read = |node: Option<(&ComputedNode, &UiGlobalTransform, &Node)>| match node {
+        Some((computed, transform, style)) => {
+            (Some(style.display), computed.size(), transform.translation)
+        }
+        None => (None, Vec2::ZERO, Vec2::ZERO),
     };
-    let (selector_display, selector_size) = read(selector.iter().next());
-    let (card_display, card_size) = read(card.iter().next());
+    let (selector_display, selector_size, selector_at) = read(selector.iter().next());
+    let (card_display, card_size, card_at) = read(card.iter().next());
     let current = (
         selector_display,
         selector_size,
+        selector_at,
         selector_count,
         card_display,
         card_size,
+        card_at,
         card_count,
     );
     if *last == Some(current) {
@@ -95,8 +111,8 @@ fn log_panel_geometry(
     }
     *last = Some(current);
     diagnostics::log(&format!(
-        "panel: selector={selector_display:?} {:?} n={selector_count} \
-         card={card_display:?} {:?} n={card_count}",
+        "panel: selector={selector_display:?} {:?} n={selector_count} at={selector_at:?} \
+         card={card_display:?} {:?} n={card_count} at={card_at:?}",
         selector_size, card_size
     ));
 }

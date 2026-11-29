@@ -51,7 +51,8 @@ fn log_ui(message: &str) {
 pub(crate) fn handle_nav_interactions(
     interactions: Query<(&Interaction, &NavButton), Changed<Interaction>>,
     menu_interactions: Query<(&Interaction, &MenuButton), Changed<Interaction>>,
-    info_card_interactions: Query<&Interaction, (Changed<Interaction>, With<InfoCardToggleButton>)>,
+    panel_backgrounds: Query<&Interaction, (Changed<Interaction>, With<SelectorPanelBackground>)>,
+    card_backgrounds: Query<&Interaction, (Changed<Interaction>, With<InfoCardRoot>)>,
     mut selected_planet: ResMut<SelectedPlanet>,
     mut selectable_query: Query<(Entity, &mut Selectable)>,
     mut solar_params: ResMut<SolarSystemParameters>,
@@ -62,10 +63,9 @@ pub(crate) fn handle_nav_interactions(
         if *interaction != Interaction::Pressed {
             continue;
         }
-        // Any navbar button dismisses an open panel, so Explore, Orbits and the
-        // info toggle are all ways out. Two overlays at once would leave no
-        // area to tap through, and on a phone the body list covers most of the
-        // card anyway.
+        // Any navbar button dismisses an open panel, so Explore, Orbits and Info
+        // are all ways out. Two overlays at once would leave no area to tap
+        // through, and on a phone the body list covers most of the card anyway.
         match button.action {
             MenuAction::Explore => {
                 menu_state.selector_open = !menu_state.selector_open;
@@ -78,18 +78,32 @@ pub(crate) fn handle_nav_interactions(
                 menu_state.info_card_open = false;
                 log_ui(&format!("ui: orbits on={}", solar_params.show_orbits));
             }
+            MenuAction::Info => {
+                menu_state.info_card_open = !menu_state.info_card_open;
+                menu_state.selector_open = false;
+                log_ui(&format!("ui: info open={}", menu_state.info_card_open));
+            }
         }
     }
 
-    for interaction in info_card_interactions.iter() {
-        if *interaction != Interaction::Pressed {
-            continue;
+    // A tap on the body list itself — anywhere that is not a body button —
+    // dismisses it. The panel is a large target, so this is the forgiving exit
+    // that a 44 px corner button never was.
+    for interaction in panel_backgrounds.iter() {
+        if *interaction == Interaction::Pressed && menu_state.selector_open {
+            menu_state.selector_open = false;
+            log_ui("ui: panel tap closed selector");
         }
-        // The card is now visible whenever this flag is set, with a placeholder
-        // when nothing is selected, so the toggle always has a visible effect.
-        menu_state.info_card_open = !menu_state.info_card_open;
-        menu_state.selector_open = false;
-        log_ui(&format!("ui: info open={}", menu_state.info_card_open));
+    }
+
+    // A tap on the card's header (or its border) dismisses the card. The body
+    // is its own interactive node so drag-to-scroll still works; everything
+    // else on the card is a close target, which is where users naturally tap.
+    for interaction in card_backgrounds.iter() {
+        if *interaction == Interaction::Pressed && menu_state.info_card_open {
+            menu_state.info_card_open = false;
+            log_ui("ui: card tap closed info");
+        }
     }
 
     for (interaction, button) in interactions.iter() {
@@ -229,6 +243,7 @@ pub(crate) fn update_navbar(
         let active = match button.action {
             MenuAction::Orbits => solar_params.show_orbits,
             MenuAction::Explore => menu_state.selector_open,
+            MenuAction::Info => menu_state.info_card_open,
         };
 
         let display = if hide_ui {
@@ -330,13 +345,13 @@ fn set_panel_visible(node: &mut Node, visibility: &mut Visibility, visible: bool
     }
 }
 
-/// Dismiss the info card when the user touches the 3D view.
+/// Dismiss any open panel when the user touches the 3D view.
 ///
-/// The card has no full-screen backdrop, because one would either cover the
+/// The panels have no full-screen backdrop, because one would either cover the
 /// navbar or swallow camera drags. A tap in the scene is published as a
 /// [`TapSelectionRequest`] instead, and that is enough to make "tap outside to
 /// close" work without adding anything that can block input.
-pub(crate) fn dismiss_card_on_scene_tap(
+pub(crate) fn dismiss_panels_on_scene_tap(
     mut taps: MessageReader<TapSelectionRequest>,
     mut menu_state: ResMut<UiMenuState>,
 ) {
@@ -346,6 +361,10 @@ pub(crate) fn dismiss_card_on_scene_tap(
     if menu_state.info_card_open {
         menu_state.info_card_open = false;
         log_ui("ui: scene tap closed info");
+    }
+    if menu_state.selector_open {
+        menu_state.selector_open = false;
+        log_ui("ui: scene tap closed explore");
     }
 }
 
@@ -661,8 +680,6 @@ pub(crate) fn update_cursor_icon(
     windows: Query<Entity, With<Window>>,
     nav_buttons: Query<&Interaction, With<NavButton>>,
     menu_buttons: Query<&Interaction, With<MenuButton>>,
-    toggle_buttons: Query<&Interaction, With<InfoCardToggleButton>>,
-    ext_buttons: Query<&Interaction, With<InfoCardExternalToggle>>,
 ) {
     let Ok(window_entity) = windows.single() else {
         return;
@@ -670,8 +687,6 @@ pub(crate) fn update_cursor_icon(
     let hovering = nav_buttons
         .iter()
         .chain(menu_buttons.iter())
-        .chain(toggle_buttons.iter())
-        .chain(ext_buttons.iter())
         .any(|interaction| *interaction == Interaction::Hovered);
 
     let new_cursor = if hovering {

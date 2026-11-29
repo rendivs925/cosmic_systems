@@ -376,7 +376,7 @@ impl Plugin for SolarSystemModePlugin {
         app.add_systems(Update, update_ui_idle);
         app.add_systems(Update, update_navbar);
         app.add_systems(Update, update_info_card);
-        app.add_systems(Update, dismiss_card_on_scene_tap);
+        app.add_systems(Update, dismiss_panels_on_scene_tap);
         // The single writer of overlay visibility. PostUpdate before layout so a
         // toggle is on screen in the same frame.
         app.add_systems(
@@ -836,7 +836,7 @@ impl Plugin for RocketModePlugin {
                 update_ui_idle,
                 update_navbar,
                 update_info_card,
-                dismiss_card_on_scene_tap,
+                dismiss_panels_on_scene_tap,
                 scroll_info_card,
                 // Shared screenshot/performance systems queue notifications in
                 // every mode, so rocket mode must drain and render them too;

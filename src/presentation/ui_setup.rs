@@ -63,6 +63,12 @@ pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
                 .with_children(|menu| {
                     spawn_menu_button(menu, "Explore", MenuAction::Explore, true);
                     spawn_menu_button(menu, "Orbits", MenuAction::Orbits, false);
+                    // The info card's toggle. It used to be a 44x44 button in the
+                    // top-right corner, which sat in the status-bar/gesture zone
+                    // and was missed constantly: the device log showed closing
+                    // taps landing 11-196 px to the left of it, hitting nothing.
+                    // The navbar is where the thumb already is.
+                    spawn_menu_button(menu, "Info", MenuAction::Info, false);
                 });
             });
 
@@ -128,9 +134,13 @@ pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
                     BackgroundColor(Color::srgba(0.02, 0.025, 0.035, 0.9)),
                     BorderColor::all(Color::srgba(0.15, 0.2, 0.3, 0.3)),
                     BorderRadius::all(Val::Px(8.0)),
-                    // Keeps taps on the strip from reaching the scene behind
-                    // it, without a backdrop that would cover the screen.
+                    // Absorbs taps so they never reach the scene behind the
+                    // panel, and doubles as the dismiss target: a tap anywhere
+                    // on the panel that is not a body button closes the list.
+                    // On a phone this is the difference between "there is an
+                    // exit" and "the panel is stuck".
                     Interaction::default(),
+                    SelectorPanelBackground,
                 ))
                 .with_children(|panel| {
                     panel.spawn((
@@ -270,64 +280,6 @@ pub fn setup_ui(mut commands: Commands, ui_cameras: Query<(), With<Camera2d>>) {
                 ));
             });
     });
-
-    commands
-        .spawn((
-            Button,
-            Node {
-                position_type: PositionType::Absolute,
-                right: Val::Px(20.0),
-                top: Val::Px(20.0),
-                width: Val::Px(44.0), // Larger touch target (44x44 is iOS recommended)
-                height: Val::Px(44.0),
-                border: UiRect::all(Val::Px(1.0)),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.031, 0.039, 0.063, 0.78)),
-            BorderColor::all(Color::srgba(0.196, 0.275, 0.431, 0.35)),
-            BorderRadius::all(Val::Px(8.0)),
-            InfoCardToggleButton,
-            InfoCardExternalToggle,
-            // Above the card (15): the button that opened it must stay
-            // tappable, and the card's own `Close` button is the other way out.
-            GlobalZIndex(20),
-            UiCapture,
-            Interaction::default(),
-        ))
-        .with_children(|button| {
-            button
-                .spawn((Node {
-                    width: Val::Px(8.0),
-                    height: Val::Px(13.0),
-                    flex_direction: FlexDirection::Column,
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    row_gap: Val::Px(2.0),
-                    ..default()
-                },))
-                .with_children(|icon| {
-                    icon.spawn((
-                        Node {
-                            width: Val::Px(2.5),
-                            height: Val::Px(2.5),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.78, 0.84, 0.94)),
-                        BorderRadius::all(Val::Px(8.0)),
-                    ));
-                    icon.spawn((
-                        Node {
-                            width: Val::Px(2.5),
-                            height: Val::Px(8.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.78, 0.84, 0.94)),
-                        BorderRadius::all(Val::Px(2.0)),
-                    ));
-                });
-        });
 
     let notifications = commands
         .spawn((
