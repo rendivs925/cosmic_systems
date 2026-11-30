@@ -45,9 +45,7 @@ determinism, collision or any physics quantity.
 The volumetric deck SHALL accumulate the stochastic march into a history buffer
 and SHALL reject history at disocclusions and under camera motion so ghosting is
 bounded. The blend SHALL be a convex combination of current and history, so no
-accumulated sample can leave the range of the current frame. When the history is
-valid the march MAY run at reduced resolution and be upsampled with a
-depth-aware filter.
+accumulated sample can leave the range of the current frame.
 
 #### Scenario: Static view converges
 
@@ -66,3 +64,22 @@ depth-aware filter.
 - **WHEN** a sample is combined with history
 - **THEN** the result lies between the current and historical radiance and cannot
   exceed the current frame's maximum
+
+### Requirement: Multiple scattering is not forward-peaked
+
+The deck SHALL apply the forward silver-lining phase only to the first scattering
+order. Higher orders SHALL use a near-isotropic phase and SHALL preserve the
+existing octave energy series, so the change redistributes light without adding
+or removing energy.
+
+#### Scenario: Cloud bodies are not edge-lit
+
+- **WHEN** the Sun is behind the observer and a cloud is optically thick
+- **THEN** the body is lit by the diffuse orders and the silver lining is
+  confined to the thin edge where the direct beam still survives
+
+#### Scenario: Energy is unchanged
+
+- **WHEN** the octave weights are summed at zero optical depth
+- **THEN** the total equals the pre-change series (1.75 for three octaves), so
+  only the direction of the higher-order light changed

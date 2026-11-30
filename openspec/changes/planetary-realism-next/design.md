@@ -130,18 +130,35 @@ plus a precipitation channel. Extend the shared density field with:
 
 ## 4. Cloud temporal accumulation
 
-The march is already stochastic. Add:
+**Status: the lighting half is implemented; the history half is blocked.**
 
-- a history texture keyed to the previous view, sampled by reprojected screen
-  position;
-- rejection by depth and normal at disocclusions, and by the camera's own
-  motion so a fast pan does not smear;
-- a bounded history weight (exponential blend) so a stale frame cannot dominate;
-- reduced-resolution marching when the history is valid, upsampled with the
-  existing depth-aware filter.
+The volumetric deck is shaded in the material's fragment stage. That stage cannot
+read the previous frame's colour: there is no prepass, no motion-vector target and
+no history texture, and a material cannot create a render-graph pass. A real
+accumulation therefore needs a dedicated `ViewNode` that renders the deck to an
+off-screen target, reprojects it by depth, rejects disocclusions and composites
+it. That is a render-graph change whose failure mode is a blank or smeared deck,
+and it cannot be validated in this environment. It is deliberately not attempted
+blind; the requirement stays in the spec so the work is not lost.
 
-Bounded by construction: the blend is a convex combination of current and
-history, so no sample can exceed the current frame's radiance range.
+What *is* implemented is the lighting half of the same lane, which needed no new
+pipeline:
+
+- The sun march now returns the first scattering order separately from the
+  higher orders.
+- The first order keeps the forward triple-lobe phase (the silver lining); the
+  higher orders use a near-isotropic phase (`MULTI_SCATTER_ASYMMETRY = 0.15`).
+- The octave weights are unchanged (`1 + 0.5 + 0.25` for three octaves), so the
+  change redistributes light without adding energy.
+
+Applying the single-scatter lobe to every octave put a silver lining on light
+that had already scattered several times, which flattened the cloud body and
+over-brightened its edges.
+
+When the history pass is built, it should reuse Bevy's `ViewNode` and
+`RenderGraph` infrastructure, keep the current material as the fallback when the
+history is invalid, and expose a quality switch so a device that cannot afford it
+still renders.
 
 ## 5. Ground micro-occlusion
 

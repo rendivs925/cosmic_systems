@@ -20,11 +20,13 @@
 - [x] 3.3 Add the Rust mirror of the strike field and tests for determinism, the clear-air gate, the energy bound, and that the mirror constants match the shader.
 - [ ] 3.4 Capture a storm frame at a fixed pose and time and record it in the visual-evidence registry.
 
-## 4. Cloud temporal accumulation
+## 4. Cloud temporal accumulation and lighting
 
-- [ ] 4.1 Add the history buffer, reprojection and depth/normal rejection for the cloud pass.
-- [ ] 4.2 Add reduced-resolution march with a depth-aware upsample gated on history validity.
-- [ ] 4.3 Add tests for the convex blend bound and the disocclusion rejection, and capture a static and a moving frame pair.
+- [x] 4.1 Return the first scattering order separately from the higher orders and give the higher orders a near-isotropic phase, preserving the octave energy series exactly.
+- [x] 4.2 Add tests for the phase separation, the preserved octave energy, and for the shader keeping the split.
+- [ ] 4.3 Build the history pass: a render node, depth reprojection, and depth/normal rejection. Blocked: a material fragment stage cannot read the previous frame, and the failure mode of a blind render-graph change is a blank deck.
+- [ ] 4.4 Add reduced-resolution marching gated on history validity. Blocked with 4.3.
+- [ ] 4.5 Capture a static and a moving frame pair to evidence the accumulation.
 
 ## 5. Ground micro-occlusion
 

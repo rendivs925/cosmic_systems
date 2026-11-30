@@ -104,6 +104,15 @@ const MAX_PRIMARY_STEPS: u32 = 128u;
 const MAX_LIGHT_STEPS: u32 = 8u;
 const MAX_MULTI_OCTAVES: u32 = 4u;
 
+// Effective asymmetry of the multiply-scattered light. Each additional
+// scattering order convolves the phase function with itself, so the higher
+// octaves approach isotropic; only the first order keeps the forward silver
+// lining. Applying the single-scatter lobe to every octave put a silver lining
+// on light that had already scattered several times, which flattened the cloud
+// body and over-brightened the edges. 0.15 is the standard near-isotropic
+// stand-in for the summed higher orders.
+const MULTI_SCATTER_ASYMMETRY: f32 = 0.15;
+
 // Interleaved gradient noise (Jimenez): a cheap, well-distributed per-pixel
 // dither. Far less grainy than a white-noise hash at these step counts, so it
 // breaks ray-march banding without turning the deck into static.
@@ -159,16 +168,23 @@ fn triple_lobe_phase(cos_theta: f32, g_forward: f32) -> f32 {
 // Sun visibility: march toward the Sun across the whole cloud slab and sum the
 // density-length a photon must cross to reach the top (spec section 4.3).
 // `step_length` is a real path length in metres, so the summed density times
-// the extinction coefficient is the optical depth. Multi-scatter octaves then
-// add the energy that higher scattering orders return along the same direction
-// (spec section 4.4).
+// the extinction coefficient is the optical depth. The first order is returned
+// separately from the higher orders, because they do not share the same phase
+// function: only the direct beam keeps the forward silver-lining lobe.
 //
 // There is deliberately no separate powder term: the previous one multiplied
 // this visibility by `1 - exp(-density_length * absorption * 2.5)`, which is
 // largest where the Sun path is clear. That made sunlit cloud tops the darkest
 // part of the deck and left the whole layer at ambient level. Optically thin
 // cloud is already dimmed by the single-scatter step integral below.
-fn march_to_sun(body_pos: vec3<f32>) -> f32 {
+struct SunVisibility {
+    /// Direct beam transmittance to the top of the deck (first order).
+    single: f32,
+    /// Approximate higher-order scattering, weighted by the octave series.
+    multi: f32,
+}
+
+fn march_to_sun(body_pos: vec3<f32>) -> SunVisibility {
     let layer = clouds.top_radius - clouds.bottom_radius;
     // A ray from inside the slab leaves its top after `(top - r) / sin(elev)`
     // metres, not after the slab's thickness. Marching only `layer` covers that
@@ -207,14 +223,17 @@ fn march_to_sun(body_pos: vec3<f32>) -> f32 {
     }
 
     var multi = 0.0;
-    for (var octave: u32 = 0u; octave < MAX_MULTI_OCTAVES; octave = octave + 1u) {
+    for (var octave: u32 = 1u; octave < MAX_MULTI_OCTAVES; octave = octave + 1u) {
         if f32(octave) >= clouds.multi_scatter_octaves {
             break;
         }
-        let optical_depth = density_length * clouds.absorption * pow(0.5, f32(octave));
-        multi += exp(-optical_depth) * pow(0.5, f32(octave));
+        let weight = pow(0.5, f32(octave));
+        let optical_depth = density_length * clouds.absorption * weight;
+        multi += exp(-optical_depth) * weight;
     }
-    return multi;
+    // The octave weights are unchanged (1 + 0.5 + 0.25 for three octaves), so
+    // the total energy is exactly what it was; only its direction changes.
+    return SunVisibility(exp(-density_length * clouds.absorption), multi);
 }
 
 @fragment
@@ -266,7 +285,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> CloudFra
     out.depth = min(clip_depth(camera_world + ray_dir * segment_start), 0.9999);
 
     let cos_theta = dot(ray_dir, clouds.sun_direction);
-    let phase = triple_lobe_phase(cos_theta, clouds.forward_g);
+    let phase_single = triple_lobe_phase(cos_theta, clouds.forward_g);
+    // Higher orders are near-isotropic, so they must not reuse the forward lobe.
+    let phase_multi = triple_lobe_phase(cos_theta, MULTI_SCATTER_ASYMMETRY);
 
     // Convective weather for this column and, if one is striking, its lightning.
     // The weather map, the strike field and the ground material's flash all key
@@ -315,7 +336,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> CloudFra
             let sigma_e = density * clouds.absorption;
             let step_optical_depth = sigma_e * step_size;
             let step_transmittance = exp(-step_optical_depth);
-            let sun_visibility = march_to_sun(sample_pos);
+            let sun = march_to_sun(sample_pos);
             // Direct single scattering from the triple-lobe phase function,
             // plus diffuse multiple scattering. Cloud droplets are nearly
             // conservative scatterers, so an optically thick deck reflects most
@@ -335,7 +356,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> CloudFra
             // beam, mostly blue, so a low Sun reddens the cloud before the
             // terminator gate closes it.
             let direct = clouds.sun_irradiance * clouds.sun_transmittance
-                * sun_visibility * phase * terminator;
+                * (phase_single * sun.single + phase_multi * sun.multi)
+                * terminator;
             let sun_cos = saturate(sun_elevation);
             // Droplet scattering is spectrally neutral, so the diffuse light
             // is white at the sunlit top and takes the ground bounce colour at

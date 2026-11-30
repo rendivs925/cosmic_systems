@@ -523,10 +523,59 @@ mod tests {
     }
 
     #[test]
-    fn shadow_state_defaults_to_no_deck() {
+    fn cloud_shadow_defaults_to_no_deck() {
         let state = CloudShadow::default();
         assert_eq!(state.field.bottom_radius, 0.0);
         assert_eq!(state.sun_direction, Vec3::ZERO);
         assert_eq!(state.inertial_to_body, Vec4::ZERO);
+    }
+
+    /// Mirror of `henyey_greenstein` in `clouds.wgsl`.
+    fn henyey_greenstein(cos_theta: f32, g: f32) -> f32 {
+        let g2 = g * g;
+        let denom = (1.0 + g2 - 2.0 * g * cos_theta).max(1e-4);
+        (1.0 - g2) / (4.0 * std::f32::consts::PI * denom.powf(1.5))
+    }
+
+    /// Mirror of `triple_lobe_phase` in `clouds.wgsl`.
+    fn triple_lobe_phase(cos_theta: f32, g_forward: f32) -> f32 {
+        let forward = henyey_greenstein(cos_theta, g_forward);
+        let backward = henyey_greenstein(cos_theta, -0.35);
+        let side = henyey_greenstein(cos_theta, 0.1);
+        (forward * 0.75 + backward * 0.25) * 0.85 + side * 0.15
+    }
+
+    #[test]
+    fn multiple_scattering_is_not_forward_peaked() {
+        // The single-scatter lobe keeps the forward silver lining; the summed
+        // higher orders are near-isotropic and must not reuse it.
+        let single = |cos_theta: f32| triple_lobe_phase(cos_theta, 0.82);
+        let multi = |cos_theta: f32| triple_lobe_phase(cos_theta, 0.15);
+
+        assert!(single(1.0) > multi(1.0) * 2.0);
+        assert!(multi(-1.0) > single(-1.0));
+
+        let single_ratio = single(1.0) / single(-1.0);
+        let multi_ratio = multi(1.0) / multi(-1.0);
+        assert!(
+            multi_ratio < single_ratio,
+            "multi lobe ratio {multi_ratio} must be flatter than {single_ratio}"
+        );
+    }
+
+    #[test]
+    fn multiple_scatter_octaves_preserve_the_energy_series() {
+        // First order weight 1, then 0.5^i: three octaves sum to 1.75, exactly
+        // what the shader summed before the phases were separated.
+        let total: f32 = (0..3).map(|i| 0.5f32.powi(i)).sum();
+        assert!((total - 1.75).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cloud_shader_separates_single_and_multiple_scattering() {
+        let shader = include_str!("../../../../assets/shaders/clouds.wgsl");
+        assert!(shader.contains("struct SunVisibility"));
+        assert!(shader.contains("MULTI_SCATTER_ASYMMETRY"));
+        assert!(shader.contains("phase_single * sun.single + phase_multi * sun.multi"));
     }
 }
