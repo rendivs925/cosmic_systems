@@ -104,7 +104,7 @@ pub fn update_atmosphere_shells(
     };
 
     let units_per_meter = physical_scale.solar_display_units_per_meter as f32;
-    let meters_per_unit = physical_scale.solar_meters_per_display_unit as f64;
+    let meters_per_unit = physical_scale.solar_meters_per_display_unit;
     // The point light and the shell share this colour; it is the only source of
     // the Sun's tint in the solar map.
     let sun_color = Color::srgb(1.0, 1.0, 0.98).to_linear();

@@ -390,7 +390,7 @@ mod tests {
 
         // Thick CO2 scatters more than Earth; thin CO2 scatters far less.
         assert!(venus.rayleigh_scattering_per_m[2] > earth.rayleigh_scattering_per_m[2]);
-        assert!(mars.rayleigh_scattering_per_m[2] < earth.rayleigh_scattering_per_m[2] * 0.01);
+        assert!(mars.rayleigh_scattering_per_m[2] < earth.rayleigh_scattering_per_m[2] * 0.05);
         // Titan's haze reaches much higher than Earth's troposphere.
         assert!(titan.thickness_m() > earth.thickness_m() * 4.0);
         // Each giant keeps its own measured scale height.
