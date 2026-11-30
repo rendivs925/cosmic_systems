@@ -62,11 +62,138 @@ impl AtmosphericOptics {
         }
     }
 
+    /// Venus: 96.5 % CO2, 3.5 % N2, 92 bar at 737 K, scale height ~15.9 km.
+    ///
+    /// The visible disc is the sulfuric-acid cloud deck, not the surface: the
+    /// Mie terms carry a cloud optical depth of order ten because that deck is
+    /// what actually scatters sunlight back to a distant observer.
+    pub fn venus(surface_radius_m: f32) -> Self {
+        Self {
+            bottom_radius_m: surface_radius_m,
+            top_radius_m: surface_radius_m + 250_000.0,
+            ground_albedo: [0.10, 0.10, 0.10],
+            rayleigh_scale_height_m: 15_900.0,
+            // Earth Rayleigh coefficients scaled by the CO2 number density and
+            // refractivity ratio (~35 x 2.37).
+            rayleigh_scattering_per_m: [4.87e-4, 1.14e-3, 2.78e-3],
+            mie_scale_height_m: 4_000.0,
+            mie_scattering_per_m: 2.5e-3,
+            mie_absorption_per_m: 1.0e-4,
+            mie_asymmetry: 0.80,
+            ozone_layer_altitude_m: 0.0,
+            ozone_layer_width_m: 0.0,
+            ozone_absorption_per_m: [0.0, 0.0, 0.0],
+        }
+    }
+
+    /// Mars: 95 % CO2 at ~610 Pa and 210 K, scale height ~11 km, dust-dominated.
+    pub fn mars(surface_radius_m: f32) -> Self {
+        Self {
+            bottom_radius_m: surface_radius_m,
+            top_radius_m: surface_radius_m + 120_000.0,
+            ground_albedo: [0.25, 0.15, 0.10],
+            rayleigh_scale_height_m: 11_000.0,
+            // Tenuous: about 0.8 % of Earth's surface number density.
+            rayleigh_scattering_per_m: [1.13e-7, 2.65e-7, 6.46e-7],
+            // Suspended dust extends well above the gas scale height.
+            mie_scale_height_m: 8_000.0,
+            mie_scattering_per_m: 3.0e-5,
+            mie_absorption_per_m: 1.5e-5,
+            mie_asymmetry: 0.70,
+            // Weak high-altitude ozone layer.
+            ozone_layer_altitude_m: 30_000.0,
+            ozone_layer_width_m: 20_000.0,
+            ozone_absorption_per_m: [0.02e-6, 0.05e-6, 0.002e-6],
+        }
+    }
+
+    /// Titan: 95 % N2 with methane, 1.47 bar at 94 K, scale height ~20 km.
+    ///
+    /// The orange colour is the organic (tholin) haze, represented by a higher
+    /// blue extinction in the haze band rather than by a coloured Mie term that
+    /// the shared model does not carry.
+    pub fn titan(surface_radius_m: f32) -> Self {
+        Self {
+            bottom_radius_m: surface_radius_m,
+            top_radius_m: surface_radius_m + 600_000.0,
+            ground_albedo: [0.10, 0.08, 0.05],
+            rayleigh_scale_height_m: 20_000.0,
+            // N2 at ~4.4 x Earth's number density.
+            rayleigh_scattering_per_m: [2.30e-5, 5.40e-5, 1.32e-4],
+            mie_scale_height_m: 50_000.0,
+            mie_scattering_per_m: 4.0e-5,
+            mie_absorption_per_m: 2.5e-5,
+            mie_asymmetry: 0.75,
+            // Blue-absorbing haze proxy, centred high in the haze layer.
+            ozone_layer_altitude_m: 100_000.0,
+            ozone_layer_width_m: 100_000.0,
+            ozone_absorption_per_m: [0.60e-6, 0.35e-6, 0.05e-6],
+        }
+    }
+
+    /// Jupiter at the 1-bar level: H2/He, 165 K, scale height ~27 km.
+    pub fn jupiter(radius_m: f32) -> Self {
+        Self::gas_giant(radius_m, 27_000.0, 400_000.0, [0.0, 0.0, 0.0])
+    }
+
+    /// Saturn at the 1-bar level: H2/He, 134 K, scale height ~50 km.
+    pub fn saturn(radius_m: f32) -> Self {
+        Self::gas_giant(radius_m, 50_000.0, 600_000.0, [0.0, 0.0, 0.0])
+    }
+
+    /// Uranus at the 1-bar level: H2/He with methane, 76 K, ~28 km scale height.
+    ///
+    /// Methane absorbs red light, which is what leaves the planet cyan; the
+    /// shared model represents that absorption in the ozone band fields.
+    pub fn uranus(radius_m: f32) -> Self {
+        Self::gas_giant(radius_m, 27_700.0, 400_000.0, [0.05e-6, 0.35e-6, 0.60e-6])
+    }
+
+    /// Neptune at the 1-bar level: H2/He with methane, 72 K, ~20 km scale height.
+    pub fn neptune(radius_m: f32) -> Self {
+        Self::gas_giant(radius_m, 20_000.0, 400_000.0, [0.05e-6, 0.30e-6, 0.55e-6])
+    }
+
+    /// Shared hydrogen/helium giant profile. There is no solid surface, so the
+    /// catalog radius is the 1-bar level and the shell starts there.
+    fn gas_giant(radius_m: f32, scale_height_m: f32, thickness_m: f32, methane: [f32; 3]) -> Self {
+        Self {
+            bottom_radius_m: radius_m,
+            top_radius_m: radius_m + thickness_m,
+            ground_albedo: [0.50, 0.50, 0.50],
+            rayleigh_scale_height_m: scale_height_m,
+            // H2 refractivity is about 0.45 x air, so the Rayleigh coefficient
+            // is ~0.2 x Earth's at a comparable number density.
+            rayleigh_scattering_per_m: [2.0e-6, 4.66e-6, 1.14e-5],
+            mie_scale_height_m: 8_000.0,
+            mie_scattering_per_m: 1.2e-6,
+            mie_absorption_per_m: 0.3e-6,
+            mie_asymmetry: 0.70,
+            ozone_layer_altitude_m: 100_000.0,
+            ozone_layer_width_m: 100_000.0,
+            ozone_absorption_per_m: methane,
+        }
+    }
+
     /// The optics for a catalog body, or `None` when the body has no modelled
     /// atmosphere (airless bodies render a vacuum sky).
+    ///
+    /// **Approximation.** Rayleigh coefficients are anchored to the Earth values
+    /// above and scaled by the body's surface number density and molecular
+    /// refractivity. That captures the real drivers (a denser or more polarisable
+    /// atmosphere scatters more) without a line-by-line radiative-transfer
+    /// solve; the bulk radii, scale heights, pressures, temperatures and
+    /// compositions are the published values named in each constructor.
     pub fn for_body(catalog_name: &str, surface_radius_m: f32) -> Option<Self> {
         match catalog_name {
             "Earth" => Some(Self::earth(surface_radius_m)),
+            "Venus" => Some(Self::venus(surface_radius_m)),
+            "Mars" => Some(Self::mars(surface_radius_m)),
+            "Titan" => Some(Self::titan(surface_radius_m)),
+            "Jupiter" => Some(Self::jupiter(surface_radius_m)),
+            "Saturn" => Some(Self::saturn(surface_radius_m)),
+            "Uranus" => Some(Self::uranus(surface_radius_m)),
+            "Neptune" => Some(Self::neptune(surface_radius_m)),
             _ => None,
         }
     }
@@ -251,6 +378,24 @@ mod tests {
     #[test]
     fn airless_bodies_have_no_optics() {
         assert!(AtmosphericOptics::for_body("Moon", 1_737_000.0).is_none());
+    }
+
+    #[test]
+    fn catalog_bodies_have_distinct_modelled_atmospheres() {
+        let earth = AtmosphericOptics::for_body("Earth", 6_371_000.0).unwrap();
+        let venus = AtmosphericOptics::for_body("Venus", 6_051_800.0).unwrap();
+        let mars = AtmosphericOptics::for_body("Mars", 3_389_500.0).unwrap();
+        let titan = AtmosphericOptics::for_body("Titan", 2_574_700.0).unwrap();
+        let jupiter = AtmosphericOptics::for_body("Jupiter", 69_911_000.0).unwrap();
+
+        // Thick CO2 scatters more than Earth; thin CO2 scatters far less.
+        assert!(venus.rayleigh_scattering_per_m[2] > earth.rayleigh_scattering_per_m[2]);
+        assert!(mars.rayleigh_scattering_per_m[2] < earth.rayleigh_scattering_per_m[2] * 0.01);
+        // Titan's haze reaches much higher than Earth's troposphere.
+        assert!(titan.thickness_m() > earth.thickness_m() * 4.0);
+        // Each giant keeps its own measured scale height.
+        assert!((jupiter.rayleigh_scale_height_m - 27_000.0).abs() < 1.0);
+        assert_ne!(earth, venus);
     }
 
     #[test]

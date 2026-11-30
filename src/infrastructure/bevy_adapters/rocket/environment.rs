@@ -399,7 +399,7 @@ pub fn update_sun_day_night_cycle(
 
 /// Direct normal solar illuminance at a planet-Sun distance, scaled from the
 /// single calibrated reference value by the inverse square of the distance.
-pub(super) fn solar_illuminance_lux(planet_sun_distance_m: f64) -> f32 {
+pub(crate) fn solar_illuminance_lux(planet_sun_distance_m: f64) -> f32 {
     if !planet_sun_distance_m.is_finite() || planet_sun_distance_m <= 0.0 {
         return 0.0;
     }

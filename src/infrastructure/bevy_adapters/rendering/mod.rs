@@ -1,3 +1,4 @@
+pub mod atmosphere;
 pub mod cloud_assets;
 pub mod materials;
 pub mod meshes;

@@ -72,6 +72,7 @@ use crate::infrastructure::bevy_adapters::planet_systems::{
     preserve_sun_disc_at_overview_distances, rebase_solar_presentation, update_orbit_positions,
     update_planet_positions, update_planet_rotations,
 };
+use crate::infrastructure::bevy_adapters::rendering::atmosphere::AtmosphereShellPlugin;
 use crate::infrastructure::bevy_adapters::rendering::cloud_assets::setup_cloud_noise_assets;
 use crate::infrastructure::bevy_adapters::rendering::sky::SkyPresentation;
 use crate::infrastructure::bevy_adapters::rocket::atmospheric_effects::{
@@ -356,6 +357,10 @@ pub struct SolarSystemModePlugin;
 
 impl Plugin for SolarSystemModePlugin {
     fn build(&self, app: &mut App) {
+        // Exterior atmosphere shells shade the solar-map bodies with the same
+        // shared scattering model as the rocket sky. Registered here, not in
+        // the shared plugin, so rocket mode composes no solar-map material.
+        app.add_plugins(AtmosphereShellPlugin);
         // Startup systems
         app.add_systems(Startup, setup_ui);
 

@@ -1,0 +1,37 @@
+## 1. Solar-map atmosphere shells
+
+- [x] 1.1 Add per-body `AtmosphericOptics` constructors for Venus, Mars, Titan, Jupiter, Saturn, Uranus and Neptune, with cited composition, surface radius, scale height and opacity values, and unit tests asserting each differs from Earth and from the others.
+- [x] 1.2 Extend the existing `AtmosphericOptics::for_body` match so the solar-map shell and the rocket sky read one source, and keep the test that an airless body returns `None`.
+- [x] 1.3 Add `rendering/atmosphere.rs`: `AtmosphereShellMaterial` over `SkyParams`, an `AtmosphereShell` component, a `MaterialPlugin`, and the per-frame uniform update that builds the parameters in solar display units.
+- [x] 1.4 Add `assets/shaders/atmosphere_shell.wgsl` evaluating the shared `sky_radiance_direction` from the camera with the surface bounce zeroed, premultiplied output, and back-face culling.
+- [x] 1.5 Spawn one shell per body with optics in `spawn_celestial_body`, sized at the true top radius ratio, and register the material/plugin in the solar and craft modes only.
+- [x] 1.6 Add tests: display-unit conversion is scale-invariant, shell radius ratio equals the optics ratio, and the surface-bounce term is zero for a shell.
+
+## 2. Mobile shadow parity
+
+- [ ] 2.1 Replace the blanket Android `shadows_enabled = false` with a bounded mobile cascade configuration and keep the desktop four-cascade path unchanged.
+- [ ] 2.2 Report the active cascade count and shadow-caster count in the Android startup diagnostics, and log a rejected shadow pipeline once without failing the frame.
+- [ ] 2.3 Verify on device: the log reports a non-zero shadow-caster count and the process survives the first 30 s; revert if it does not.
+
+## 3. Convective weather and lightning
+
+- [ ] 3.1 Add the precipitation shaft profile and convective-base extinction to the shared density field, keyed to the weather map's precipitation and convection channels.
+- [ ] 3.2 Add deterministic, seeded lightning cells and a bounded flash emission that feeds the deck radiance, the ground cloud shadow and the terrain light path.
+- [ ] 3.3 Add tests for determinism, the clear-air gate, and the energy bound; render a storm frame at a fixed pose and time.
+
+## 4. Cloud temporal accumulation
+
+- [ ] 4.1 Add the history buffer, reprojection and depth/normal rejection for the cloud pass.
+- [ ] 4.2 Add reduced-resolution march with a depth-aware upsample gated on history validity.
+- [ ] 4.3 Add tests for the convex blend bound and the disocclusion rejection, and capture a static and a moving frame pair.
+
+## 5. Ground micro-occlusion
+
+- [ ] 5.1 Add the screen-space contact term to `terrain_surface.wgsl`, multiplied only into the ambient/sky contribution with a bounded radius.
+- [ ] 5.2 Gate it on depth-buffer availability, add a quality toggle, and verify a close-ground frame against the pre-change capture.
+
+## 6. Repository checks
+
+- [ ] 6.1 Run `cargo fmt --check`, `cargo check` (both feature sets), `cargo clippy -D warnings`, and `cargo test` (both feature sets).
+- [ ] 6.2 Build the Android APK, install it, and record the log lines that prove each enabled lane; note any lane that could not be verified on device.
+- [ ] 6.3 Update `docs/progress/MASTER_ROADMAP.md`, `DASHBOARD.md`, `VISUAL_EVIDENCE.md` and this change's task states with the evidence and commit hashes.

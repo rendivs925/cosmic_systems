@@ -95,6 +95,15 @@ authoritative f64 simulation state
   overlay camera (`Camera2d` with `clear_color: None`) becomes the default UI
   target and composites with `LoadOp::Load`, which left closed panels visible on
   the target Android GPU. See the `android-ui-presentation` skill.
+- Solar-map bodies with `AtmosphericOptics` render an exterior shell
+  (`rendering/atmosphere.rs`, `assets/shaders/atmosphere_shell.wgsl`) that calls
+  the same `sky_radiance_direction` as the dome. Its parameters are built in
+  solar display units: the integral is homogeneous in `sigma * length`, so the
+  atmosphere-to-radius ratio is preserved and f32 stays conditioned. The shell
+  zeroes `ground_albedo` (the planet is drawn behind it) and zeroes the interior
+  multiple-scatter fill (its altitude calibration does not transfer to an
+  exterior observer). Do not spawn a second scattering implementation, and do
+  not exaggerate the shell radius for visibility.
 
 ## Validation
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env sh
+#!/bin/sh
 # Build `assets-android/`: hardlinks to the repository assets, except the five
 # 8192x4096 planet albedos, which are downscaled to 4096x2048 for mobile GPUs.
 #

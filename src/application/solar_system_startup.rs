@@ -3,6 +3,7 @@ use crate::domain::entities::planet::{BodyClass, Planet};
 use crate::domain::services::ephemeris::{NaifBodyId, TdbEpoch};
 use crate::domain::services::physics;
 use crate::domain::services::planet_factory::PlanetFactory;
+use crate::domain::value_objects::atmospheric_optics::AtmosphericOptics;
 use crate::domain::value_objects::solar_system_params::SolarSystemParameters;
 use crate::infrastructure::bevy_adapters::entity_components::*;
 use crate::infrastructure::bevy_adapters::ephemeris::{EphemerisAuthority, EphemerisSnapshot};
@@ -10,6 +11,9 @@ use crate::infrastructure::bevy_adapters::physical_scale::PhysicalScale;
 use crate::infrastructure::bevy_adapters::planet_appearance::color_for_body;
 use crate::infrastructure::bevy_adapters::planet_systems::{
     solar_map_position_from_snapshot, solar_map_render_translation,
+};
+use crate::infrastructure::bevy_adapters::rendering::atmosphere::{
+    shell_radius_units, spawn_atmosphere_shell, AtmosphereShellMaterial,
 };
 use crate::infrastructure::bevy_adapters::rendering::materials::*;
 use crate::infrastructure::bevy_adapters::rendering::meshes::*;
@@ -56,6 +60,7 @@ pub fn setup_space(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut atmosphere_materials: Option<ResMut<Assets<AtmosphereShellMaterial>>>,
     #[cfg(not(target_arch = "wasm32"))] asset_server: Res<AssetServer>,
     solar_camera_enabled: Option<Res<SolarCameraEnabled>>,
     rocket_mode: Option<Res<RocketMode>>,
@@ -219,6 +224,7 @@ pub fn setup_space(
             &axial_tilts,
             rocket_mode.is_some(),
             DVec3::ZERO,
+            atmosphere_materials.as_deref_mut(),
         );
     }
 }
@@ -295,6 +301,7 @@ fn spawn_celestial_body(
     axial_tilts: &HashMap<String, f32>,
     enable_flight_surface: bool,
     render_origin_units: DVec3,
+    atmosphere_materials: Option<&mut Assets<AtmosphereShellMaterial>>,
 ) {
     let visual_radius = if planet.name == "Sun" {
         physics::calculate_sun_visual_radius(solar_params)
@@ -470,6 +477,22 @@ fn spawn_celestial_body(
     if enable_flight_surface && planet.name == "Earth" {
         planet_commands.insert(PlanetAtmosphere::default_for("Earth"));
     }
+
+    // Exterior scattering shell. Bodies without modelled optics get none, so
+    // the airless majority renders exactly as before. The shell is a child of
+    // the body and inherits its transform, orbit and render-origin rebase.
+    if let Some(atmosphere_materials) = atmosphere_materials {
+        let surface_radius_m = planet.radius_km * 1_000.0;
+        if let Some(optics) = AtmosphericOptics::for_body(&planet.name, surface_radius_m) {
+            let units_per_meter = physical_scale.solar_display_units_per_meter as f32;
+            let shell_mesh =
+                create_uv_sphere_mesh(meshes, shell_radius_units(&optics, units_per_meter));
+            planet_commands.with_children(|parent| {
+                spawn_atmosphere_shell(parent, optics, shell_mesh, atmosphere_materials);
+            });
+        }
+    }
+
     let planet_entity = planet_commands.id();
 
     #[cfg(target_arch = "wasm32")]

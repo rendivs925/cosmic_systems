@@ -104,6 +104,56 @@ impl SkyParams {
         }
     }
 
+    /// Build parameters for an observer outside the atmosphere, expressed in
+    /// display units instead of meters.
+    ///
+    /// The single-scattering integral is homogeneous: every coefficient appears
+    /// as `sigma * length`, so scaling every length by `s` and every
+    /// coefficient by `1/s` leaves the result unchanged. Solar-map rendering
+    /// already has a fixed meters-to-units scale (`PhysicalScale`), and running
+    /// the integral in those units keeps f32 ray/sphere arithmetic conditioned
+    /// at one AU, where a meter-scale origin would cancel twelve significant
+    /// digits out of `b^2 - c`.
+    ///
+    /// The surface-bounce term is zeroed because the planet itself is drawn
+    /// behind the shell. Only the in-scattered radiance and the transmittance
+    /// are wanted; adding the bounce would count the surface twice.
+    pub fn for_exterior_shell(
+        optics: AtmosphericOptics,
+        display_units_per_meter: f32,
+        planet_center: Vec3,
+        sun_direction: Vec3,
+        sun_irradiance: Vec3,
+    ) -> Self {
+        let mut params =
+            Self::for_optics(Some(optics), planet_center, sun_direction, sun_irradiance);
+        let meters_per_unit = 1.0 / display_units_per_meter.max(f32::MIN_POSITIVE);
+
+        params.bottom_radius *= display_units_per_meter;
+        params.top_radius *= display_units_per_meter;
+        params.rayleigh_scale_height *= display_units_per_meter;
+        params.mie_scale_height *= display_units_per_meter;
+        params.ozone_layer_altitude *= display_units_per_meter;
+        params.ozone_layer_width *= display_units_per_meter;
+        params.multi_scatter_scale_height *= display_units_per_meter;
+
+        params.rayleigh_scattering *= meters_per_unit;
+        params.mie_scattering *= meters_per_unit;
+        params.mie_absorption *= meters_per_unit;
+        params.ozone_absorption *= meters_per_unit;
+
+        // The real surface is rendered by the body behind the shell.
+        params.ground_albedo = Vec3::ZERO;
+        // The bounded multiple-scattering fill is calibrated on the observer's
+        // altitude *inside* the atmosphere. An exterior observer is thousands of
+        // scale heights out, so that fraction saturates and would wash the limb
+        // toward gray. The exterior limb is dominated by single scattering at
+        // the top of the atmosphere, so the fill is not applied here; a proper
+        // exterior diffuse term would be a separate model, not this fraction.
+        params.multi_scatter_max = 0.0;
+        params
+    }
+
     /// Fraction of the radiance replaced by the bounded diffuse fill at an
     /// observer altitude.
     ///
@@ -301,5 +351,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn exterior_shell_preserves_optical_depth_in_display_units() {
+        let optics = AtmosphericOptics::earth(6_371_000.0);
+        let units_per_meter = 75_000.0 / 149_597_870_700.0_f32;
+        let shell = SkyParams::for_exterior_shell(
+            optics,
+            units_per_meter,
+            Vec3::ZERO,
+            Vec3::X,
+            Vec3::splat(1361.0),
+        );
+        let meters = SkyParams::for_optics(Some(optics), Vec3::ZERO, Vec3::X, Vec3::splat(1361.0));
+
+        // sigma * radius is dimensionless, so both representations must agree.
+        let shell_depth = shell.rayleigh_scattering.x * shell.bottom_radius;
+        let meter_depth = meters.rayleigh_scattering.x * meters.bottom_radius;
+        assert!(
+            (shell_depth - meter_depth).abs() < 1e-3,
+            "{shell_depth} vs {meter_depth}"
+        );
+        // Shell thickness ratio is preserved exactly.
+        let shell_ratio = shell.top_radius / shell.bottom_radius;
+        let meter_ratio = meters.top_radius / meters.bottom_radius;
+        assert!((shell_ratio - meter_ratio).abs() < 1e-6);
+        // The planet is drawn behind the shell, so the bounce must be zero.
+        assert_eq!(shell.ground_albedo, Vec3::ZERO);
+        // The interior multiple-scattering calibration does not transfer to an
+        // exterior observer; the shell keeps the single-scattered chromaticity.
+        assert_eq!(shell.multi_scatter_max, 0.0);
+        assert!(shell.has_atmosphere());
     }
 }
