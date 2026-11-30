@@ -4,11 +4,15 @@
 
 The shared cloud field SHALL read the weather map's precipitation and convective
 vigour channels to produce a visible precipitation shaft below convective cells
-and to darken their base through increased extinction. Lightning SHALL be a
-deterministic function of the cell's body-fixed coordinates and the simulation
-clock, SHALL be restricted to high-precipitation cells, and SHALL illuminate the
-deck, the ground cloud shadow and the terrain through the same light path as the
-Sun.
+and to darken their base through increased extinction.
+
+Lightning SHALL be a deterministic function of the body-fixed cell and the
+presentation clock, SHALL be restricted to high-precipitation cells, and SHALL
+be evaluated by one shared function for the deck, the terrain and the sea, so
+the lit ground and the flashing deck cannot disagree about which column is
+striking. The flash SHALL be additive radiance that survives the cloud shadow
+dimming the direct beam, and SHALL be bounded relative to the local solar
+irradiance.
 
 Lightning MUST be presentation only and MUST NOT alter simulation state,
 determinism, collision or any physics quantity.
@@ -22,7 +26,7 @@ determinism, collision or any physics quantity.
 
 #### Scenario: Flashes are deterministic
 
-- **WHEN** the same body-fixed cell and simulation time are rendered twice
+- **WHEN** the same body-fixed cell and presentation time are rendered twice
 - **THEN** the same flash occurs with the same brightness and position
 
 #### Scenario: Clear air stays clear
@@ -30,11 +34,11 @@ determinism, collision or any physics quantity.
 - **WHEN** a cell has low precipitation
 - **THEN** it produces no shaft and no flash
 
-#### Scenario: Flash lights the ground through the deck
+#### Scenario: Ground and deck agree on the strike column
 
 - **WHEN** a flash occurs above a surface view
-- **THEN** the terrain under that cell brightens consistently with the deck's
-  cloud shadow, rather than an unrelated additive overlay
+- **THEN** the terrain and sea under that cell brighten from the same strike
+  function the deck uses, rather than from an unrelated additive overlay
 
 ### Requirement: The deck accumulates across frames with rejection
 

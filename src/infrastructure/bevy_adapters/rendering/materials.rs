@@ -307,6 +307,10 @@ pub struct CloudShadow {
     /// reflection needs it so a reflected deck reddens and dims with the same
     /// low-Sun extinction the drawn deck has.
     pub sun_transmittance: Vec3,
+    /// Directional-light colour premultiplied by its illuminance, the same
+    /// scale the drawn deck is lit with. A lightning flash is bounded relative
+    /// to it, so the ground and the deck brighten together.
+    pub sun_irradiance: Vec3,
     /// Rotation from the inertial render frame into the body-fixed frame, as an
     /// `xyzw` quaternion. The density field is body-fixed, so both consumers
     /// rotate their fragment position and the Sun with it.
@@ -322,6 +326,7 @@ impl CloudShadow {
             field: CloudField::from_cloud_params(params),
             sun_direction,
             sun_transmittance: params.sun_transmittance,
+            sun_irradiance: params.sun_irradiance,
             inertial_to_body,
         }
     }
@@ -450,6 +455,40 @@ mod tests {
         assert_eq!(shadow.inertial_to_body, rotation);
         assert_eq!(shadow.field.bottom_radius, params.bottom_radius);
         assert_eq!(shadow.field.absorption, params.absorption);
+        // The ground flash is bounded against the same irradiance the deck is
+        // lit with, so the two cannot brighten to different scales.
+        assert_eq!(shadow.sun_irradiance, params.sun_irradiance);
+    }
+
+    #[test]
+    fn lightning_is_one_shared_function_for_deck_and_ground() {
+        let module = include_str!("../../../../assets/shaders/cloud_density.wgsl");
+        assert!(module.contains("fn cloud_lightning_emission("));
+        assert!(module.contains("fn weather_sample("));
+
+        for (name, shader) in [
+            (
+                "clouds",
+                include_str!("../../../../assets/shaders/clouds.wgsl"),
+            ),
+            (
+                "terrain",
+                include_str!("../../../../assets/shaders/terrain_surface.wgsl"),
+            ),
+            (
+                "water",
+                include_str!("../../../../assets/shaders/water.wgsl"),
+            ),
+        ] {
+            assert!(
+                shader.contains("::cloud_lightning_emission"),
+                "{name} must import the shared strike field"
+            );
+            assert!(
+                shader.contains("weather_sample"),
+                "{name} must key the flash to the same weather column"
+            );
+        }
     }
 
     #[test]

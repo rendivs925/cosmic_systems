@@ -48,6 +48,10 @@ struct CloudShadow {
     sun_direction: vec3<f32>,
     // Beam transmittance of the atmosphere above the deck.
     sun_transmittance: vec3<f32>,
+    // Directional-light colour premultiplied by its illuminance, the same scale
+    // the drawn deck is lit with. A lightning flash is bounded relative to it,
+    // so the ground and the deck brighten together.
+    sun_irradiance: vec3<f32>,
     // Inertial-to-body rotation as an xyzw quaternion.
     inertial_to_body: vec4<f32>,
 }
@@ -68,6 +72,37 @@ const CLOUD_ALBEDO: f32 = 0.99;
 // stands in for it; without this an overcast day is far darker than reality.
 // Presentation approximation only.
 const CLOUD_SHADOW_DIFFUSE_FLOOR: f32 = 0.2;
+
+// --- Convection, precipitation and lightning ------------------------------
+//
+// The weather map's green channel is the convective/precipitation rank (baked
+// from `WEATHER_PRECIP_SALT`). The same factor forces the tallest towers, feeds
+// the precipitation shaft, darkens a raining base and gates the strike field, so
+// all four weather effects agree about where the storm is.
+
+/// Precipitation shaft density below the deck base, in the field's units. Thin
+/// on purpose: the shaft is a veil under a cell, not a second deck.
+const PRECIPITATION_DENSITY: f32 = 0.06;
+/// Shaft depth as a multiple of the deck thickness.
+const PRECIPITATION_DEPTH_FRACTION: f32 = 1.6;
+/// Extra extinction at the base of a raining cell.
+const CONVECTIVE_BASE_DARKENING: f32 = 1.2;
+
+/// Strike-field grid resolution around the body, in cells per UV unit. 180
+/// cells across the equator is ~2 degrees, about 220 km at Earth's radius: the
+/// scale of a storm cell, not of a bolt.
+const LIGHTNING_CELLS: f32 = 180.0;
+/// Time bucket for the strike field, in seconds. One cell can fire at most once
+/// per bucket, which bounds the whole-planet flash rate.
+const LIGHTNING_PERIOD_S: f32 = 2.5;
+/// Share of eligible cells that strike in one bucket, scaled by precipitation.
+const LIGHTNING_STRIKE_SHARE: f32 = 0.10;
+/// Temporal sharpness of a stroke; a phase of 0.1 is already dark.
+const LIGHTNING_PULSE_SHARPNESS: f32 = 900.0;
+/// Peak flash radiance as a multiple of the local solar irradiance. Bounded
+/// presentation value: a real return stroke briefly outshines the Sun, but this
+/// is a cloud-volume emission, not a resolved channel, so the excess is capped.
+const LIGHTNING_PEAK: f32 = 6.0;
 
 fn saturate(x: f32) -> f32 {
     return clamp(x, 0.0, 1.0);
@@ -189,6 +224,78 @@ fn weather_uv(body_dir: vec3<f32>) -> vec2<f32> {
     return vec2(u, v);
 }
 
+/// Weather-map texel at a body direction, advected by the measured wind.
+///
+/// The map's fBm spans the whole sphere, so one tile puts every feature at
+/// synoptic scale and a flight view sees a constant value. Sampling the
+/// periodic map at an integer tiling factor adds regional structure; integer
+/// multiples keep the longitude and pole seams closed, and scaling the whole UV
+/// (drift included) preserves the wind's physical speed. `WEATHER_TILE * 3` fBm
+/// cells keeps the largest features near 300 km.
+///
+/// The map is a body-fixed equirectangular field, so one UV unit spans the
+/// equatorial circumference; dividing by it converts metres per second into UV
+/// per second (latitude foreshortening is ignored, which is a presentation
+/// approximation).
+fn weather_sample(
+    field: CloudField,
+    weather_map: texture_2d<f32>,
+    weather_map_sampler: sampler,
+    body_dir: vec3<f32>,
+) -> vec4<f32> {
+    let drift = field.wind_direction * field.wind_speed * field.time_s
+        / (2.0 * PI * max(field.bottom_radius, 1.0));
+    return textureSampleLevel(
+        weather_map,
+        weather_map_sampler,
+        (weather_uv(body_dir) + drift) * WEATHER_TILE,
+        0.0,
+    );
+}
+
+/// Deterministic hash in [0, 1) from one scalar.
+///
+/// The strike field must be reproducible for a pinned clock, so captures and
+/// reruns of the same time agree. `sin`-hash is not cryptographic, and does not
+/// need to be: it only decorrelates neighbouring cells.
+fn lightning_hash(x: f32) -> f32 {
+    return fract(sin(x * 12.9898) * 43758.5453);
+}
+
+/// Lightning emission at a body direction, in `[0, LIGHTNING_PEAK]` of the
+/// local solar irradiance.
+///
+/// The strike field is a body-fixed horizontal grid keyed to the weather map's
+/// UV. A ground fragment and a cloud sample directly above it evaluate the same
+/// direction, so the lit ground and the flashing deck cannot disagree about
+/// which column is striking. Cells strike only where the precipitation rank
+/// shows deep convection; each strike is a short double pulse at its own phase
+/// inside the bucket, so the planet does not flash in global synchrony.
+fn cloud_lightning_emission(
+    field: CloudField,
+    weather: vec4<f32>,
+    body_dir: vec3<f32>,
+) -> f32 {
+    let precipitation = saturate(remap(weather.g, 0.70, 0.95, 0.0, 1.0));
+    if precipitation <= 0.001 {
+        return 0.0;
+    }
+    let cell = floor(weather_uv(body_dir) * LIGHTNING_CELLS);
+    // Wrap the bucket so a long session cannot push the hash argument far
+    // enough for f32 range reduction to degrade it.
+    let bucket = floor(field.time_s / LIGHTNING_PERIOD_S) % 1021.0;
+    let strike = lightning_hash(cell.x + cell.y * 71.0 + bucket * 131.0);
+    if strike >= LIGHTNING_STRIKE_SHARE * precipitation {
+        return 0.0;
+    }
+    // Each striking cell fires at its own phase inside the bucket.
+    let phase = fract(field.time_s / LIGHTNING_PERIOD_S + strike);
+    let main = exp(-phase * phase * LIGHTNING_PULSE_SHARPNESS);
+    let secondary = phase - 0.12;
+    let second = 0.4 * exp(-secondary * secondary * LIGHTNING_PULSE_SHARPNESS);
+    return main + second;
+}
+
 // Cloud density at a body-fixed, planet-relative position, in [0, 1].
 //
 // `lod` picks the noise volume's mip level. A ray march through a distant deck
@@ -210,37 +317,34 @@ fn sample_density(
 ) -> f32 {
     let altitude = length(body_pos) - field.bottom_radius;
     let layer = max(field.top_radius - field.bottom_radius, 1.0);
-    let height_fraction = saturate(altitude / layer);
-    if altitude < 0.0 || altitude > layer {
+    if altitude > layer {
         return 0.0;
+    }
+    let height_fraction = saturate(altitude / layer);
+    let body_dir = normalize(body_pos);
+    let weather = weather_sample(field, weather_map, weather_map_sampler, body_dir);
+    // Green is the convective/precipitation rank: the deep end of it rains,
+    // darkens the base and can strike. Everything below uses the same value, so
+    // the shaft, the base and the flash agree about where the storm is.
+    let precipitation = saturate(remap(weather.g, 0.62, 0.95, 0.0, 1.0));
+
+    if altitude < 0.0 {
+        // Precipitation shaft below the base. A raining cell leaves a veil that
+        // thins downward; a clear cell leaves none, so the sub-base air stays
+        // exactly empty where it was before. This is the only density the field
+        // returns below the base, and the ground shadow march includes it.
+        let depth = layer * PRECIPITATION_DEPTH_FRACTION;
+        if precipitation <= 0.001 || altitude < -depth {
+            return 0.0;
+        }
+        let falloff = 1.0 + altitude / depth;
+        return saturate(precipitation * falloff * PRECIPITATION_DENSITY);
     }
 
     let wind_offset = vec3<f32>(field.wind_direction.x, 0.0, field.wind_direction.y)
         * (field.time_s * field.wind_speed * field.noise_scale);
 
     // Weather map: coverage carves clear air, cloud type morphs the profile.
-    // The map's fBm spans the whole sphere, so one tile puts every feature at
-    // synoptic scale (thousands of km) and a flight view sees a constant value.
-    // Sampling the periodic map at an integer tiling factor adds regional
-    // structure; integer multiples keep the longitude and pole seams closed,
-    // and scaling the whole UV (drift included) preserves the wind's physical
-    // speed. WEATHER_TILE * 3 fBm cells keeps the largest features near 300 km.
-    // Coverage and the density field must advect at the same measured wind
-    // speed. The weather map is a body-fixed equirectangular field, so one UV
-    // unit spans the equatorial circumference; dividing by it converts metres
-    // per second into UV per second (latitude foreshortening is ignored, which
-    // is a presentation approximation).
-    let body_dir = normalize(body_pos);
-    let weather_drift = field.wind_direction * field.wind_speed * field.time_s
-        / (2.0 * PI * max(field.bottom_radius, 1.0));
-    // The weather map's features are synoptic (tens to hundreds of kilometres),
-    // so even a kilometre-long march step resolves it and it keeps level zero.
-    let weather = textureSampleLevel(
-        weather_map,
-        weather_map_sampler,
-        (weather_uv(body_dir) + weather_drift) * WEATHER_TILE,
-        0.0,
-    );
     let coverage = weather_coverage(field, weather.r);
     if coverage < 0.01 {
         return 0.0;
@@ -318,7 +422,13 @@ fn sample_density(
         0.0,
         1.0,
     ));
-    return saturate(final_density * field.density_scale);
+    // A raining cell is darker at its base: the tower above removes the light
+    // that would otherwise reach it, and the cell carries more liquid water.
+    // Extinction rises through the same optical-depth path as the rest of the
+    // deck, so it also darkens the ground shadow under that cell.
+    let base_weight = saturate(1.0 - height_fraction * 2.5);
+    let base_gain = 1.0 + CONVECTIVE_BASE_DARKENING * precipitation * base_weight;
+    return saturate(final_density * field.density_scale * base_gain);
 }
 
 /// Rotate `v` by the unit quaternion `q` (xyz = axis*sin, w = cos).
@@ -367,21 +477,37 @@ fn cloud_deck_density_length(
     let dir = normalize(dir_body);
     let bottom = ray_sphere(body_pos, dir, field.bottom_radius);
     let top = ray_sphere(body_pos, dir, field.top_radius);
-    // The fragment sits inside both spheres, so the ray leaves the clear air
-    // below the base at the far root of the base sphere and leaves the deck at
-    // the far root of the top sphere. Both roots are the near-side solutions
-    // for a point inside the sphere, a few kilometres apart at deck altitude.
-    let enter = bottom.y;
+    // The fragment sits inside both spheres, so the ray leaves the air below the
+    // base at the far root of the base sphere and leaves the deck at the far
+    // root of the top sphere.
+    let base_exit = bottom.y;
     let exit = top.y;
-    if enter <= 0.0 || exit <= enter {
+    if base_exit <= 0.0 || exit <= base_exit {
         return 0.0;
     }
+    // Precipitation shaft below the base. It is smooth, so one midpoint sample
+    // over the sub-base segment captures it without spending the deck's step
+    // budget; clear air returns zero there, leaving every non-convective shadow
+    // exactly as it was.
+    let shaft_mid = body_pos + dir * (0.5 * base_exit);
+    var density_length = sample_density(
+        field,
+        base_noise,
+        base_noise_sampler,
+        detail_noise,
+        detail_noise_sampler,
+        weather_map,
+        weather_map_sampler,
+        shaft_mid,
+        density_lod(field, base_exit),
+    ) * base_exit;
+
+    // The deck itself, base to top on its own step count.
     let steps = f32(CLOUD_DECK_MARCH_STEPS);
-    let step_length = (exit - enter) / steps;
+    let step_length = (exit - base_exit) / steps;
     let lod = density_lod(field, step_length);
-    var density_length = 0.0;
     for (var i: u32 = 0u; i < CLOUD_DECK_MARCH_STEPS; i = i + 1u) {
-        let sample_pos = body_pos + dir * (enter + (f32(i) + 0.5) * step_length);
+        let sample_pos = body_pos + dir * (base_exit + (f32(i) + 0.5) * step_length);
         density_length += sample_density(
             field,
             base_noise,

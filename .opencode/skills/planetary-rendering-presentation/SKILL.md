@@ -105,6 +105,14 @@ authoritative f64 simulation state
   exterior observer). Do not spawn a second scattering implementation, and do
   not exaggerate the shell radius for visibility.
 
+- The cloud deck, the terrain and the sea evaluate one shared lightning strike
+  field (`cloud_lightning_emission` in `cloud_density.wgsl`) at the same
+  body-fixed direction. A CPU-scheduled flash light is rejected: the weather map
+  lives on the GPU, so the CPU cannot know which cell is convective, and a
+  second decision would desync the ground from the deck. The Rust mirror in
+  `rendering/lightning.rs` exists only for tests; the shader is the authority.
+  Flashes are deterministic from the presentation clock, so captures reproduce.
+
 ## Validation
 
 Test pure conversions and interpolation behaviour without opening a window. For

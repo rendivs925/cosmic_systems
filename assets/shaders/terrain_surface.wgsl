@@ -15,7 +15,11 @@
 // shadows, so a shadow always lines up with the cloud casting it.
 #import "shaders/cloud_density.wgsl"::CloudShadow
 #import "shaders/cloud_density.wgsl"::cloud_shadow_visibility
+#import "shaders/cloud_density.wgsl"::cloud_lightning_emission
+#import "shaders/cloud_density.wgsl"::weather_sample
 #import "shaders/cloud_density.wgsl"::rotate_by_quat
+#import "shaders/cloud_density.wgsl"::LIGHTNING_PEAK
+#import "shaders/cloud_density.wgsl"::PI
 
 // Source-derived detail fades out with camera distance. Evaluating the fade per
 // pixel (not per patch) keeps shared patch edges continuous, so neighbouring
@@ -1140,6 +1144,27 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * sky_occlusion_term;
     pbr_input.specular_occlusion = pbr_input.specular_occlusion * sky_occlusion_term;
 
+    // Lightning in this column. The deck above evaluates the same body-fixed
+    // direction, so the ground brightens exactly under the flashing cell. This
+    // is additive radiance, so it survives the cloud shadow that dims the
+    // direct beam rather than being scaled by it.
+    let planet_relative = in.world_position.xyz - terrain_surface.planet_center;
+    let body_dir = normalize(rotate_by_quat(
+        terrain_surface.cloud.inertial_to_body,
+        planet_relative,
+    ));
+    let flash_weather = weather_sample(
+        terrain_surface.cloud.field,
+        terrain_cloud_weather_map,
+        terrain_cloud_weather_map_sampler,
+        body_dir,
+    );
+    let lightning = cloud_lightning_emission(
+        terrain_surface.cloud.field,
+        flash_weather,
+        body_dir,
+    );
+
     var out: FragmentOutput;
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         var lit_color = apply_pbr_lighting(pbr_input);
@@ -1150,6 +1175,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = lit_color;
     } else {
         out.color = pbr_input.material.base_color;
+    }
+    if lightning > 0.0 {
+        // A flash overhead: a bounded multiple of the solar irradiance,
+        // Lambert-weighted by the surface normal and carrying the ground's own
+        // albedo. `apply_pbr_lighting` already applied exposure, so this term
+        // must too.
+        let local_up = normalize(planet_relative);
+        let ndotl = clamp(dot(pbr_input.N, local_up), 0.0, 1.0);
+        let flash_radiance = view.exposure * lightning * LIGHTNING_PEAK
+            * terrain_surface.cloud.sun_irradiance
+            * pbr_input.material.base_color.rgb * (1.0 / PI) * ndotl;
+        out.color = vec4<f32>(out.color.rgb + flash_radiance, out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
     return out;

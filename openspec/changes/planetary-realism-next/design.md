@@ -116,13 +116,17 @@ plus a precipitation channel. Extend the shared density field with:
   the ground rather than a flat-bottomed block;
 - **convective base darkening**: the base extinction rises with convective
   vigour through the existing optical-depth path, not by a colour multiply;
-- **lightning**: a deterministic function of (cell id, time bucket) selects a
-  small fraction of high-precipitation cells. A flash is a short, bounded
-  emission added to the same radiance scale as the Sun, applied to the deck
-  and to the ground cloud shadow, so the terrain brightens under the flash by
-  the same path it darkens under the deck. No simulation state is touched; the
-  seed comes from the body-fixed cell coordinate and the simulation clock, so it
-  is reproducible.
+- **lightning**: a deterministic function of (body-fixed cell, presentation
+  clock) selects a small fraction of high-precipitation cells. A flash is a
+  short, bounded emission added to the same radiance scale as the Sun. The
+  **same shared function** is evaluated by the deck, the terrain and the sea at
+  the same body-fixed direction, so the ground under a storm brightens from the
+  strike that lights the deck above it. A CPU-scheduled point light was rejected
+  because the weather map lives on the GPU and the CPU cannot know which cell is
+  convective; evaluating one function at one cell is the only way the ground and
+  the deck cannot disagree. The seed comes from the cell coordinate and the
+  presentation clock, so a pinned capture is reproducible. No simulation state is
+  touched.
 
 ## 4. Cloud temporal accumulation
 

@@ -28,6 +28,10 @@
 #import "shaders/cloud_density.wgsl"::cloud_deck_density_length
 #import "shaders/cloud_density.wgsl"::cloud_deck_diffuse_radiance
 #import "shaders/cloud_density.wgsl"::cloud_shadow_visibility
+#import "shaders/cloud_density.wgsl"::cloud_lightning_emission
+#import "shaders/cloud_density.wgsl"::weather_sample
+#import "shaders/cloud_density.wgsl"::LIGHTNING_PEAK
+#import "shaders/cloud_density.wgsl"::PI
 #import "shaders/cloud_density.wgsl"::rotate_by_quat
 // The reflected sky is the sky the dome is drawing: one shared integral.
 #import "shaders/sky_radiance.wgsl"::SkyParams
@@ -466,6 +470,29 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             mirror_contribution = view.exposure * mirror_fresnel
                 * max(reflected - lights.ambient_color.rgb, vec3(0.0));
             color += mirror_contribution;
+        }
+        // Lightning in this column, from the same body-fixed strike field the
+        // deck above evaluates. Additive, like the flash on the land, so the
+        // cloud shadow that dims the direct beam does not scale it away.
+        let flash_body_dir = normalize(rotate_by_quat(
+            cloud_shadow.inertial_to_body,
+            body_position,
+        ));
+        let flash_weather = weather_sample(
+            cloud_shadow.field,
+            cloud_weather_map,
+            cloud_weather_map_sampler,
+            flash_body_dir,
+        );
+        let lightning = cloud_lightning_emission(
+            cloud_shadow.field,
+            flash_weather,
+            flash_body_dir,
+        );
+        if lightning > 0.0 {
+            let ndotl = clamp(dot(pbr.N, normalize(body_position)), 0.0, 1.0);
+            color += view.exposure * lightning * LIGHTNING_PEAK
+                * cloud_shadow.sun_irradiance * water_color.rgb * (1.0 / PI) * ndotl;
         }
         out.color = vec4<f32>(color, lit_color.a);
     } else {

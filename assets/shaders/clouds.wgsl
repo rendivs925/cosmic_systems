@@ -30,6 +30,9 @@
 #import "shaders/cloud_density.wgsl"::sample_density
 #import "shaders/cloud_density.wgsl"::density_lod
 #import "shaders/cloud_density.wgsl"::footprint_lod
+#import "shaders/cloud_density.wgsl"::LIGHTNING_PEAK
+#import "shaders/cloud_density.wgsl"::cloud_lightning_emission
+#import "shaders/cloud_density.wgsl"::weather_sample
 #import "shaders/sky_radiance.wgsl"::SkyParams
 #import "shaders/sky_radiance.wgsl"::sky_radiance_direction
 
@@ -265,6 +268,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> CloudFra
     let cos_theta = dot(ray_dir, clouds.sun_direction);
     let phase = triple_lobe_phase(cos_theta, clouds.forward_g);
 
+    // Convective weather for this column and, if one is striking, its lightning.
+    // The weather map, the strike field and the ground material's flash all key
+    // off the same body-fixed direction, so the lit ground is the ground under
+    // the flashing deck.
+    let entry_dir = normalize(inertial_to_body * (cam_pos + ray_dir * segment_start));
+    let region = weather_sample(field, weather_map, weather_map_sampler, entry_dir);
+    let lightning = cloud_lightning_emission(field, region, entry_dir);
+
     let steps = max(clouds.primary_steps, 1.0);
     let step_size = (segment_end - segment_start) / steps;
     // A step through a distant deck spans kilometres, so the volume is sampled
@@ -340,7 +351,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> CloudFra
             // split between density and the absorption coefficient.
             let source = (direct + ambient) * CLOUD_ALBEDO;
             let inscatter = source * (1.0 - step_transmittance);
-            in_scatter += transmittance * inscatter;
+            // A flash is emitted from the same volume and weighted by the
+            // step's own optical depth, so a thin wisp cannot flash like a
+            // tower and the deck's own transmittance still occludes it.
+            let flash = clouds.sun_irradiance * LIGHTNING_PEAK * lightning;
+            in_scatter += transmittance
+                * (inscatter + flash * (1.0 - step_transmittance));
             transmittance *= step_transmittance;
             t += step_size;
         } else {

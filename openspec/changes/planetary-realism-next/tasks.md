@@ -15,9 +15,10 @@
 
 ## 3. Convective weather and lightning
 
-- [ ] 3.1 Add the precipitation shaft profile and convective-base extinction to the shared density field, keyed to the weather map's precipitation and convection channels.
-- [ ] 3.2 Add deterministic, seeded lightning cells and a bounded flash emission that feeds the deck radiance, the ground cloud shadow and the terrain light path.
-- [ ] 3.3 Add tests for determinism, the clear-air gate, and the energy bound; render a storm frame at a fixed pose and time.
+- [x] 3.1 Add the precipitation shaft profile and convective-base extinction to the shared density field, keyed to the weather map's precipitation and convection channels.
+- [x] 3.2 Add deterministic, seeded lightning cells and a bounded flash emission evaluated from one shared function by the deck, the terrain and the sea.
+- [x] 3.3 Add the Rust mirror of the strike field and tests for determinism, the clear-air gate, the energy bound, and that the mirror constants match the shader.
+- [ ] 3.4 Capture a storm frame at a fixed pose and time and record it in the visual-evidence registry.
 
 ## 4. Cloud temporal accumulation
 
