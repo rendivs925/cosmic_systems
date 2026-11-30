@@ -53,6 +53,10 @@ differs on a phone and the failures that only appear there.
 - `ui: explore open=…`, `ui: orbits on=…`, `ui: info open=…`, `ui: nav select=…`,
   `ui: panel tap closed selector`, `ui: card tap closed info`,
   `ui: scene tap closed explore|info` — one line per event, never per frame.
+- `render: adapter=…`, `render: cameras=… msaa_off=… shadow_casters=… cascades=…`
+  — the presentation path actually taken. Shadows are **not** blanket-disabled:
+  Android gets a two-cascade configuration and the desktop four-cascade path is
+  unchanged, so in rocket mode expect `shadow_casters=1 cascades=2` on device.
 - `touch: down=… up=… first=… hits=… interactive=… pressed=…` — `hits` counts
   every UI node containing the point, so `hits=0` proves the tap missed the UI.
 - `perf: alive fps=… mem_mb=…` every 30 s — separates a hung process from an

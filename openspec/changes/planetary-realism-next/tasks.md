@@ -9,8 +9,8 @@
 
 ## 2. Mobile shadow parity
 
-- [ ] 2.1 Replace the blanket Android `shadows_enabled = false` with a bounded mobile cascade configuration and keep the desktop four-cascade path unchanged.
-- [ ] 2.2 Report the active cascade count and shadow-caster count in the Android startup diagnostics, and log a rejected shadow pipeline once without failing the frame.
+- [x] 2.1 Replace the blanket Android `shadows_enabled = false` with a bounded mobile cascade configuration and keep the desktop four-cascade path unchanged.
+- [x] 2.2 Report the active cascade count and shadow-caster count in the Android startup diagnostics, and log a rejected shadow pipeline once without failing the frame.
 - [ ] 2.3 Verify on device: the log reports a non-zero shadow-caster count and the process survives the first 30 s; revert if it does not.
 
 ## 3. Convective weather and lightning

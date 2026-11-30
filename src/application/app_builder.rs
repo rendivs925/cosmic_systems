@@ -10,7 +10,7 @@ use bevy::app::{TaskPoolOptions, TaskPoolPlugin, TaskPoolThreadAssignmentPolicy}
 use bevy::asset::AssetMetaCheck;
 use bevy::asset::AssetPlugin;
 #[cfg(target_os = "android")]
-use bevy::light::DirectionalLight;
+use bevy::light::{CascadeShadowConfig, DirectionalLight};
 use bevy::log::LogPlugin;
 use bevy::prelude::*;
 #[cfg(target_os = "android")]
@@ -241,21 +241,33 @@ pub fn build_app(options: LaunchOptions) -> App {
 
 /// Apply Android-safe presentation settings to newly spawned views and lights.
 ///
-/// MSAA and shadow-map rendering are known to panic or crash on several Android
-/// driver stacks (bevyengine/bevy#8229 and #8214), and Bevy's own mobile example
-/// disables both. Applying it here also covers cameras and lights spawned later
-/// by a mode plugin.
+/// MSAA is still disabled: it is the documented driver problem (bevyengine/bevy
+/// #8229) and Bevy's own mobile example turns it off. Shadows are **not**
+/// disabled wholesale. The issues that motivated a blanket disable are old and
+/// driver-specific, and a phone without shadows loses the largest realism cue in
+/// the rocket scene. Instead the cost is bounded with a two-cascade
+/// configuration; the desktop four-cascade path is untouched.
 #[cfg(target_os = "android")]
 fn android_presentation_defaults(
     mut commands: Commands,
     cameras: Query<Entity, Added<Camera>>,
-    mut lights: Query<&mut DirectionalLight, Added<DirectionalLight>>,
+    lights: Query<Entity, Added<DirectionalLight>>,
 ) {
+    use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder};
+
     for entity in &cameras {
         commands.entity(entity).insert(Msaa::Off);
     }
-    for mut light in &mut lights {
-        light.shadows_enabled = false;
+    for entity in &lights {
+        commands
+            .entity(entity)
+            .insert(CascadeShadowConfig::from(CascadeShadowConfigBuilder {
+                num_cascades: 2,
+                minimum_distance: 1.0,
+                first_cascade_far_bound: 350.0,
+                maximum_distance: 8_000.0,
+                ..default()
+            }));
     }
 }
 
@@ -279,7 +291,7 @@ fn android_diagnostics(
     time: Res<Time>,
     adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
     cameras: Query<&Msaa>,
-    lights: Query<&DirectionalLight>,
+    lights: Query<(&DirectionalLight, Option<&CascadeShadowConfig>)>,
     windows: Query<&Window>,
     mut state: Local<AndroidDiagnosticsState>,
 ) {
@@ -306,9 +318,18 @@ fn android_diagnostics(
     if !state.presentation_logged && state.elapsed_s >= 3.0 {
         let camera_count = cameras.iter().count();
         let msaa_off = cameras.iter().filter(|msaa| **msaa == Msaa::Off).count();
-        let shadow_casters = lights.iter().filter(|light| light.shadows_enabled).count();
+        let shadow_casters = lights
+            .iter()
+            .filter(|(light, _)| light.shadows_enabled)
+            .count();
+        let cascades = lights
+            .iter()
+            .filter(|(light, _)| light.shadows_enabled)
+            .filter_map(|(_, config)| config.map(|config| config.bounds.len()))
+            .max()
+            .unwrap_or(0);
         diagnostics::log(&format!(
-            "render: cameras={camera_count} msaa_off={msaa_off} shadow_casters={shadow_casters}"
+            "render: cameras={camera_count} msaa_off={msaa_off} shadow_casters={shadow_casters} cascades={cascades}"
         ));
         state.presentation_logged = true;
     }
