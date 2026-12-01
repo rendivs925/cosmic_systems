@@ -80,6 +80,9 @@ or accept it once per change batch.
 
 ## Verification loop without adb
 
+Per-lane presentation checks, the log line that proves each path, and the frame
+comparisons are in `docs/measurement/device_verification.md`. The short version:
+
 1. Install an APK with a **new version and a new file name** (reusing a name has
    silently installed a stale build).
 2. Confirm line 1 of the log reports the expected `version`.

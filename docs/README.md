@@ -33,6 +33,8 @@ date.
   checksum, and the code path that consumes it.
 - [`measurement/offscreen_capture.md`](measurement/offscreen_capture.md) —
   reproducible frames without a swapchain.
+- [`measurement/device_verification.md`](measurement/device_verification.md) —
+  install, log lines and frames that accept or reject a presentation change.
 - [`measurement/terrain_diagnostics.md`](measurement/terrain_diagnostics.md) —
   diagnostic render modes and their encoding.
 - [`measurement/cloud_capture_v1.md`](measurement/cloud_capture_v1.md) — cloud
