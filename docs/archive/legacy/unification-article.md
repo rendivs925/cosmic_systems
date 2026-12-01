@@ -1,3 +1,5 @@
+> Non-technical essay, archived. It is not documentation for this software.
+
 # Unified Physics Found in the Quran
 
 ## The One-Fluid Universe

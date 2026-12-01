@@ -1,14 +1,17 @@
 # Project status
 
-The entry point for "what is going on here". Open this first.
+Snapshot: 2026-11-30, commit `4cf5dab` (version 0.3.19). The 45-task realism
+programme below is closed; current work is tracked in
+[`openspec/changes/planetary-realism-next/tasks.md`](../../openspec/changes/planetary-realism-next/tasks.md).
+
+The dated narrative from 2026-11-14 is the recovery journal that produced that
+programme. For current counts and open defects, use the dashboard.
 
 * Planning and task detail: [`MASTER_ROADMAP.md`](MASTER_ROADMAP.md)
 * Counts and current state: [`DASHBOARD.md`](DASHBOARD.md)
 * Frames and what they prove: [`VISUAL_EVIDENCE.md`](VISUAL_EVIDENCE.md)
 * Timings: [`PERFORMANCE_BASELINES.md`](PERFORMANCE_BASELINES.md)
 * Task → requirement mapping: [`OPENSPEC_MAP.md`](OPENSPEC_MAP.md)
-
-Snapshot: 2026-11-14. Recovery checkpoint: this change, based on `bc30c4d`.
 
 ---
 

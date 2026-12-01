@@ -44,8 +44,8 @@ Automate seam checks. Do not accept visual inspection as the only evidence.
 
 Relevant existing tests live beside:
 
-- `src/domain/services/cube_sphere.rs`
-- `src/domain/services/terrain_source.rs`
+- `src/domain/services/cube_sphere/`
+- `src/domain/services/terrain_source/`
 - `src/domain/services/terrain_collision.rs`
 - `src/domain/services/terrain_patch_manager.rs`
 - `src/infrastructure/bevy_adapters/terrain/streaming.rs`

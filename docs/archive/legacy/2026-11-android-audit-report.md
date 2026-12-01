@@ -1,3 +1,5 @@
+> Historical record from the 0.3.6 mobile work. Superseded by `docs/android.md`; kept for the measurement history.
+
 # Android/Mobile Optimization Audit Report
 
 ## Executive Summary

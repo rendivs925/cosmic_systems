@@ -1,126 +1,99 @@
 # Cosmic Systems
 
-Cosmic Systems is a solar-system simulation project focused on space
-exploration. It creates an interactive 3D environment for observing celestial
-bodies, their motion, and the environments in which spacecraft operate, while
-evolving into a spaceflight simulator and game for launch, flight, orbit,
-landing, and exploration.
+A solar-system and spaceflight simulator in Rust and Bevy. One shared simulation
+drives three modes:
 
-## Status
+| Mode | Command | Scope |
+| --- | --- | --- |
+| Solar | `cargo run` | DE440 ephemerides, orbits, body inspection |
+| Craft | `cargo run -- craft` | the UFO/craft in the same solar system |
+| Rocket | `cargo run -- rocket` | 6-DOF launch, ascent, staging, entry, landing |
 
-The project is under active development. It provides solar-system, craft, and
-rocket-flight modes built on shared Rust domain logic and Bevy application
-adapters. Celestial state uses the repository's provisioned, offline DE440
-scientific-data manifest.
+Celestial state comes from DE440 kernels. Terrain, atmosphere, clouds, water and
+vehicle dynamics are modelled in `src/domain` and rendered through Bevy adapters
+in `src/infrastructure`.
 
-**What is built, what is verified, what is broken, and what comes next:**
-[`docs/progress/README.md`](docs/progress/README.md). That page is the project
-status entry point; the planning detail is in
-[`docs/progress/MASTER_ROADMAP.md`](docs/progress/MASTER_ROADMAP.md) and the
-evidence in [`docs/progress/VISUAL_EVIDENCE.md`](docs/progress/VISUAL_EVIDENCE.md)
-and [`docs/progress/PERFORMANCE_BASELINES.md`](docs/progress/PERFORMANCE_BASELINES.md).
+Status, verified work, and open defects: [`docs/progress/`](docs/progress/README.md).
 
-## Requirements
+## Build and run
 
-- A current Rust toolchain with Cargo.
-- The repository assets and provisioned DE440 kernel files.
-- A native desktop environment with a working graphics driver.
-
-## Scientific Data
-
-Provision the pinned offline DE440 kernel set before running the native
-application:
+Requires a current stable Rust toolchain and a desktop Linux environment with a
+working Vulkan driver. The large kernel and terrain payloads are not committed:
+provision the kernels first, then ingest only the datasets you need.
 
 ```bash
 scripts/provision_de440_kernels.sh
+cargo run
+cargo run -- craft
+cargo run -- rocket
 ```
 
-The manifest validates the downloaded files' sizes and SHA-256 checksums at
-startup. The simulator does not use a network or analytic fallback when the
-required scientific data is unavailable. See
-[Scientific Solar-System Fidelity](docs/scientific_solar_system_fidelity.md)
-for coverage, frame, time, and validation limits.
-
-## Run
+Rocket-mode options:
 
 ```bash
-# Solar-system mode
-cargo run
-
-# Craft mode
-cargo run -- craft
-
-# Rocket-flight mode
-cargo run -- rocket
-
-# Rocket-flight mode with a configured vehicle
-cargo run -- rocket --vehicle falcon9
-
-# Launch from a curated regional site
-cargo run -- rocket --site ksc
-
-# Select an opt-in gravity force model
+cargo run -- rocket --vehicle falcon9 --site ksc
 cargo run -- rocket --site ksc --force-model earth-harmonics
 ```
 
-| Command | Description |
-| --- | --- |
-| `cargo run` | Starts the solar-system simulation. |
-| `cargo run -- craft` | Starts craft mode in the shared solar-system world. |
-| `cargo run -- rocket` | Starts rocket-flight mode. |
-| `cargo run -- rocket --site ksc` | Launches from a curated regional site. |
-| `cargo run -- rocket --force-model earth-harmonics` | Uses the opt-in EGM2008 degree-360 Earth gravity field. |
+- `--vehicle`: `falcon9`, `starship`, `sls`, `electron`.
+- `--site`: `papua`, `ksc` (alias `lc39a`), `starbase`, `vandenberg`, `wallops`,
+  `kourou`, `baikonur`, `mahia`; `ksc-reference` is the legacy physics-baseline
+  point.
+- `--force-model`: `planet-sun` (default), `two-body`, `earth-j2`,
+  `earth-harmonics`, `earth-moon-sun`.
+- `--recovery-deck <lat>,<lon>`: sea-surface recovery deck in terrain-radial
+  degrees.
 
-`--vehicle <key>`, `--site <id>`, and `--force-model <tier>` are used only in
-rocket mode. Force-model keys are `planet-sun` (default), `two-body`,
-`earth-j2`, `earth-harmonics`, and `earth-moon-sun`; the harmonics tier requires
-the local EGM2008 package described in
-[`docs/datasets/earth_gravity_egm2008_v1.md`](docs/datasets/earth_gravity_egm2008_v1.md).
-Site IDs
-are `papua`, `ksc` (LC-39A), `starbase`, `vandenberg`, `wallops`, `kourou`,
-`baikonur`, and `mahia`; `lc39a` and the full artifact IDs are also accepted.
-`ksc-reference` selects the legacy KSC point used by physics baselines. Unknown keys are reported
-before the application opens a window.
+Unknown options fail before a window opens.
 
-The equivalent Make targets are `make run`, `make run-craft`, and
-`make run-rocket`.
+## Android
 
-## Project Structure
+Android builds run from Termux with the SDK and NDK; there is no Android Studio
+project to import.
 
-- `src/domain/`: pure simulation rules, f64/SI calculations, and frame conversions.
-- `src/application/`: startup, configuration, and mode/plugin composition.
-- `src/infrastructure/`: Bevy ECS adapters, assets, streaming, and rendering.
-- `src/presentation/`: user interface and visual presentation.
-- `assets/`: vehicle configuration, textures, and scientific data configuration.
+```bash
+. scripts/android_env.sh
+bash scripts/build_android_apk.sh
+# android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+Select a mode with the launcher intent extra `--es mode rocket`. Without adb,
+diagnostics go to
+`/sdcard/Android/media/com.rendivs925.cosmicsystems/cosmic_startup.log`.
+Toolchain, touch handling and the log line reference:
+[`docs/android.md`](docs/android.md).
+
+## Web
+
+```bash
+make build-wasm
+trunk serve
+```
 
 ## Validation
 
-Run these checks before submitting changes:
+The CI workflow runs:
 
 ```bash
 cargo fmt --check
 cargo check --features dem
 cargo clippy --features dem -- -D warnings
 cargo test --features dem
-cargo build --release --features dem
 ```
 
-For startup or mode changes, also run:
+Run all three modes for startup or mode changes. Tests that read
+`assets/large_files/terrain/` fail when the payload is absent; that is a missing
+dataset, not a code regression.
 
-```bash
-cargo run
-cargo run -- craft
-cargo run -- rocket
-```
+## Documentation
 
-Use `make build-wasm` to build the library for `wasm32-unknown-unknown`.
-
-## Contributing
-
-Keep changes focused and reuse existing simulation and presentation systems
-where possible. See [AGENTS.md](AGENTS.md) for project architecture and
-engineering rules.
+- [`docs/`](docs/README.md): architecture, datasets, measurement, historical
+  reports.
+- [`openspec/`](openspec/specs): requirements and active changes.
+- [`AGENTS.md`](AGENTS.md): architecture, precision, determinism and platform
+  constraints for contributors.
+- [`.opencode/skills/`](.opencode/skills): task-specific playbooks.
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+MIT. See [LICENSE](LICENSE).

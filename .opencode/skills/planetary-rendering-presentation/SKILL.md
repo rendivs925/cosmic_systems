@@ -10,15 +10,15 @@ simulation; it does not define it.
 
 ## Existing Authorities
 
-- `rocket_planet.rs`: rocket-mode celestial presentation proxies and bound-planet fallback globe.
-- `terrain_render.rs` and `terrain_surface.rs`: terrain render entities, render origin, mesh/material presentation.
-- `rocket_presentation.rs`: fixed-state capture and render interpolation.
-- `rocket_camera_systems.rs` and camera adapters: flight camera behaviour.
-- `rocket_environment.rs`, material/texture factories, and presentation UI modules.
+- `src/infrastructure/bevy_adapters/rocket/planet.rs`: rocket-mode celestial presentation proxies and bound-planet fallback globe.
+- `src/infrastructure/bevy_adapters/terrain/render.rs` and `assets/shaders/terrain_surface.wgsl`: terrain render entities, render origin, mesh/material presentation.
+- `src/infrastructure/bevy_adapters/rocket/presentation.rs`: fixed-state capture and render interpolation.
+- `src/infrastructure/bevy_adapters/rocket/camera.rs` and camera adapters: flight camera behaviour.
+- `src/infrastructure/bevy_adapters/rocket/environment.rs`, material/texture factories, and presentation UI modules.
 - `src/infrastructure/bevy_adapters/physical_scale.rs`: authoritative
-  meter/display conversion resource for presentation.
-- `src/infrastructure/bevy_adapters/reference_frames.rs`: solar-map f32 display
-  conversion; physical f64 frame conversion remains in the domain service.
+  meter/display conversion resource; `planet_systems.rs` applies it to the solar
+  map. Physical f64 frame conversion remains in
+  `src/domain/services/reference_frames.rs`.
 - `EphemerisSnapshot` is the shared DE440/PCK-derived source for celestial
   transforms, Sun direction, orbit paths, and camera targets.
 

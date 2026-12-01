@@ -20,10 +20,11 @@ before writing coordinate maths. Reuse:
 - local ENU tangent frames;
 - planet-centered inertial <-> solar-inertial conversions.
 
-`src/infrastructure/bevy_adapters/reference_frames.rs` owns solar-map f32
-display conversion. `PhysicalScale`, `RenderOrigin`, and rocket camera/planet
-adapters own the wider simulation-to-presentation boundary. Do not create
-parallel coordinate helpers or a second floating-origin implementation.
+`src/infrastructure/bevy_adapters/physical_scale.rs` owns the solar-map display
+scale, and `planet_systems.rs` applies it to f32 display conversion.
+`PhysicalScale`, `RenderOrigin`, and rocket camera/planet adapters own the wider
+simulation-to-presentation boundary. Do not create parallel coordinate helpers
+or a second floating-origin implementation.
 
 ## Defined Frames
 

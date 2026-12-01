@@ -17,7 +17,7 @@ plausible-looking one.
 | Gravity | Inverse-square from the same µ values | One implementation, consumed by every mode. |
 | Solar irradiance at 1 AU | Solar constant → luminous power for the point light | `solar_light_luminous_power_lm`, `solar_surface_luminance_nits`. |
 | Earth terrain, gravity, climate, landcover | `docs/datasets/earth_*.md` | DEM (ETOPO), EGM2008, albedo, climate, imagery. |
-| Rocket propulsion / aero | `docs/technical_modules/`, `rocket-flight-simulation` skill | Models documented with assumptions and valid ranges. |
+| Rocket propulsion and aero | `src/domain/services/rocket_propulsion/`, `docs/scientific_correctness_audit.md` | Models documented with assumptions and valid ranges; see the `rocket-flight-simulation` skill. |
 
 ## What is a presentation choice (and must stay labelled)
 
@@ -29,7 +29,8 @@ plausible-looking one.
 - **Orbit ribbons.** Path geometry comes from the ephemeris; line width and
   opacity are screen-space presentation.
 - **Body scale on the solar map.** Radii and distances use `PhysicalScale`;
-  display exaggeration, if enabled, is presentation and must never feed physics.
+  `planet_scale` is 1.0, so no body is exaggerated. If that ever changes, the
+  exaggeration is presentation and must never feed physics.
 - **Terrain beyond the available DEM.** Procedural detail is deterministic and
   seeded; where a real dataset exists it takes precedence.
 
@@ -37,11 +38,12 @@ plausible-looking one.
 
 `build_info_body` in `src/presentation/ui_helpers.rs` is authored content: mass,
 radius, distance, orbit and rotation per body, then prose and three "did you
-know" points, then exploration status from `education_data.rs`. Rules:
+know" points, then exploration status from `src/presentation/education_data.rs`.
+Rules:
 
 - Every numeric physical value in the card must match `PlanetConfig`
-  (`src/domain/services/planet_factory.rs`) and `SolarSystemParameters`. If they
-  disagree, the config is right and the card is wrong.
+  (`src/domain/value_objects/planet_configs.rs`) and `SolarSystemParameters`. If
+  they disagree, the config is right and the card is wrong.
 - Use SI units with an explicit unit suffix; write large magnitudes as
   `1.989 x 10^30 kg`, not `1989000000000000000000000000000 kg`.
 - Distances are mean orbital radius in AU for planets, and orbital radius around

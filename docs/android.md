@@ -308,31 +308,26 @@ Android applies, only for that target:
 
 - `WindowMode::BorderlessFullscreen`
 - `WinitSettings::mobile()` (the event loop waits for input instead of spinning)
-- `Msaa::Off` and `shadows_enabled = false` for every camera/light, avoiding
-  driver paths known to panic or crash (bevy#8229, bevy#8214)
-- an 80 MB terrain budget instead of the desktop 160 MB
+- `Msaa::Off` on every camera. MSAA is the documented driver problem
+  (bevy#8229), so the mobile renderer does not use it.
+- Directional shadows stay enabled with a two-cascade configuration (350 m first
+  bound, 8 km maximum) instead of the desktop four. The startup log reports the
+  path actually taken: `render: ... shadow_casters=1 cascades=2`.
+- an 80 MB terrain budget instead of the desktop 160 MB.
 
 ## Mobile controls
 
-Android has no keyboard or mouse. The on-screen panel synthesises the same
-`ButtonInput<KeyCode>` presses the desktop bindings already consume, so no mode
-needs a second control implementation:
+There is no on-screen key panel. `src/android/controls.rs` contains an earlier
+panel implementation that is **not installed** — `controls::install` is commented
+out in `src/android/mod.rs` — so treat it as dead code until it is wired again.
+The active path is `src/android/presentation.rs`:
 
-- **Solar**: one-finger drag rotates, pinch dollies, a short tap above the panel
-  selects the body under the finger (reusing the desktop raycast). Buttons:
-  `W/A/S/D`, `Up/Down`, `Next` (Tab), `Clear` (Esc), `Time-`/`Time+`.
-- **Craft**: movement, yaw/pitch/roll, boost/brake, camera, reset, time warp.
-- **Rocket**: `Stage` (Space), `Restart` (R), camera, HUD/log toggles, camera
-  presets, time warp.
-
-Touches that start inside the measured panel area are ignored by the camera
-handler, so pressing a button never rotates the view.
-
-UI hit-testing and touch input are entirely Bevy's built-in systems. Application
-code only **reads** `Interaction`; it never writes it. The camera's UI hit test
-reuses Bevy's `ComputedNode::contains_point` with the same logical-to-physical
-coordinate conversion as `ui_focus_system`, so a button press is never mistaken
-for a camera drag on a high-DPI screen.
+- one-finger drag orbits the solar camera; two-finger pinch dollies;
+- a short tap (under `TAP_SLOP` travel) above the UI selects the body under the
+  finger through the same raycast the desktop uses;
+- touches that start over a UI widget are left to Bevy's focus system;
+- the first drag or pinch claims the camera from auto-inspection, so the
+  inspection pass does not undo the gesture later in the frame.
 
 The launch mode defaults to solar and is selectable with an intent extra:
 
@@ -379,20 +374,15 @@ desktop instead of binding a handle that will never load.
 
 ## Mobile UI system
 
-`src/android/theme.rs` is the single source for the mobile interface:
+The interactive UI is the shared `src/presentation/` layout: the same navbar,
+body list and info card as desktop, sized in the same logical pixels.
 
-- **Spacing**: 4 dp base scale (`SPACE_1..8`) used for panel padding, gaps,
-  overlay padding and loading layout.
-- **Type**: display 36, title 22, body 16, caption 13, using bundled
-  `assets/fonts/Roboto-Regular.ttf` instead of Bevy's monospace `default_font`.
-- **Touch**: 64×52 dp buttons (above the 48 dp minimum), 8 dp gaps, 12 dp panel
-  padding plus a bottom safe-area allowance. Primary actions (Stage) are
-  120×64 dp.
-- **Colour**: space-themed palette with translucent surfaces (`SURFACE_PANEL`
-  0.72 alpha), accent blue (`ACCENT`), warm accent (`ACCENT_WARM`), and layered
-  text hierarchy.
-- **Safe areas**: the activity is fullscreen, so the UI adds conservative
-  top/bottom padding.
+`src/android/theme.rs` defines a separate mobile palette and metric set
+(`SPACE_*`, type sizes, 64x52 dp touch targets). Its only consumers —
+`src/android/controls.rs` and `src/application/loading.rs` — are currently
+disabled (`controls::install` and `AndroidLoadingPlugin` are commented out in
+`src/android/mod.rs` and `src/application/app_builder.rs`). Treat the theme as
+unused until one of them is re-enabled; do not assume mobile screens use it.
 
 The activity declares `sensorLandscape` and a full `configChanges` list, so
 rotation reflows the UI instead of recreating (and restarting) the simulation.
@@ -520,13 +510,10 @@ queue toasts in every mode, so rocket mode must drain them too.
 - Build/entry/assets plumbing: implemented.
 - **GameActivity**: native cdylib builds with the NDK linker and packages with
   Gradle; `libc++_shared.so` is shipped.
-- **Touch (Android)**: one-finger drag orbits and zooms the solar camera,
-  two-finger pinch zooms, through the same `CameraController` state the desktop
-  keyboard path uses.
-- **Per-mode panel (Android)**: solar, craft and rocket bindings are synthesised
-  into `ButtonInput<KeyCode>`, so flight logic is unchanged.
-- **Perf telemetry (Android)**: every 5 s the startup log records `fps`,
-  `avg_ms`, `max_ms`, stall count (>33 ms), RSS (`mem_mb`), window size and the
-  measured control-panel height.
+- **Touch (Android)**: drag and pinch camera control plus tap selection, through
+  the shared `CameraController` and the desktop raycast.
+- **Perf telemetry (Android)**: the startup log records the adapter, camera/MSAA
+  and shadow-cascade state, then `fps`, `avg_ms`, `max_ms`, stall count (>33 ms),
+  RSS, window size, and a 30 s `perf: alive` heartbeat.
 - **Desktop validation (`cargo run`, `craft`, `rocket`) must run on a desktop or
   CI**: Termux's host target *is* Android, so it cannot exercise the desktop cfg.

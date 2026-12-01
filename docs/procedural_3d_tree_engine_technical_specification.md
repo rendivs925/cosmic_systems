@@ -1,10 +1,18 @@
-# Technical Specification: Photorealistic Procedural 3D Tree Engine
+# Procedural tree design study
 
-## 1. Executive Summary & Objective
+> **Status.** This is a design study, not a description of the shipped
+> vegetation. The implemented system is `src/domain/services/vegetation.rs`
+> (deterministic placement and species), `assets/shaders/vegetation.wgsl`
+> (material and wind), and `terrain/surface/scatter.rs` (rock and ground
+> scatter). The study was written for a WebGL/Three.js target and its API
+> assumptions do not apply here; use it for the geometry and botany model only.
 
-This document provides a complete technical specification and algorithmic framework for building a high-performance, photorealistic procedural 3D tree generator in **Three.js / WebGL** (or native game engines like Unreal/Unity/Houdini). 
+## 1. Scope
 
-The goal is to eliminate common visual artifacts found in naive procedural implementations—such as disconnected trunk cylinders, visible gaps between branch joints, sparse "cardboard cutout" leaves, flat shading, and unnatural branch angles—and replace them with a unified, botanically accurate generation engine.
+The study specifies a procedural tree generator: continuous branch extrusion,
+lobed crown volumes, species-dependent topology, and wind response. The goal is
+to avoid the usual artefacts of naive generators — disconnected trunk
+cylinders, gaps at branch joints, card-like foliage and flat shading.
 
 ---
 

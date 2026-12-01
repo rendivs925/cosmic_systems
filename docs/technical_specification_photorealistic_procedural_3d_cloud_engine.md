@@ -1,10 +1,22 @@
-# Technical Specification: Photorealistic Procedural 3D Cloud Engine
+# Cloud engine design study
 
-## 1. Executive Summary & Objective
+> **Status.** This is a design study, not a description of the shipped engine.
+> The implemented cloud renderer is `assets/shaders/clouds.wgsl` (march and light
+> transport), `assets/shaders/cloud_density.wgsl` (shared density, weather and
+> strike fields), `src/infrastructure/bevy_adapters/rendering/cloud_assets.rs`
+> (noise and weather textures) and `CloudParams` in
+> `src/infrastructure/bevy_adapters/rendering/materials.rs`. The sections below
+> cover models the code does not implement, including temporal reprojection and
+> quarter-resolution marching. Verify every constant and algorithm against the
+> source before reusing it.
 
-This document provides a comprehensive technical specification and algorithmic framework for constructing a high-performance, photorealistic procedural 3D cloud engine suitable for real-time graphics engines (WebGL / Three.js, Unreal Engine, Unity, Custom GLSL/HLSL Pipelines) and offline rendering pipelines.
+## 1. Scope of this study
 
-The goal is to move past naive volumetric solutions—such as flat billboard particle clouds, low-resolution 2D heightmap blurs, and simple homogeneous noise fog—and establish a physically grounded, real-time volumetric ray marching architecture capable of simulating cumulus, stratocumulus, and altocumulus clouds with realistic light transport, silver linings, internal multiple scattering, and wind dynamics.
+The study describes a volumetrically ray-marched cloud layer: a spherical shell
+of Perlin-Worley density carved by a weather map, with Beer-Lambert extinction,
+a triple-lobe Henyey-Greenstein phase function, and an approximate
+multiple-scattering series. It covers cumulus, stratocumulus and altocumulus and
+the wind and coverage fields that select between them.
 
 ---
 

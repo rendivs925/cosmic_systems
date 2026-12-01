@@ -18,7 +18,7 @@ managers:
   `src/infrastructure/bevy_adapters/terrain/streaming.rs`.
 - `TerrainPatchManager` in `src/domain/services/terrain_patch_manager.rs`.
 - Cube-sphere patch selection, projected error, neighbour balance, and stitch
-  helpers in `src/domain/services/cube_sphere.rs`.
+  helpers in `src/domain/services/cube_sphere/`.
 - Render asset/entity lifetime handling in
   `src/infrastructure/bevy_adapters/terrain/render.rs`.
 - Terrain registration and schedule ordering in
@@ -149,7 +149,7 @@ and cancellation budgets. Never let prefetch delay an immediately visible tile.
 
 ## Rendering Boundary
 
-`terrain_render.rs` consumes ready data. It must not resample terrain,
+`src/infrastructure/bevy_adapters/terrain/render.rs` consumes ready data. It must not resample terrain,
 recalculate erosion, decide physical heights, or become another source of LOD
 truth.
 

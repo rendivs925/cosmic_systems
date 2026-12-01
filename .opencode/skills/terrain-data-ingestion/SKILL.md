@@ -22,7 +22,7 @@ budgets.
 - the Earth manifest at `assets/configs/terrain/earth_etopo1_ice_surface_v1.ron`
   and provenance at `docs/datasets/earth_etopo1_ice_surface_v1.md`.
 
-`terrain_source.rs` owns layering/source selection and `terrain_streaming.rs`
+`src/domain/services/terrain_source/` owns layering/source selection and `src/infrastructure/bevy_adapters/terrain/streaming.rs`
 owns visible patch scheduling. Moon has no accepted terrain authority or local
 dataset yet; do not add placeholder LRO LOLA/MOLA support without a reviewed
 manifest, datum, provenance, and validated lunar body-fixed mapping.

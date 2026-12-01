@@ -1,7 +1,9 @@
 # Progress dashboard
 
-Snapshot date: 2026-11-14.
-Recovery checkpoint: this change, based on `bc30c4d`.
+Snapshot: 2026-11-14, commit `bc30c4d`. This table covers the 45-task realism
+programme in `MASTER_ROADMAP.md`, which is closed. Current work is tracked in
+`openspec/changes/planetary-realism-next/` and is not counted here.
+
 This table describes the 45 tasks in `MASTER_ROADMAP.md` — not the whole
 repository and not a percentage of "the simulator being finished". Many tasks are
 small slices; a low percentage here means "little of *this realism programme* is

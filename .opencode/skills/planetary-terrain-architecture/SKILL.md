@@ -13,11 +13,11 @@ or terrain configuration.
 
 Read these modules before creating a terrain abstraction or replacing logic:
 
-- `src/domain/services/terrain_source.rs`: deterministic, authoritative terrain
+- `src/domain/services/terrain_source/`: deterministic, authoritative terrain
   sampling and layered terrain sources.
-- `src/domain/services/cube_sphere.rs`: six-face cube-sphere mapping, patch
+- `src/domain/services/cube_sphere/`: six-face cube-sphere mapping, patch
   identities, quadtree selection, balancing, stitch data, and mesh geometry.
-- `src/domain/services/erosion.rs`: cached deterministic erosion and hydrology
+- `src/domain/services/erosion/`: cached deterministic erosion and hydrology
   fields.
 - `src/domain/services/terrain_collision.rs`: authoritative collision samples.
 - `src/domain/services/terrain_patch_manager.rs`: patch lifecycle and cache
@@ -101,7 +101,7 @@ the existing Bevy adapters for display conversion and scale.
 ## Cube-Sphere And Patches
 
 - Retain the six logical cube faces and `PatchKey { face, level, x, y }` style
-  identity already owned by `cube_sphere.rs`.
+  identity already owned by `src/domain/services/cube_sphere/`.
 - Keep hierarchy and adjacency as Rust data. Only visible terrain patches become
   Bevy entities.
 - Sample shared boundaries identically across faces and LOD levels.
