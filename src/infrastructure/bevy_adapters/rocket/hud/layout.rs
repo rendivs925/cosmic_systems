@@ -113,6 +113,14 @@ pub fn spawn_rocket_hud(mut commands: Commands) {
 fn panel_node(width_px: f32) -> Node {
     Node {
         width: Val::Px(width_px),
+        // Two panels plus the gap and margins must fit the narrowest phone
+        // width; 46% each leaves the centre of the scene visible.
+        max_width: Val::Percent(46.0),
+        // A tall flight panel must not cover the whole viewport on a landscape
+        // phone. Rows beyond the cap are clipped rather than drawn over the
+        // scene.
+        max_height: Val::Vh(86.0),
+        overflow: Overflow::clip(),
         flex_direction: FlexDirection::Column,
         row_gap: Val::Px(3.0),
         padding: UiRect::all(Val::Px(10.0)),

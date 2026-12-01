@@ -1,10 +1,14 @@
 use bevy::prelude::*;
 
+use crate::infrastructure::bevy_adapters::rocket::components::RocketMode;
 use crate::infrastructure::bevy_adapters::ui_components::VideoRecordingState;
 use crate::presentation::ui_components::*;
 use crate::presentation::ui_helpers::*;
 
-pub fn setup_ui(mut commands: Commands) {
+pub fn setup_ui(mut commands: Commands, rocket_mode: Option<Res<RocketMode>>) {
+    // Rocket mode has its own HUD and no solar-map controls. The navbar root is
+    // still spawned because `UiRoots` owns it, but it stays empty.
+    let solar_controls = rocket_mode.is_none();
     // No dedicated UI camera.
     //
     // This used to spawn a `Camera2d { order: 10, clear_color: None }`, which
@@ -45,6 +49,9 @@ pub fn setup_ui(mut commands: Commands) {
         .id();
 
     commands.entity(navbar).with_children(|parent| {
+        if !solar_controls {
+            return;
+        }
         parent
             .spawn((
                 Node {
@@ -95,54 +102,64 @@ pub fn setup_ui(mut commands: Commands) {
 
     // Info toggle: the same 44 px top-right icon the desktop layout uses. It is
     // a permanent root so it survives the card being destroyed on close.
-    commands
-        .spawn((
-            Button,
-            Node {
-                position_type: PositionType::Absolute,
-                right: Val::Px(20.0),
-                top: Val::Px(20.0),
-                width: Val::Px(44.0),
-                height: Val::Px(44.0),
-                border: UiRect::all(Val::Px(1.0)),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.031, 0.039, 0.063, 0.78)),
-            BorderColor::all(Color::srgba(0.196, 0.275, 0.431, 0.35)),
-            BorderRadius::all(Val::Px(8.0)),
-            InfoCardToggleButton,
-            // Above the card (15) so the toggle that opened it stays tappable.
-            GlobalZIndex(20),
-            UiCapture,
-            Interaction::default(),
-        ))
-        .with_children(|button| {
-            button
-                .spawn(Node {
-                    width: Val::Px(8.0),
-                    height: Val::Px(13.0),
-                    flex_direction: FlexDirection::Column,
+    if solar_controls {
+        commands
+            .spawn((
+                Button,
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: Val::Px(20.0),
+                    top: Val::Px(20.0),
+                    width: Val::Px(44.0),
+                    height: Val::Px(44.0),
+                    border: UiRect::all(Val::Px(1.0)),
                     justify_content: JustifyContent::Center,
                     align_items: AlignItems::Center,
-                    row_gap: Val::Px(2.0),
                     ..default()
-                })
-                .with_children(|icon| {
-                    for height in [2.5, 8.0, 2.5] {
+                },
+                BackgroundColor(Color::srgba(0.031, 0.039, 0.063, 0.78)),
+                BorderColor::all(Color::srgba(0.196, 0.275, 0.431, 0.35)),
+                BorderRadius::all(Val::Px(8.0)),
+                InfoCardToggleButton,
+                // Above the card (15) so the toggle that opened it stays tappable.
+                GlobalZIndex(20),
+                UiCapture,
+                Interaction::default(),
+            ))
+            .with_children(|button| {
+                button
+                    .spawn(Node {
+                        width: Val::Px(3.0),
+                        height: Val::Px(14.0),
+                        flex_direction: FlexDirection::Column,
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        row_gap: Val::Px(2.0),
+                        ..default()
+                    })
+                    .with_children(|icon| {
+                        // A dot over a stem: an "i", not a hamburger.
                         icon.spawn((
                             Node {
-                                width: Val::Px(2.5),
-                                height: Val::Px(height),
+                                width: Val::Px(3.0),
+                                height: Val::Px(3.0),
                                 ..default()
                             },
                             BackgroundColor(Color::srgb(0.78, 0.84, 0.94)),
-                            BorderRadius::all(Val::Px(8.0)),
+                            BorderRadius::all(Val::Px(2.0)),
                         ));
-                    }
-                });
-        });
+                        icon.spawn((
+                            Node {
+                                width: Val::Px(3.0),
+                                height: Val::Px(9.0),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.78, 0.84, 0.94)),
+                            BorderRadius::all(Val::Px(2.0)),
+                        ));
+                    });
+            });
+    }
 
     let notifications = commands
         .spawn((

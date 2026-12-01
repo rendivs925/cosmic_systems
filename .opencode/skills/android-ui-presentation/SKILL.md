@@ -19,6 +19,10 @@ differs on a phone and the failures that only appear there.
    stayed on screen while their entities were gone (`panel: ... n=0` in the
    log). With one camera the target is cleared every frame, so nothing that
    stops existing can leave pixels behind.
+   **Exception:** rocket mode's HUD spawns its own `Camera2d` with
+   `CameraOutputMode::Write` and alpha blending (Bevy #18901/#18903/#23844). It
+   is the highest-order camera and the UI target there; do not remove it without
+   re-testing the HUD.
 2. **Destroy closed overlays; do not hide them.** `Display::None` and
    `Visibility::Hidden` can be measured correctly (`Vec2(0,0)`) and still not
    remove pixels, and they leave the entity in the tree to be re-shown by any

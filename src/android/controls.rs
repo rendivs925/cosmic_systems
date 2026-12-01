@@ -52,19 +52,29 @@ pub fn install(app: &mut App, mode: Mode) {
         .add_systems(Update, tap_select.before(handle_mouse_planet_selection));
 }
 
-/// Run mode requested by the launch intent (`--es mode rocket`), default solar.
-pub fn launch_mode() -> Mode {
+/// Run mode requested by the launch intent (`--es mode rocket`).
+///
+/// `None` means no mode was requested, which is the startup menu. An unknown
+/// value is reported and falls back to solar so a typo cannot leave the app
+/// without a simulation.
+pub fn launch_mode_opt() -> Option<Mode> {
     match diagnostics::intent_extra("mode").as_deref() {
-        Some("rocket") => Mode::Rocket,
-        Some("craft") => Mode::Craft,
-        Some("solar") | None => Mode::Solar,
+        Some("rocket") => Some(Mode::Rocket),
+        Some("craft") => Some(Mode::Craft),
+        Some("solar") => Some(Mode::Solar),
         Some(other) => {
             diagnostics::log(&format!(
                 "controls: unknown launch mode '{other}'; using solar"
             ));
-            Mode::Solar
+            Some(Mode::Solar)
         }
+        None => None,
     }
+}
+
+/// Run mode requested by the launch intent, defaulting to solar.
+pub fn launch_mode() -> Mode {
+    launch_mode_opt().unwrap_or(Mode::Solar)
 }
 
 /// Player-facing labels with Unicode symbols and clear verbs.

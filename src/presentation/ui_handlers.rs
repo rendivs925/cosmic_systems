@@ -53,7 +53,6 @@ pub(crate) fn handle_nav_interactions(
     interactions: Query<(&Interaction, &NavButton), Changed<Interaction>>,
     menu_interactions: Query<(&Interaction, &MenuButton), Changed<Interaction>>,
     panel_backgrounds: Query<&Interaction, (Changed<Interaction>, With<SelectorPanelBackground>)>,
-    card_backgrounds: Query<&Interaction, (Changed<Interaction>, With<InfoCardRoot>)>,
     info_toggle: Query<&Interaction, (Changed<Interaction>, With<InfoCardToggleButton>)>,
     mut selected_planet: ResMut<SelectedPlanet>,
     mut selectable_query: Query<(Entity, &mut Selectable)>,
@@ -100,16 +99,6 @@ pub(crate) fn handle_nav_interactions(
         if *interaction == Interaction::Pressed && menu_state.selector_open {
             menu_state.selector_open = false;
             log_ui("ui: panel tap closed selector");
-        }
-    }
-
-    // A tap on the card's header (or its border) dismisses the card. The body
-    // is its own interactive node so drag-to-scroll still works; everything
-    // else on the card is a close target, which is where users naturally tap.
-    for interaction in card_backgrounds.iter() {
-        if *interaction == Interaction::Pressed && menu_state.info_card_open {
-            menu_state.info_card_open = false;
-            log_ui("ui: card tap closed info");
         }
     }
 
