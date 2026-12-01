@@ -4085,6 +4085,83 @@ mod tests {
         );
     }
 
+    /// A `#import` that names a symbol the target file does not declare fails
+    /// only when the shader is compiled on a GPU, which makes it invisible to
+    /// `cargo test` and to CI without a renderer. This checks the wiring in the
+    /// source tree: every imported symbol exists, and no two files claim the
+    /// same `#define_import_path`.
+    #[test]
+    fn shader_imports_resolve_to_declared_symbols() {
+        use std::collections::BTreeMap;
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/shaders");
+        let mut shaders = BTreeMap::new();
+        for entry in std::fs::read_dir(&root).expect("shader directory") {
+            let path = entry.expect("shader entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("wgsl") {
+                continue;
+            }
+            let name = path
+                .file_name()
+                .expect("shader file name")
+                .to_string_lossy()
+                .to_string();
+            shaders.insert(
+                name,
+                std::fs::read_to_string(&path).expect("read shader source"),
+            );
+        }
+        assert!(shaders.len() >= 8, "expected the shipped shader set");
+
+        fn declares(text: &str, symbol: &str) -> bool {
+            ["fn", "struct", "const", "type"].iter().any(|keyword| {
+                text.contains(&format!("{keyword} {symbol} "))
+                    || text.contains(&format!("{keyword} {symbol}("))
+                    || text.contains(&format!("{keyword} {symbol}:"))
+                    || text.contains(&format!("{keyword} {symbol}<"))
+            })
+        }
+
+        let mut paths: BTreeMap<String, String> = BTreeMap::new();
+        for (name, text) in &shaders {
+            if let Some(path) = text
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("#define_import_path "))
+            {
+                let path = path.trim().to_string();
+                if let Some(previous) = paths.insert(path.clone(), name.clone()) {
+                    panic!("import path `{path}` is declared by both {previous} and {name}");
+                }
+            }
+
+            for line in text.lines() {
+                let Some(rest) = line.trim().strip_prefix("#import \"shaders/") else {
+                    continue;
+                };
+                let Some((target, symbols)) = rest.split_once("\"::") else {
+                    continue;
+                };
+                let target_text = shaders
+                    .get(target)
+                    .unwrap_or_else(|| panic!("{name} imports from missing {target}"));
+                let symbols = symbols.trim();
+                let symbols = symbols
+                    .strip_prefix('{')
+                    .and_then(|value| value.strip_suffix('}'))
+                    .unwrap_or(symbols);
+                for symbol in symbols.split(',').map(str::trim) {
+                    if symbol.is_empty() {
+                        continue;
+                    }
+                    assert!(
+                        declares(target_text, symbol),
+                        "{name} imports `{symbol}` from {target}, which does not declare it"
+                    );
+                }
+            }
+        }
+    }
+
     /// Contact occlusion is a refinement of the baked AO, not a replacement, and
     /// it must disappear entirely when the camera provides no depth prepass.
     #[test]
