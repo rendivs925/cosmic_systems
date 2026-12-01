@@ -78,6 +78,7 @@ use std::time::Instant;
 mod uploads;
 
 const TERRAIN_SURFACE_SHADER: &str = "shaders/terrain_surface.wgsl";
+const TERRAIN_PREPASS_SHADER: &str = "shaders/terrain_prepass.wgsl";
 /// Spreading texture creation and GPU asset uploads across frames prevents a
 /// completed terrain batch from stalling camera and HUD presentation. The cap is
 /// high enough to keep pace with the eight-bake generation budget; a larger
@@ -290,6 +291,13 @@ impl MaterialExtension for TerrainSurfaceExtension {
     /// the terrain supplies its own vertex stage alongside the fragment one.
     fn vertex_shader() -> ShaderRef {
         TERRAIN_SURFACE_SHADER.into()
+    }
+
+    /// The depth prepass must see the same morphed surface as the colour pass,
+    /// or the contact term in the fragment shader reads a depth that is offset
+    /// by the morph distance.
+    fn prepass_vertex_shader() -> ShaderRef {
+        TERRAIN_PREPASS_SHADER.into()
     }
 }
 
@@ -4018,6 +4026,22 @@ mod tests {
             assert!(shader.contains(binding), "missing {binding}");
         }
         assert!(shader.contains("cloud_shadow_visibility("));
+    }
+
+    /// The prepass must displace vertices by the same LOD morph as the colour
+    /// pass, or the contact term reads a surface offset by the morph distance.
+    #[test]
+    fn terrain_prepass_morph_matches_the_colour_pass() {
+        let colour = include_str!("../../../../assets/shaders/terrain_surface.wgsl");
+        let prepass = include_str!("../../../../assets/shaders/terrain_prepass.wgsl");
+
+        for shader in [colour, prepass] {
+            assert!(shader.contains("vertex.color.r * morph_factor"));
+            assert!(shader.contains("morph_start_m"));
+            assert!(shader.contains("morph_end_m"));
+        }
+        assert!(prepass.contains("@binding(104) var<uniform> terrain_morph"));
+        assert!(prepass.contains("prepass_io::{Vertex, VertexOutput}"));
     }
 
     /// Contact occlusion is a refinement of the baked AO, not a replacement, and
