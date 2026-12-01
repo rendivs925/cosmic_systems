@@ -119,11 +119,11 @@ fn panel_node(width_px: f32) -> Node {
         // A tall flight panel must not cover the whole viewport on a landscape
         // phone. Rows beyond the cap are clipped rather than drawn over the
         // scene.
-        max_height: Val::Vh(86.0),
+        max_height: Val::Vh(68.0),
         overflow: Overflow::clip(),
         flex_direction: FlexDirection::Column,
-        row_gap: Val::Px(3.0),
-        padding: UiRect::all(Val::Px(10.0)),
+        row_gap: Val::Px(2.0),
+        padding: UiRect::all(Val::Px(8.0)),
         ..default()
     }
 }

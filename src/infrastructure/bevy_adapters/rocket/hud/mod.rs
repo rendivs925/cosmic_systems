@@ -181,9 +181,9 @@ impl TextStyle {
 
 const PANEL_BG: Color = Color::srgba(0.02, 0.03, 0.06, 0.72);
 const PANEL_BORDER: Color = Color::srgba(0.20, 0.30, 0.50, 0.35);
-const FLIGHT_PANEL_WIDTH_PX: f32 = 248.0;
-const PRIMARY_PANEL_WIDTH_PX: f32 = 200.0;
-const PANEL_MARGIN_PX: f32 = 12.0;
+const FLIGHT_PANEL_WIDTH_PX: f32 = 210.0;
+const PRIMARY_PANEL_WIDTH_PX: f32 = 170.0;
+const PANEL_MARGIN_PX: f32 = 8.0;
 const LABEL_FONT_PX: f32 = 10.0;
 const VALUE_FONT_PX: f32 = 12.0;
 const PRIMARY_VALUE_FONT_PX: f32 = 19.0;

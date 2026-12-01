@@ -58,14 +58,7 @@ pub fn install(app: &mut App, mode: Mode) {
 /// value is reported and falls back to solar so a typo cannot leave the app
 /// without a simulation.
 pub fn launch_mode_opt() -> Option<Mode> {
-    if let Some(mode) = intent_mode() {
-        // A pending file from a previous menu selection is stale once the
-        // intent carried the mode; consume it so a later launcher start still
-        // shows the menu.
-        clear_pending_mode();
-        return Some(mode);
-    }
-    take_pending_mode()
+    intent_mode()
 }
 
 /// Mode named by the launch intent, if any.
@@ -81,37 +74,6 @@ fn intent_mode() -> Option<Mode> {
             Some(Mode::Solar)
         }
         None => None,
-    }
-}
-
-fn pending_mode_path() -> Option<std::path::PathBuf> {
-    let app = bevy_android::ANDROID_APP.get()?;
-    app.internal_data_path().map(|dir| dir.join("pending_mode"))
-}
-
-/// Mode written by the startup menu, consumed once.
-///
-/// The mode extra can be dropped when the system restores the task after the
-/// menu process exits, which restarted the menu instead of the chosen mode.
-/// The file is the durable copy of the same decision.
-fn take_pending_mode() -> Option<Mode> {
-    let path = pending_mode_path()?;
-    let text = std::fs::read_to_string(&path).ok()?;
-    let _ = std::fs::remove_file(&path);
-    match text.trim() {
-        "solar" => Some(Mode::Solar),
-        "craft" => Some(Mode::Craft),
-        "rocket" => Some(Mode::Rocket),
-        other => {
-            diagnostics::log(&format!("controls: unknown pending mode '{other}'"));
-            None
-        }
-    }
-}
-
-fn clear_pending_mode() {
-    if let Some(path) = pending_mode_path() {
-        let _ = std::fs::remove_file(path);
     }
 }
 
@@ -153,7 +115,9 @@ fn bindings(mode: Mode) -> Vec<(KeyCode, &'static str, bool)> {
             (KeyCode::Digit1, "1", false),
             (KeyCode::Digit2, "2", false),
             (KeyCode::Digit3, "3", false),
-            (KeyCode::Escape, "Menu", false),
+            (KeyCode::Digit4, "4", false),
+            (KeyCode::Digit5, "5", false),
+            (KeyCode::KeyH, "HUD", false),
         ],
     }
 }
@@ -166,24 +130,23 @@ fn spawn_panel(mut commands: Commands, mode: Res<MobileMode>, asset_server: Res<
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                bottom: px(0),
-                left: px(0),
-                width: percent(100),
-                max_height: percent(40),
+                bottom: px(8),
+                left: px(8),
+                // A compact bar sized to its buttons instead of a full-width
+                // sheet, so the scene and the HUD stay visible.
+                width: Val::Auto,
+                max_width: percent(98),
                 flex_wrap: FlexWrap::Wrap,
                 align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                row_gap: px(SPACE_2),
-                column_gap: px(SPACE_2),
-                padding: UiRect::new(
-                    px(SPACE_3),
-                    px(SPACE_3),
-                    px(SPACE_3),
-                    px(SPACE_3 + SAFE_BOTTOM),
-                ),
+                justify_content: JustifyContent::FlexStart,
+                row_gap: px(4),
+                column_gap: px(4),
+                padding: UiRect::all(px(6)),
                 ..default()
             },
             BackgroundColor(SURFACE_PANEL),
+            BorderRadius::all(px(10)),
+            GlobalZIndex(19),
             ControlsPanel,
         ))
         .with_children(|panel| {

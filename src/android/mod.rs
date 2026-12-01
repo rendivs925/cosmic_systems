@@ -18,7 +18,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::application::app_builder::{build_app, build_menu_app};
+use crate::application::app_builder::build_app;
 use crate::application::modes::LaunchOptions;
 use crate::domain::services::shipped_paths;
 use crate::generated_assets::SHIPPED_FILES;
@@ -41,18 +41,11 @@ pub fn main() {
     stage_shipped_assets();
     diagnostics::log("entry: shipped assets staged");
 
-    let mut app = match controls::launch_mode_opt() {
-        Some(mode) => {
-            diagnostics::log(&format!("entry: mode {mode:?}"));
-            let mut options = LaunchOptions::solar();
-            options.mode = mode;
-            build_app(options)
-        }
-        None => {
-            diagnostics::log("entry: mode Menu");
-            build_menu_app()
-        }
-    };
+    let mode = controls::launch_mode_opt().unwrap_or(crate::application::modes::Mode::Solar);
+    diagnostics::log(&format!("entry: mode {mode:?}"));
+    let mut options = LaunchOptions::solar();
+    options.mode = mode;
+    let mut app = build_app(options);
     // `build_app` already installs the Android presentation systems; installing
     // them here again would run every touch system twice per frame.
     // Disable control panel on Android - use touch camera instead
@@ -176,135 +169,4 @@ fn copy_file(
     }
     fs::write(&target, bytes)?;
     Ok(true)
-}
-
-/// Restart the app in `mode` by starting a new activity with the `mode` extra.
-///
-/// The current activity is finished and the process exits; the new activity
-/// reads the extra in `main` and composes that simulation. This is the only
-/// supported way to switch modes because plugins cannot be added after `App`
-/// has started.
-pub fn relaunch_with_mode(mode: &str) {
-    use jni::objects::{JObject, JValue};
-    use jni::JavaVM;
-
-    let Some(app) = bevy_android::ANDROID_APP.get() else {
-        diagnostics::log("menu: no Android app handle; cannot relaunch");
-        return;
-    };
-    // Durable copy of the choice. The activity restart may lose the intent
-    // extra when Android restores the task, and `launch_mode_opt` reads this
-    // file when no extra is present.
-    if let Some(dir) = app.internal_data_path() {
-        if let Err(error) = std::fs::write(dir.join("pending_mode"), mode) {
-            diagnostics::log(&format!("menu: cannot write pending mode: {error}"));
-        }
-    }
-    let Ok(vm) = (unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }) else {
-        diagnostics::log("menu: cannot attach Java VM; cannot relaunch");
-        return;
-    };
-    let Ok(mut env) = vm.attach_current_thread() else {
-        diagnostics::log("menu: cannot attach Java thread; cannot relaunch");
-        return;
-    };
-    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-    let package = env
-        .call_method(&activity, "getPackageName", "()Ljava/lang/String;", &[])
-        .and_then(|value| value.l())
-        .ok();
-    let manager = env
-        .call_method(
-            &activity,
-            "getPackageManager",
-            "()Landroid/content/pm/PackageManager;",
-            &[],
-        )
-        .and_then(|value| value.l())
-        .ok();
-    let (Some(package), Some(manager)) = (package, manager) else {
-        diagnostics::log("menu: cannot resolve package or package manager");
-        return;
-    };
-    let intent = env
-        .call_method(
-            &manager,
-            "getLaunchIntentForPackage",
-            "(Ljava/lang/String;)Landroid/content/Intent;",
-            &[JValue::Object(&package)],
-        )
-        .and_then(|value| value.l())
-        .ok();
-    let Some(intent) = intent else {
-        diagnostics::log("menu: no launch intent for the package");
-        return;
-    };
-    if let (Ok(key), Ok(value)) = (env.new_string("mode"), env.new_string(mode)) {
-        let _ = env.call_method(
-            &intent,
-            "putExtra",
-            "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
-            &[JValue::Object(&key), JValue::Object(&value)],
-        );
-    }
-    // Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK.
-    let _ = env.call_method(
-        &intent,
-        "addFlags",
-        "(I)Landroid/content/Intent;",
-        &[JValue::Int(0x1000_8000)],
-    );
-
-    // Schedule the new activity through AlarmManager instead of calling
-    // `startActivity` directly. All activities of one package share a process,
-    // and the native `android_main` entry does not run again for a recreated
-    // activity. The alarm fires after this process exits, so the system starts
-    // the activity in a fresh process where `main` reads the mode extra.
-    let pending = env
-        .call_static_method(
-            "android/app/PendingIntent",
-            "getActivity",
-            "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;",
-            &[
-                JValue::Object(&activity),
-                JValue::Int(0),
-                JValue::Object(&intent),
-                // FLAG_CANCEL_CURRENT | FLAG_IMMUTABLE.
-                JValue::Int(0x0800_0000 | 0x0400_0000),
-            ],
-        )
-        .and_then(|value| value.l())
-        .ok();
-    let alarm_service = env.new_string("alarm").ok().and_then(|name| {
-        env.call_method(
-            &activity,
-            "getSystemService",
-            "(Ljava/lang/String;)Ljava/lang/Object;",
-            &[JValue::Object(&name)],
-        )
-        .and_then(|value| value.l())
-        .ok()
-    });
-    let now = env
-        .call_static_method("java/lang/System", "currentTimeMillis", "()J", &[])
-        .and_then(|value| value.j())
-        .unwrap_or(0);
-    if let (Some(pending), Some(alarm)) = (pending, alarm_service) {
-        // AlarmManager.RTC, 400 ms from now.
-        let _ = env.call_method(
-            &alarm,
-            "set",
-            "(IJLandroid/app/PendingIntent;)V",
-            &[
-                JValue::Int(1),
-                JValue::Long(now.saturating_add(400)),
-                JValue::Object(&pending),
-            ],
-        );
-    } else {
-        diagnostics::log("menu: cannot schedule the mode restart");
-    }
-
-    let _ = env.call_method(&activity, "finish", "()V", &[]);
-    std::process::exit(0);
 }

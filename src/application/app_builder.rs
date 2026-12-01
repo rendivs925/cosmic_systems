@@ -203,6 +203,11 @@ pub fn build_app(options: LaunchOptions) -> App {
         app.add_systems(Update, (android_presentation_defaults, android_diagnostics));
         // Install touch camera controls and presentation
         crate::android::presentation::install(&mut app);
+        // Rocket flight has no touch camera gesture; its actions come from the
+        // on-screen control bar.
+        if matches!(mode, Mode::Rocket) {
+            crate::android::controls::install(&mut app, mode);
+        }
     }
 
     if let Some(capture) = offscreen {
@@ -236,36 +241,6 @@ pub fn build_app(options: LaunchOptions) -> App {
         }
     }
 
-    app
-}
-
-/// Compose the startup mode chooser.
-///
-/// It runs only when the Android entry point has no `mode` intent extra. The
-/// menu is deliberately a separate app composition: choosing a mode restarts
-/// the activity, so the simulation never has to add or remove plugins at
-/// runtime.
-pub fn build_menu_app() -> App {
-    let options = LaunchOptions::solar();
-    let plugins = DefaultPlugins
-        .set(window_plugin(&options, false))
-        .set(asset_plugin())
-        .set(LogPlugin {
-            filter: "info,bevy_render::view::window=error,wgpu_hal::vulkan::instance=error"
-                .to_string(),
-            ..default()
-        });
-
-    let mut app = App::new();
-    app.add_plugins(plugins);
-
-    #[cfg(target_os = "android")]
-    {
-        app.insert_resource(bevy::winit::WinitSettings::continuous());
-        app.add_systems(Update, (android_presentation_defaults, android_diagnostics));
-    }
-
-    app.add_plugins(crate::application::menu::MenuPlugin);
     app
 }
 

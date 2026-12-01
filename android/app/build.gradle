@@ -11,8 +11,8 @@ android {
         applicationId 'com.rendivs925.cosmicsystems'
         minSdk 24
         targetSdk 34
-        versionCode 326
-        versionName '0.3.26'
+        versionCode 327
+        versionName '0.3.27'
 
         ndk {
             // The simulator is built for 64-bit ARM only.

@@ -11,10 +11,26 @@
         android:theme="@style/Theme.CosmicSystems">
 
         <!--
+          Native chooser. It starts the game activity in the same process, so
+          the native entry runs exactly once for the chosen mode.
+        -->
+        <activity
+            android:name=".LauncherActivity"
+            android:exported="true"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.Material.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!--
           GameActivity (from androidx.games) reads the android.app.lib_name
           meta-data and loads that cdylib before calling into the native glue.
           The activity is kept alive across configuration changes so a rotation
-          never restarts the simulation.
+          never restarts the simulation. Exported so `am start` can select a
+          mode without the chooser.
         -->
         <activity
             android:name=".MainActivity"
@@ -22,10 +38,6 @@
             android:exported="true"
             android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.CosmicSystems">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="cosmic_systems_wasm" />
