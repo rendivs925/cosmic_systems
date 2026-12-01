@@ -58,6 +58,18 @@ pub fn install(app: &mut App, mode: Mode) {
 /// value is reported and falls back to solar so a typo cannot leave the app
 /// without a simulation.
 pub fn launch_mode_opt() -> Option<Mode> {
+    if let Some(mode) = intent_mode() {
+        // A pending file from a previous menu selection is stale once the
+        // intent carried the mode; consume it so a later launcher start still
+        // shows the menu.
+        clear_pending_mode();
+        return Some(mode);
+    }
+    take_pending_mode()
+}
+
+/// Mode named by the launch intent, if any.
+fn intent_mode() -> Option<Mode> {
     match diagnostics::intent_extra("mode").as_deref() {
         Some("rocket") => Some(Mode::Rocket),
         Some("craft") => Some(Mode::Craft),
@@ -72,9 +84,35 @@ pub fn launch_mode_opt() -> Option<Mode> {
     }
 }
 
-/// Run mode requested by the launch intent, defaulting to solar.
-pub fn launch_mode() -> Mode {
-    launch_mode_opt().unwrap_or(Mode::Solar)
+fn pending_mode_path() -> Option<std::path::PathBuf> {
+    let app = bevy_android::ANDROID_APP.get()?;
+    app.internal_data_path().map(|dir| dir.join("pending_mode"))
+}
+
+/// Mode written by the startup menu, consumed once.
+///
+/// The mode extra can be dropped when the system restores the task after the
+/// menu process exits, which restarted the menu instead of the chosen mode.
+/// The file is the durable copy of the same decision.
+fn take_pending_mode() -> Option<Mode> {
+    let path = pending_mode_path()?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    match text.trim() {
+        "solar" => Some(Mode::Solar),
+        "craft" => Some(Mode::Craft),
+        "rocket" => Some(Mode::Rocket),
+        other => {
+            diagnostics::log(&format!("controls: unknown pending mode '{other}'"));
+            None
+        }
+    }
+}
+
+fn clear_pending_mode() {
+    if let Some(path) = pending_mode_path() {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Player-facing labels with Unicode symbols and clear verbs.

@@ -192,6 +192,14 @@ pub fn relaunch_with_mode(mode: &str) {
         diagnostics::log("menu: no Android app handle; cannot relaunch");
         return;
     };
+    // Durable copy of the choice. The activity restart may lose the intent
+    // extra when Android restores the task, and `launch_mode_opt` reads this
+    // file when no extra is present.
+    if let Some(dir) = app.internal_data_path() {
+        if let Err(error) = std::fs::write(dir.join("pending_mode"), mode) {
+            diagnostics::log(&format!("menu: cannot write pending mode: {error}"));
+        }
+    }
     let Ok(vm) = (unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }) else {
         diagnostics::log("menu: cannot attach Java VM; cannot relaunch");
         return;
