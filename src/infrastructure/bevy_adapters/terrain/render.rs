@@ -4044,6 +4044,47 @@ mod tests {
         assert!(prepass.contains("prepass_io::{Vertex, VertexOutput}"));
     }
 
+    /// The prepass reads only the morph fields from the material uniform, so it
+    /// declares a prefix struct. If the leading fields of
+    /// `TerrainSurfaceExtension` are reordered or retyped, the offsets shift and
+    /// the prepass reads a wrong morph band.
+    #[test]
+    fn terrain_prepass_uniform_prefix_matches_the_colour_uniform() {
+        fn fields(shader: &str, name: &str) -> Vec<(String, String)> {
+            let needle = format!("struct {name} {{");
+            let start = shader
+                .find(&needle)
+                .unwrap_or_else(|| panic!("shader must declare {name}"));
+            let body = &shader[start..];
+            let end = body.find('}').expect("struct must close");
+            body[..end]
+                .lines()
+                .skip(1)
+                .filter_map(|line| {
+                    let line = line.trim();
+                    if line.is_empty() || line.starts_with("//") {
+                        return None;
+                    }
+                    let (name, rest) = line.split_once(':')?;
+                    let ty = rest.trim().trim_end_matches(',').trim();
+                    Some((name.trim().to_string(), ty.to_string()))
+                })
+                .collect()
+        }
+
+        let colour = include_str!("../../../../assets/shaders/terrain_surface.wgsl");
+        let prepass = include_str!("../../../../assets/shaders/terrain_prepass.wgsl");
+        let colour_fields = fields(colour, "TerrainSurfaceExtension");
+        let prepass_fields = fields(prepass, "TerrainMorph");
+
+        assert!(!prepass_fields.is_empty());
+        assert_eq!(
+            &colour_fields[..prepass_fields.len()],
+            &prepass_fields[..],
+            "TerrainMorph must be an exact prefix of TerrainSurfaceExtension"
+        );
+    }
+
     /// Contact occlusion is a refinement of the baked AO, not a replacement, and
     /// it must disappear entirely when the camera provides no depth prepass.
     #[test]

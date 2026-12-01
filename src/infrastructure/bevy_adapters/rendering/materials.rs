@@ -460,6 +460,43 @@ mod tests {
         assert_eq!(shadow.sun_irradiance, params.sun_irradiance);
     }
 
+    /// `CloudShadow` is a uniform block shared by the terrain and water
+    /// materials. If the Rust order and the WGSL order drift, a field is read
+    /// from the wrong offset and the error surfaces as "the shadows look
+    /// slightly wrong", not as a failure.
+    #[test]
+    fn cloud_shadow_field_order_matches_the_shader() {
+        let shader = include_str!("../../../../assets/shaders/cloud_density.wgsl");
+        let start = shader
+            .find("struct CloudShadow {")
+            .expect("cloud density shader must declare CloudShadow");
+        let body = &shader[start..];
+        let end = body.find('}').expect("CloudShadow struct must close");
+        let fields: Vec<String> = body[..end]
+            .lines()
+            .skip(1)
+            .filter_map(|line| {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with("//") {
+                    return None;
+                }
+                line.split_once(':')
+                    .map(|(name, _)| name.trim().to_string())
+            })
+            .collect();
+        assert_eq!(
+            fields,
+            vec![
+                "field",
+                "sun_direction",
+                "sun_transmittance",
+                "sun_irradiance",
+                "inertial_to_body",
+            ],
+            "CloudShadow field order drifted from assets/shaders/cloud_density.wgsl"
+        );
+    }
+
     #[test]
     fn lightning_is_one_shared_function_for_deck_and_ground() {
         let module = include_str!("../../../../assets/shaders/cloud_density.wgsl");
