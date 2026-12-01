@@ -109,6 +109,21 @@ pub fn create_cloud_material(
 /// Maximum sun-march steps; must match `MAX_LIGHT_STEPS` in `clouds.wgsl`.
 pub const MAX_CLOUD_LIGHT_STEPS: f32 = 8.0;
 
+/// View-march and sun-march budget for the water deck.
+///
+/// The desktop default is 96 x 8 = 768 density samples per pixel. On the target
+/// phone that renders the full-screen deck at about 8 fps, so the mobile build
+/// cuts both axes. This is a presentation quality cap: density, extinction and
+/// light transport are unchanged, only the sample count is.
+#[cfg(target_os = "android")]
+const DECK_PRIMARY_STEPS: f32 = 32.0;
+#[cfg(not(target_os = "android"))]
+const DECK_PRIMARY_STEPS: f32 = 96.0;
+#[cfg(target_os = "android")]
+const DECK_LIGHT_STEPS: f32 = 4.0;
+#[cfg(not(target_os = "android"))]
+const DECK_LIGHT_STEPS: f32 = MAX_CLOUD_LIGHT_STEPS;
+
 /// Single-scattering albedo of cloud droplets, unitless. Must match
 /// `CLOUD_ALBEDO` in `clouds.wgsl`. Water absorbs almost nothing at visible
 /// wavelengths, so droplet scattering is nearly conservative; this is a
@@ -219,8 +234,8 @@ impl CloudParams {
             erosion_scale: 0.5,
             wind_speed: 18.0,
             wind_direction: Vec2::new(1.0, 0.2),
-            primary_steps: 96.0,
-            light_steps: MAX_CLOUD_LIGHT_STEPS,
+            primary_steps: DECK_PRIMARY_STEPS,
+            light_steps: DECK_LIGHT_STEPS,
             multi_scatter_octaves: 3.0,
             ground_color: Vec3::new(0.35, 0.32, 0.28),
         }
