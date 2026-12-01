@@ -23,6 +23,13 @@ measurement. Current work is the OpenSpec change
 No lane is marked verified until a device frame or log line exists. The exact
 acceptance step for each is in the task list.
 
+Static gate at `95d4283`: `cargo fmt --check` and
+`cargo clippy --target aarch64-linux-android --all-targets --features dem` pass.
+Shader imports, uniform layouts and the lightning deck guard have tests. The
+library suite is blocked here by the missing
+`assets/large_files/terrain/earth_etopo2022_30s_ice_surface_cs2048_v3.csdem`
+payload, which is a dataset gap, not a code failure.
+
 ## What is verified
 
 - **Flight:** ascent, LEO insertion, staging, entry and three downrange deck

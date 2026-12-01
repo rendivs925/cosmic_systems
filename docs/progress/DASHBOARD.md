@@ -9,6 +9,26 @@ repository and not a percentage of "the simulator being finished". Many tasks ar
 small slices; a low percentage here means "little of *this realism programme* is
 evidenced", not "the simulator does not work".
 
+## Active change: planetary-realism-next
+
+Snapshot: 2026-12-01, `95d4283` (0.3.22). This is separate from the closed
+realism programme above and is not counted in its totals. No lane is VERIFIED
+until a device frame or log line exists.
+
+| Lane | State | Evidence |
+| --- | --- | --- |
+| 1. Solar-map atmosphere shells | IMPLEMENTED | static gate; no device frame |
+| 2. Android shadow parity | IMPLEMENTED | expect `render: ... shadow_casters=1 cascades=2` in the log |
+| 3. Storms and lightning | IMPLEMENTED | static gate; storm frame pending |
+| 4. Cloud lighting phase split | IMPLEMENTED | tests; temporal history blocked on a render node |
+| 5. Ground contact occlusion | IMPLEMENTED | 0.3.22; close-ground frame and `perf: fps` pending |
+
+Static gate at this commit: `cargo fmt --check` and
+`cargo clippy --target aarch64-linux-android --all-targets --features dem` pass.
+Shader imports, uniform layouts and the lightning deck guard are covered by
+tests. The library suite is blocked on this host by the missing
+`earth_etopo2022_30s_ice_surface_cs2048_v3.csdem` payload.
+
 ## Task counts
 
 | state | count | share of roadmap |

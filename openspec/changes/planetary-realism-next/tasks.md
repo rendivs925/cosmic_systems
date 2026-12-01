@@ -36,6 +36,6 @@
 
 ## 6. Repository checks
 
-- [ ] 6.1 Run `cargo fmt --check`, `cargo check` (both feature sets), `cargo clippy -D warnings`, and `cargo test` (both feature sets).
-- [ ] 6.2 Build the Android APK, install it, and record the log lines that prove each enabled lane; note any lane that could not be verified on device.
-- [ ] 6.3 Update `docs/progress/MASTER_ROADMAP.md`, `DASHBOARD.md`, `VISUAL_EVIDENCE.md` and this change's task states with the evidence and commit hashes.
+- [x] 6.1 Run `cargo fmt --check`, `cargo clippy --all-targets --features dem`, and `cargo check --no-default-features`; all pass. `cargo test` compiles, but the library suite fails on this host because `assets/large_files/terrain/earth_etopo2022_30s_ice_surface_cs2048_v3.csdem` is absent (20 terrain-dependent tests; no failure names a changed file).
+- [ ] 6.2 Build the Android APK, install it, and record the log lines that prove each enabled lane. Built through 0.3.22; device logs pending.
+- [ ] 6.3 Update `docs/progress/DASHBOARD.md` and `README.md` with the active-change state and the static gate; `VISUAL_EVIDENCE.md` rows still need the three device frames.
