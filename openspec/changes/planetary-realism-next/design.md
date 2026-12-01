@@ -169,10 +169,14 @@ direct-sun correction), with a 0.65 m view-space bound so it stays at
 decimetre scale. The taps are rotated per pixel so a flat surface cannot show a
 regular grid.
 
-Rocket mode adds `DepthPrepass` to the camera when it is spawned; the solar and
-craft modes do not, so the map pays no second geometry pass. Without the prepass
-the whole term is `#ifdef`-compiled out and the terrain is byte-identical to the
-previous render, which is the documented degradation path.
+Rocket mode adds `DepthPrepass` and `NormalPrepass` to the camera when it is
+spawned; the solar and craft modes do not, so the map pays no prepass. The normal
+pass is required, not optional: the terrain colour stage displaces vertices by
+the LOD morph, the prepass can only apply the same morph when the vertex normal
+is bound, and the prepass pipeline binds it only when the normal prepass is
+present. Without the prepasses the whole term is `#ifdef`-compiled out and the
+terrain is byte-identical to the previous render, which is the documented
+degradation path.
 
 The cost is a second geometry pass over the terrain on the device. That is the
 one thing that needs measuring: the `perf: fps` line before and after the change.

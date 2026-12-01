@@ -9,7 +9,8 @@
 //
 // This is the vegetation prepass pattern: the material's own uniform supplies
 // the per-patch morph band, and the base `StandardMaterial` prepass fragment
-// stage still handles the depth output.
+// stage writes depth and normal. The normal prepass is what binds the vertex
+// normal in the first place, so the camera must enable it alongside depth.
 //
 // `TerrainMorph` mirrors the leading fields of `TerrainSurfaceExtension` in
 // `terrain_surface.wgsl`. Uniform layout depends on the fields before

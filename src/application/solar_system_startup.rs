@@ -142,10 +142,15 @@ pub fn setup_space(
     if rocket_mode.is_some() {
         camera.insert((
             bevy::render::view::NoIndirectDrawing,
-            // The terrain material's screen-space contact occlusion reads this
-            // prepass. Rocket-only: the solar map has no metre-scale ground
-            // detail to resolve and must not pay for a second geometry pass.
+            // The terrain material's contact occlusion reads the depth prepass,
+            // and the terrain vertex stage morphs vertices between LODs. That
+            // morph needs the vertex normal, which the prepass only binds when a
+            // normal prepass is present; with depth alone the morph would be
+            // compiled out and the prepass surface would no longer match the
+            // colour surface. Rocket-only: the solar map has no metre-scale
+            // ground detail to resolve and must not pay for the passes.
             bevy::core_pipeline::prepass::DepthPrepass,
+            bevy::core_pipeline::prepass::NormalPrepass,
         ));
     }
 
