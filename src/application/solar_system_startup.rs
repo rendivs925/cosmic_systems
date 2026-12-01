@@ -35,6 +35,13 @@ pub struct SolarCameraEnabled(pub bool);
 /// before atmospheric attenuation.
 pub(crate) const SUN_ILLUMINANCE_AT_EARTH_LUX: f32 = 127_000.0;
 
+/// Body whose surface the flight modes build. Every curated launch site is on
+/// Earth, and rocket mode composes one local terrain for the bound body. Loading
+/// terrain for every body with an authority made startup depend on the Moon and
+/// Mars CSDEM payloads, which are not shipped, so the app panicked before the
+/// first frame on a checkout that only has Earth's DEM.
+const FLIGHT_SURFACE_BODY: &str = "Earth";
+
 pub(crate) fn solar_light_luminous_power_lm(solar_params: &SolarSystemParameters) -> f32 {
     // Bevy point lights use total luminous power (lm). At one rendered AU this
     // yields the measured top-of-atmosphere solar illuminance: E = Phi / 4pi r^2.
@@ -439,8 +446,10 @@ fn spawn_celestial_body(
     let material_handle = materials.add(material);
 
     // Terrain is flight simulation data, not a solar-map layer. The catalog
-    // selects a reviewed terrain authority only for solid bodies with a dataset.
-    let terrain_authority = (enable_flight_surface && planet.surface_capability.supports_terrain())
+    // selects a reviewed terrain authority only for solid bodies with a dataset,
+    // and only the bound flight body is built.
+    let flight_surface = enable_flight_surface && planet.name == FLIGHT_SURFACE_BODY;
+    let terrain_authority = (flight_surface && planet.surface_capability.supports_terrain())
         .then_some(planet.terrain_authority)
         .flatten();
     #[cfg(feature = "dem")]
@@ -485,8 +494,8 @@ fn spawn_celestial_body(
     if let Some(terrain) = terrain {
         planet_commands.insert(terrain);
     }
-    if enable_flight_surface && planet.name == "Earth" {
-        planet_commands.insert(PlanetAtmosphere::default_for("Earth"));
+    if flight_surface {
+        planet_commands.insert(PlanetAtmosphere::default_for(FLIGHT_SURFACE_BODY));
     }
 
     // Exterior scattering shell. Bodies without modelled optics get none, so
