@@ -162,11 +162,20 @@ still renders.
 
 ## 5. Ground micro-occlusion
 
-The terrain AO bake owns large-scale occlusion and stays authoritative. Add a
-screen-space contact term evaluated in `terrain_surface.wgsl` from the depth
-buffer neighbourhood, multiplied only into the ambient/sky term (never the
-direct Sun), with a radius bounded to a few metres. It is presentation-only and
-disabled when the depth buffer is unavailable.
+The terrain AO bake owns large-scale occlusion and stays authoritative. The
+contact term is a 4-tap rotated cross in `terrain_surface.wgsl`, read from the
+depth prepass, multiplied only into the ambient/specular occlusion (never the
+direct-sun correction), with a 0.65 m view-space bound so it stays at
+decimetre scale. The taps are rotated per pixel so a flat surface cannot show a
+regular grid.
+
+Rocket mode adds `DepthPrepass` to the camera when it is spawned; the solar and
+craft modes do not, so the map pays no second geometry pass. Without the prepass
+the whole term is `#ifdef`-compiled out and the terrain is byte-identical to the
+previous render, which is the documented degradation path.
+
+The cost is a second geometry pass over the terrain on the device. That is the
+one thing that needs measuring: the `perf: fps` line before and after the change.
 
 ## Risks
 

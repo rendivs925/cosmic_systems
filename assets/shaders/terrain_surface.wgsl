@@ -20,6 +20,86 @@
 #import "shaders/cloud_density.wgsl"::rotate_by_quat
 #import "shaders/cloud_density.wgsl"::LIGHTNING_PEAK
 #import "shaders/cloud_density.wgsl"::PI
+// The depth prepass, when the camera provides one. Inside the `DEPTH_PREPASS`
+// guard below the functions are compiled out, so the terrain is byte-identical
+// to the pre-change render without a prepass.
+#import bevy_pbr::prepass_utils
+
+// Screen-space contact occlusion below the baked AO texel scale.
+//
+// The baked self-shadow/AO field owns large-scale occlusion and stays
+// authoritative. This term resolves contacts a texel cannot: a rock meeting the
+// ground, a leg on the pad, the base of a step. It samples the depth prepass at
+// four taps in a per-pixel rotated cross and darkens a fragment when a
+// neighbour lies in front of the fragment's tangent plane. It is multiplied into
+// the ambient/specular occlusion only, never into the direct-sun term.
+//
+// Without a depth prepass the guard compiles the whole term out and the terrain
+// is identical to the pre-change render, so a platform that cannot afford the
+// prepass degrades safely.
+#ifdef DEPTH_PREPASS
+const CONTACT_TAP_RADIUS_PX: f32 = 11.0;
+/// Only contacts within this view-space distance count. The value keeps the
+/// term at decimetre scale: it refines the bake, it does not replace it.
+const CONTACT_MAX_DISTANCE_M: f32 = 0.65;
+const CONTACT_STRENGTH: f32 = 0.9;
+
+fn contact_view_position(frag_xy: vec2<f32>, depth: f32) -> vec3<f32> {
+    let ndc = vec2<f32>(
+        frag_xy.x / view.viewport.z * 2.0 - 1.0,
+        1.0 - frag_xy.y / view.viewport.w * 2.0,
+    );
+    let clip = view.view_from_clip * vec4<f32>(ndc, depth, 1.0);
+    return clip.xyz / clip.w;
+}
+
+fn contact_occlusion(frag_coord: vec4<f32>, world_normal: vec3<f32>) -> f32 {
+    let center_depth = prepass_depth(frag_coord, 0);
+    // Reverse-z: the far plane is 0, so a zero sample is background.
+    if center_depth <= 0.0 {
+        return 1.0;
+    }
+    let center = contact_view_position(frag_coord.xy, center_depth);
+    let normal_view = normalize((view.view_from_world * vec4<f32>(world_normal, 0.0)).xyz);
+
+    // Rotate the tap cross per pixel so a regular pattern does not become a
+    // visible grid on a large flat surface.
+    let rotation = fract(52.9829189 * fract(0.06711056 * frag_coord.x + 0.00583715 * frag_coord.y))
+        * 6.2831853;
+    let axis = vec2<f32>(cos(rotation), sin(rotation));
+    let perpendicular = vec2<f32>(-axis.y, axis.x);
+
+    var occlusion = 0.0;
+    for (var i: u32 = 0u; i < 4u; i = i + 1u) {
+        var offset: vec2<f32>;
+        if i == 0u {
+            offset = axis;
+        } else if i == 1u {
+            offset = -axis;
+        } else if i == 2u {
+            offset = perpendicular;
+        } else {
+            offset = -perpendicular;
+        }
+        let tap = frag_coord.xy + offset * CONTACT_TAP_RADIUS_PX;
+        let tap_depth = prepass_depth(vec4<f32>(tap, 0.0, 1.0), 0);
+        if tap_depth <= 0.0 {
+            continue;
+        }
+        let tap_position = contact_view_position(tap, tap_depth);
+        let delta = tap_position - center;
+        let distance = length(delta);
+        if distance <= 0.001 || distance >= CONTACT_MAX_DISTANCE_M {
+            continue;
+        }
+        // How far the neighbour rises above this fragment's tangent plane.
+        let above_plane = dot(delta / distance, normal_view);
+        occlusion += smoothstep(0.0, 1.0, above_plane)
+            * (1.0 - distance / CONTACT_MAX_DISTANCE_M);
+    }
+    return 1.0 - clamp(occlusion * 0.25 * CONTACT_STRENGTH, 0.0, 1.0);
+}
+#endif
 
 // Source-derived detail fades out with camera distance. Evaluating the fade per
 // pixel (not per patch) keeps shared patch edges continuous, so neighbouring
@@ -1141,8 +1221,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     ) * cloud_shadow;
     let sky_occlusion_term =
         mix(1.0, sky_occlusion, terrain_surface.sky_occlusion_strength);
-    pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * sky_occlusion_term;
-    pbr_input.specular_occlusion = pbr_input.specular_occlusion * sky_occlusion_term;
+    // Screen-space contact term: only the ambient/specular occlusion, never the
+    // direct-sun correction below. Without a depth prepass it is exactly 1.0.
+#ifdef DEPTH_PREPASS
+    let contact = contact_occlusion(in.position, pbr_input.N);
+#else
+    let contact = 1.0;
+#endif
+    pbr_input.diffuse_occlusion =
+        pbr_input.diffuse_occlusion * sky_occlusion_term * contact;
+    pbr_input.specular_occlusion =
+        pbr_input.specular_occlusion * sky_occlusion_term * contact;
 
     // Lightning in this column. The deck above evaluates the same body-fixed
     // direction, so the ground brightens exactly under the flashing cell. This

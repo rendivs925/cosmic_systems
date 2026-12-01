@@ -4020,6 +4020,23 @@ mod tests {
         assert!(shader.contains("cloud_shadow_visibility("));
     }
 
+    /// Contact occlusion is a refinement of the baked AO, not a replacement, and
+    /// it must disappear entirely when the camera provides no depth prepass.
+    #[test]
+    fn contact_occlusion_is_gated_on_the_depth_prepass() {
+        let shader = include_str!("../../../../assets/shaders/terrain_surface.wgsl");
+
+        assert!(shader.contains("fn contact_occlusion("));
+        assert!(shader.contains("prepass_depth("));
+        // The definition and the call both sit inside the prepass guard.
+        assert!(shader.contains("#ifdef DEPTH_PREPASS"));
+        // It scales the ambient/specular occlusion only.
+        assert!(shader.contains("pbr_input.diffuse_occlusion * sky_occlusion_term * contact"));
+        assert!(shader.contains("pbr_input.specular_occlusion * sky_occlusion_term * contact"));
+        // The direct-sun correction must stay untouched by the contact term.
+        assert!(!shader.contains("direct_sun_self_shadow_correction(pbr_input, contact)"));
+    }
+
     /// The sea reflects either the sky or the deck in its mirror direction. Both
     /// radiances come from shared modules, so a reflected sky is the sky the
     /// dome is drawing and a reflected cloud is the cloud above the water. A

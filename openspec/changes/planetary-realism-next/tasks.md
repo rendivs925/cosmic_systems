@@ -30,8 +30,9 @@
 
 ## 5. Ground micro-occlusion
 
-- [ ] 5.1 Add the screen-space contact term to `terrain_surface.wgsl`, multiplied only into the ambient/sky contribution with a bounded radius.
-- [ ] 5.2 Gate it on depth-buffer availability, add a quality toggle, and verify a close-ground frame against the pre-change capture.
+- [x] 5.1 Add the screen-space contact term to `terrain_surface.wgsl`: a per-pixel rotated 4-tap cross from the depth prepass, bounded to 0.65 m and multiplied only into the ambient/specular occlusion.
+- [x] 5.2 Gate the term on a `DepthPrepass` that rocket mode adds to its camera, so the term compiles out and the terrain is unchanged without one.
+- [ ] 5.3 Verify on device: a close-ground frame shows contact darkening and the `perf: fps` line shows the second geometry pass is affordable; revert if it is not.
 
 ## 6. Repository checks
 

@@ -140,7 +140,13 @@ pub fn setup_space(
     // Bevy requires this driver workaround to be present when the camera is
     // spawned. Inserting it later leaves indirect drawing behavior unspecified.
     if rocket_mode.is_some() {
-        camera.insert(bevy::render::view::NoIndirectDrawing);
+        camera.insert((
+            bevy::render::view::NoIndirectDrawing,
+            // The terrain material's screen-space contact occlusion reads this
+            // prepass. Rocket-only: the solar map has no metre-scale ground
+            // detail to resolve and must not pay for a second geometry pass.
+            bevy::core_pipeline::prepass::DepthPrepass,
+        ));
     }
 
     // The Sun is an isotropic point emitter at solar-map scale. Its luminous
