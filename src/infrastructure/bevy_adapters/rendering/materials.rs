@@ -460,6 +460,15 @@ mod tests {
         assert_eq!(shadow.sun_irradiance, params.sun_irradiance);
     }
 
+    /// The ground materials keep a default `CloudShadow` until the first cloud
+    /// update, so the strike function must reject a field without a shell.
+    #[test]
+    fn lightning_requires_a_present_deck() {
+        let shader = include_str!("../../../../assets/shaders/cloud_density.wgsl");
+        assert!(shader
+            .contains("field.bottom_radius <= 0.0 || field.top_radius <= field.bottom_radius"));
+    }
+
     /// `CloudShadow` is a uniform block shared by the terrain and water
     /// materials. If the Rust order and the WGSL order drift, a field is read
     /// from the wrong offset and the error surfaces as "the shadows look

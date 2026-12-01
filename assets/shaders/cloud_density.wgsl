@@ -276,6 +276,12 @@ fn cloud_lightning_emission(
     weather: vec4<f32>,
     body_dir: vec3<f32>,
 ) -> f32 {
+    // No deck, no storm. The terrain and sea keep a default `CloudShadow` until
+    // the first cloud update, and a field without a shell must not produce a
+    // static flash at time zero on the ground.
+    if field.bottom_radius <= 0.0 || field.top_radius <= field.bottom_radius {
+        return 0.0;
+    }
     let precipitation = saturate(remap(weather.g, 0.70, 0.95, 0.0, 1.0));
     if precipitation <= 0.001 {
         return 0.0;
