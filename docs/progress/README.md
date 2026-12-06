@@ -41,7 +41,10 @@ preferred distant shallow cover over the near-field chain, so `focus_lod=14`
 never reached the visible set. The async pool is now half the cores and the
 generation order is nearest-focus first within a tier. The audit also records
 what the existing cube-sphere/DEM/erosion/LOD/material pipeline already owns and
-which visual and dataset limits remain. See
+which visual and dataset limits remain. The same audit's section 9 reproduces
+the persistent `focus_lod=14`/visible-LOD-12 gap with the shipped DEM and shows
+it is the 80 MB streaming budget's vegetation reservation, not generation
+speed. See
 [`2026-12-06-terrain-overhaul-audit.md`](2026-12-06-terrain-overhaul-audit.md).
 
 ## Where the project is

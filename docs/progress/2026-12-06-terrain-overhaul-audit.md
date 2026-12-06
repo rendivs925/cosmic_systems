@@ -86,14 +86,18 @@ New test:
 | --- | --- |
 | `cargo fmt --check` | pass |
 | Android clippy, `-D warnings` | pass |
-| Full library, `--no-fail-fast` | **1331 passed, 7 failed, 2 ignored** |
+| Full library, `--no-fail-fast` | **1332 passed, 7 failed, 2 ignored** |
 | New tests | 5 (`near_focus…`, `default_landscape_shadow…`, `ground_cloud_shadow…`, `vegetation_atlas_ships_mips…`, `sway_phase_is_evaluated…`) |
 
-The seven failures are unchanged and data-bound: five need the Papua regional
-elevation pyramid, one needs the regional imagery package, and
-`earth_launch_site_weight_maps_stay_continuous_across_lods` needs a finer
-coastal DEM. Its 46/255 step is the ETOPO1 1 arc-minute shoreline, not a
-threshold bug in the weight law.
+Six of the seven failures are data-bound: four payload tests
+(`papua_near_datum_water…`, `papua_control_point…`, `papua_site_elevation…`,
+`default_earth_source_grades…`) need the Papua regional elevation pyramid,
+`coastal_transect_dem_and_imagery_agree` needs the global albedo/imagery
+package, and `earth_launch_site_weight_maps_stay_continuous_across_lods` needs a
+finer coastal DEM. Its 46/255 step is the ETOPO1 1 arc-minute shoreline, not a
+threshold bug in the weight law. The seventh,
+`papua_prelaunch_selects_and_requests_scatter_lods`, is not dataset-gated;
+section 9 reproduces it with the shipped DEM.
 
 ## 5. What the next device run must show
 
@@ -206,3 +210,37 @@ when nothing changed.
   baked body-fixed occlusion map (a patch re-bakes when it respawns).
 - The 1 arc-minute coastal DEM cannot resolve a 10 m shoreline; LOD material
   seams at the coast are data resolution, not a shader defect.
+
+## 9. Why the prelaunch view still stops at LOD 12 (static repro)
+
+The newest device log (`0.3.41`, 23:51) ends its rocket run with
+`target=225 visible=164 blocked=76 resident=229 ... focus_lod=14` and
+`lods={0: 1, …, 10: 20, 11: 15, 12: 4}`. No level-13/14 leaf is visible even
+though every target is resident, so this is selection/accounting, not
+generation throughput.
+
+`streaming::tests::papua_prelaunch_selects_and_requests_scatter_lods` is the
+same failure and is **not** dataset-gated: it uses the shipped ETOPO1 CSDEM and
+the captured prelaunch chase camera. Instrumenting it produced:
+
+- the projected-error traversal does insert the nadir chain through level 14,
+  but it orders candidates by absolute projected pixels. A coarse root carries
+  ~2.6e7 px of conservative curvature error while the near level-12 patch
+  carries ~2.4e3 px, so the 236-leaf budget is spent on broad shallow cover.
+- forcing the visible near chain ahead of that queue makes selection attempt
+  the level-12 split, but `balanced_split_closure` then needs 8 splits at
+  levels 7–12. Their 32 children reserve **39.8 MB**, because every patch at
+  level ≥ 12 reserves `MAX_VEGETATION_MESH_BYTES` (~1 MiB) plus local surface
+  maps.
+- Selection already accounts 72.1 MB of the 80 MB Android budget at that point,
+  so the split is rejected. A large share of that reservation is vegetation on
+  water patches, even though the scatter gate rejects every site at or below the
+  sea datum (the device line reports `water=148` of 216 patches).
+
+Therefore the LOD-12 ceiling is a memory-accounting limit. Reaching level 13/14
+needs a deliberate budget decision: charge vegetation only for patches that
+sample land, lower the per-patch vegetation cap, or raise the Android streaming
+budget. Each changes worst-case reservation and requires a device frame before
+it can be claimed; none is applied in 0.3.42. The 0.3.40 near-focus generation
+ordering remains correct and is still what gets resident work under the camera
+first.
