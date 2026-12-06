@@ -98,7 +98,9 @@ use crate::infrastructure::bevy_adapters::rocket::contact::{
     advance_topple, apply_contact_specific_force, deploy_landing_legs, resolve_ground_contact,
     TerrainSurfaceSampleCache,
 };
-use crate::infrastructure::bevy_adapters::rocket::control::{actuation_system, control_system};
+use crate::infrastructure::bevy_adapters::rocket::control::{
+    actuation_system, command_arbitration_system, control_system,
+};
 use crate::infrastructure::bevy_adapters::rocket::debug::RocketDebugPlugin;
 use crate::infrastructure::bevy_adapters::rocket::dynamics::{
     accumulate_forces, aerodynamic_forces, aerodynamic_torque, integrate_6dof,
@@ -531,6 +533,7 @@ impl Plugin for RocketFixedSimulationPlugin {
                 RocketSet::Atmosphere,
                 RocketSet::Recovery,
                 RocketSet::Guidance,
+                RocketSet::Arbitration,
                 RocketSet::Control,
                 RocketSet::Actuation,
                 RocketSet::Gravity,
@@ -583,6 +586,7 @@ impl Plugin for RocketFixedSimulationPlugin {
                     .in_set(RocketSet::Guidance)
                     .before(guidance_system),
                 guidance_system.in_set(RocketSet::Guidance),
+                command_arbitration_system.in_set(RocketSet::Arbitration),
                 control_system.in_set(RocketSet::Control),
                 actuation_system.in_set(RocketSet::Actuation),
                 update_rocket_gravity.in_set(RocketSet::Gravity),

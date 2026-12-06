@@ -51,8 +51,10 @@ speed. See
 command-ownership layer: direct, assisted and autopilot modes each resolve one
 owner per axis (throttle, pitch, yaw, roll, RCS X/Y/Z), non-owner proposals are
 ignored, partial assists can return one axis to the player, and owner values are
-range/NaN validated before the actuator pipeline. Nine unit tests cover the
-policies. See
+range/NaN validated before the actuator pipeline. A new arbitration set now runs
+between guidance and control, defaulting to autopilot so existing flights are
+unchanged while player/assist proposals can override owned axes. Fourteen unit
+tests cover the policy and the arbitration system. See
 [`2026-12-06-command-authority.md`](2026-12-06-command-authority.md).
 
 ## Where the project is

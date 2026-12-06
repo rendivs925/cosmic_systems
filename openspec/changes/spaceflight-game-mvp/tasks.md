@@ -56,7 +56,22 @@
   Nine unit tests cover the policies, overrides, mode switching, duplicate
   sources, and invalid values. Actuator limits remain in `services::actuation`;
   the FixedUpdate arbitration system is task 2.2.
-- [ ] 2.2 Add explicit FixedUpdate command arbitration ahead of the existing control and actuation systems.
+- [x] 2.2 Add explicit FixedUpdate command arbitration ahead of the existing control and actuation systems.
+
+  Added `RocketSet::Arbitration` between `Guidance` and `Control` and registered
+  `command_arbitration_system` in the fixed chain. Each rocket now carries
+  `RocketCommandAuthority` (defaults to autopilot, so autonomous ascent, entry
+  and landing are bit-identical), `FlightCommandInput` (player/assist throttle
+  and target-attitude proposals), and `ResolvedFlightCommands` (the last
+  arbitrated value, so a player/assist-owned axis with no request holds instead
+  of borrowing guidance). Guidance still writes `RocketCommands`; arbitration
+  treats that as the autopilot proposal, resolves throttle and the target
+  attitude through the 2.1 authority, and leaves gimbal/RCS torque to
+  `control_system` and `services::actuation`. Relaunch resets the authority,
+  proposals and resolved values. Five control-system tests cover unchanged
+  autopilot commands, direct override, hold-on-no-input, assisted split, and a
+  discarded non-finite throttle; the full suite's ascent/entry/determinism
+  regressions still pass.
 - [ ] 2.3 Implement desktop input bindings and rebinding/settings for throttle, attitude, RCS, staging, deployables, pause, cameras, and safe time warp.
 - [ ] 2.4 Add stability, maneuver, ascent, and landing assists that use the command-arbitration boundary rather than writing physical state.
 - [ ] 2.5 Add focused tests proving direct commands survive guidance, assists preserve player-owned axes, unavailable actions are rejected, and actuator limits still apply.

@@ -257,6 +257,11 @@ fn spawn_rocket_core(commands: &mut Commands, setup: &LaunchSetup) -> Entity {
         CommsState::default(),
         RetroPropulsionEffect::default(),
     ));
+    commands.entity(entity).insert((
+        RocketCommandAuthority::default(),
+        FlightCommandInput::default(),
+        ResolvedFlightCommands::default(),
+    ));
     commands.entity(entity).insert(RocketRcs::representative(
         setup.autopilot.actuation.max_rcs_torque_nm,
         setup

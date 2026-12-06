@@ -6,6 +6,9 @@ use bevy::ecs::schedule::SystemSet;
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RocketSet {
     Guidance,
+    /// Resolve player, assist and autopilot proposals into the one command set
+    /// consumed by control and actuation.
+    Arbitration,
     /// Autonomous recovery targets and station-keeping, before guidance reads
     /// the moving landing target.
     Recovery,

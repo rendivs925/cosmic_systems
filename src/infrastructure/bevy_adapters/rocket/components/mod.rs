@@ -4,6 +4,7 @@
 use crate::domain::entities::rocket::{
     ParallelBoosters, Rocket, RocketMissionState as DomainRocketMissionState, RocketStage,
 };
+use crate::domain::game::command_authority::{CommandAuthority, FlightControlMode};
 use crate::domain::services::atmosphere::FlightConditions;
 use crate::domain::services::gravity::ForceModelReport;
 use crate::domain::services::grid_fin::{GridFinSpec, GRID_FIN_COUNT};
@@ -636,6 +637,46 @@ pub struct RocketCommands {
     pub gimbal_pitch_cmd_rad: f32,
     pub gimbal_yaw_cmd_rad: f32,
     pub rcs_torque_cmd_body: DVec3,
+}
+
+/// Per-rocket command ownership. Defaults to autopilot so every existing
+/// autonomous ascent, entry and landing path keeps flying itself until direct
+/// and assisted input is exposed by the game flow.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct RocketCommandAuthority(pub CommandAuthority);
+
+impl Default for RocketCommandAuthority {
+    fn default() -> Self {
+        Self(CommandAuthority::new(FlightControlMode::Autopilot))
+    }
+}
+
+/// Adapter proposals written by future input and assist systems. Guidance stays
+/// the autopilot source through `RocketCommands`; this component carries only
+/// the player and assist requests that arbitration may select.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct FlightCommandInput {
+    pub player_throttle: Option<f32>,
+    pub assist_throttle: Option<f32>,
+    pub player_target_attitude: Option<DQuat>,
+    pub assist_target_attitude: Option<DQuat>,
+}
+
+/// Last arbitrated command. A player/assist-owned axis with no request this
+/// tick holds this value instead of falling back to the guidance command.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct ResolvedFlightCommands {
+    pub throttle: f32,
+    pub target_attitude: DQuat,
+}
+
+impl Default for ResolvedFlightCommands {
+    fn default() -> Self {
+        Self {
+            throttle: 0.0,
+            target_attitude: DQuat::IDENTITY,
+        }
+    }
 }
 
 /// Autopilot configuration: guidance targets, PID gains, actuator limits, and mode.

@@ -127,6 +127,11 @@ pub fn apply_relaunch_requests(
         &mut OrbitalElements,
         Option<&mut MissionPhaseTracker>,
     )>,
+    mut command_reset_query: Query<(
+        Option<&mut RocketCommandAuthority>,
+        Option<&mut ResolvedFlightCommands>,
+        Option<&mut FlightCommandInput>,
+    )>,
 ) {
     for rocket_entity in std::mem::take(&mut relaunch_queue.0) {
         let (entity, total_mass_kg, initial_fairing) = {
@@ -260,6 +265,17 @@ pub fn apply_relaunch_requests(
             continue;
         };
         *rocket_commands = RocketCommands::default();
+        if let Ok((authority, resolved, input)) = command_reset_query.get_mut(entity) {
+            if let Some(mut authority) = authority {
+                *authority = RocketCommandAuthority::default();
+            }
+            if let Some(mut resolved) = resolved {
+                *resolved = ResolvedFlightCommands::default();
+            }
+            if let Some(mut input) = input {
+                *input = FlightCommandInput::default();
+            }
+        }
         autopilot.integral = DVec3::ZERO;
         autopilot.time_since_liftoff_s = 0.0;
         *flight_conditions = RocketFlightConditions::default();

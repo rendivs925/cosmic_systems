@@ -1,12 +1,13 @@
 //! Guidance-command control and actuator-limit adapters.
 
 use super::components::{
-    EngineSelection, GridFins, RocketAutopilot, RocketCommands, RocketFlightConditions,
-    RocketGeometry, RocketMissionState, RocketPhysicsState, RocketPropulsion, RocketRcs,
-    TorqueAccumulator,
+    EngineSelection, FlightCommandInput, GridFins, ResolvedFlightCommands, RocketAutopilot,
+    RocketCommandAuthority, RocketCommands, RocketFlightConditions, RocketGeometry,
+    RocketMissionState, RocketPhysicsState, RocketPropulsion, RocketRcs, TorqueAccumulator,
 };
 use super::events::{EngineCutoffEvent, EngineIgnitionEvent};
 use crate::domain::entities::rocket::EngineState;
+use crate::domain::game::command_authority::{CommandAxis, CommandProposal, CommandSource};
 use crate::domain::services::actuation::{clamp_deflection, clamp_rcs_torque, limit_throttle_slew};
 use crate::domain::services::control::control_torque_body;
 use crate::domain::services::rocket_propulsion::{
@@ -14,8 +15,76 @@ use crate::domain::services::rocket_propulsion::{
     ignition_allowed_during_ullage, stage_gimbal_torque_body, stage_throttle_envelope,
 };
 use crate::domain::services::simulation_time::SimulationTime;
+use bevy::log::warn;
 use bevy::math::DVec3;
 use bevy::prelude::{Entity, MessageWriter, Query, Res};
+
+/// Resolve player, assist and autopilot proposals into `RocketCommands` before
+/// control and actuation consume them.
+///
+/// Guidance writes its request into `RocketCommands` in the preceding set and
+/// is treated as the autopilot proposal. Ownership decides whether that request
+/// survives; an owner with no request holds the last resolved value rather than
+/// silently borrowing guidance's. Throttle and the target attitude are the
+/// fields with proposals today; gimbal and RCS torque remain entirely owned by
+/// `control_system` and its actuator limits.
+///
+/// Pitch, yaw and roll share one target-attitude value, so attitude is resolved
+/// as a group using the pitch owner. Partial per-axis attitude mixing is task
+/// 2.4; all three axes have the same owner in the direct, assisted and
+/// autopilot defaults.
+pub fn command_arbitration_system(
+    mut rockets: Query<(
+        &RocketCommandAuthority,
+        Option<&FlightCommandInput>,
+        &mut RocketCommands,
+        &mut ResolvedFlightCommands,
+    )>,
+) {
+    for (authority, input, mut commands, mut resolved) in &mut rockets {
+        let input = input.copied().unwrap_or_default();
+        let mut autopilot = CommandProposal::new(CommandSource::Autopilot);
+        if let Some(throttle) = finite_throttle(commands.throttle_cmd) {
+            autopilot.set(CommandAxis::Throttle, Some(throttle));
+        }
+        let mut player = CommandProposal::new(CommandSource::Player);
+        if let Some(throttle) = input.player_throttle.and_then(finite_throttle) {
+            player.set(CommandAxis::Throttle, Some(throttle));
+        }
+        let mut assist = CommandProposal::new(CommandSource::Assist);
+        if let Some(throttle) = input.assist_throttle.and_then(finite_throttle) {
+            assist.set(CommandAxis::Throttle, Some(throttle));
+        }
+
+        let Ok(resolved_now) = authority.0.arbitrate(&[player, assist, autopilot]) else {
+            warn!("command arbitration rejected the proposals; holding the last resolved command");
+            continue;
+        };
+
+        let throttle = resolved_now
+            .value(CommandAxis::Throttle)
+            .map_or(resolved.throttle, |value| value as f32);
+        let attitude = match authority.0.axis_owner(CommandAxis::Pitch) {
+            CommandSource::Autopilot => commands.target_attitude,
+            CommandSource::Player => input
+                .player_target_attitude
+                .unwrap_or(resolved.target_attitude),
+            CommandSource::Assist => input
+                .assist_target_attitude
+                .unwrap_or(resolved.target_attitude),
+        };
+
+        commands.throttle_cmd = throttle;
+        commands.target_attitude = attitude;
+        resolved.throttle = throttle;
+        resolved.target_attitude = attitude;
+    }
+}
+
+/// Accept a finite normalized throttle and discard a broken input sample.
+fn finite_throttle(value: f32) -> Option<f64> {
+    value.is_finite().then(|| f64::from(value.clamp(0.0, 1.0)))
+}
 
 /// Convert guidance attitude targets into gimbal, grid-fin, and RCS commands.
 #[expect(
@@ -424,6 +493,7 @@ fn write_engine_lifecycle_events(
 mod tests {
     use super::*;
     use crate::domain::entities::rocket::Rocket;
+    use crate::domain::game::command_authority::{CommandAuthority, FlightControlMode};
     use crate::domain::services::guidance::roll_preserving_attitude_from_direction;
     use crate::domain::services::rocket_dynamics::RocketDynamicsState;
     use bevy::math::{DMat3, DQuat};
@@ -573,5 +643,142 @@ mod tests {
             .engines
             .iter()
             .all(|engine| engine.state == EngineState::Depleted));
+    }
+
+    fn arbitration_app(
+        mode: FlightControlMode,
+        input: FlightCommandInput,
+        commands: RocketCommands,
+        resolved: ResolvedFlightCommands,
+    ) -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_systems(Update, command_arbitration_system);
+        let entity = app
+            .world_mut()
+            .spawn((
+                RocketCommandAuthority(CommandAuthority::new(mode)),
+                input,
+                commands,
+                resolved,
+            ))
+            .id();
+        (app, entity)
+    }
+
+    #[test]
+    fn arbitration_preserves_autopilot_commands_exactly() {
+        let attitude = DQuat::from_rotation_z(0.4);
+        let commands = RocketCommands {
+            target_attitude: attitude,
+            throttle_cmd: 0.625,
+            ..Default::default()
+        };
+        let (mut app, entity) = arbitration_app(
+            FlightControlMode::Autopilot,
+            FlightCommandInput::default(),
+            commands,
+            ResolvedFlightCommands::default(),
+        );
+        app.update();
+
+        let resolved = app.world().get::<RocketCommands>(entity).unwrap();
+        assert_eq!(resolved.throttle_cmd.to_bits(), 0.625f32.to_bits());
+        assert_eq!(resolved.target_attitude, attitude);
+    }
+
+    #[test]
+    fn direct_mode_applies_player_throttle_and_attitude() {
+        let player_attitude = DQuat::from_rotation_x(0.7);
+        let (mut app, entity) = arbitration_app(
+            FlightControlMode::Direct,
+            FlightCommandInput {
+                player_throttle: Some(0.35),
+                player_target_attitude: Some(player_attitude),
+                ..Default::default()
+            },
+            RocketCommands {
+                target_attitude: DQuat::from_rotation_z(0.9),
+                throttle_cmd: 1.0,
+                ..Default::default()
+            },
+            ResolvedFlightCommands::default(),
+        );
+        app.update();
+
+        let commands = app.world().get::<RocketCommands>(entity).unwrap();
+        assert_eq!(commands.throttle_cmd, 0.35);
+        assert_eq!(commands.target_attitude, player_attitude);
+    }
+
+    #[test]
+    fn a_direct_axis_without_player_input_holds_the_last_resolved_value() {
+        let last_attitude = DQuat::from_rotation_y(-0.2);
+        let (mut app, entity) = arbitration_app(
+            FlightControlMode::Direct,
+            FlightCommandInput::default(),
+            RocketCommands {
+                target_attitude: DQuat::from_rotation_z(0.9),
+                throttle_cmd: 1.0,
+                ..Default::default()
+            },
+            ResolvedFlightCommands {
+                throttle: 0.15,
+                target_attitude: last_attitude,
+            },
+        );
+        app.update();
+
+        let commands = app.world().get::<RocketCommands>(entity).unwrap();
+        assert_eq!(commands.throttle_cmd, 0.15);
+        assert_eq!(commands.target_attitude, last_attitude);
+    }
+
+    #[test]
+    fn assisted_mode_takes_attitude_from_the_assist_and_throttle_from_the_player() {
+        let assist_attitude = DQuat::from_rotation_y(0.25);
+        let (mut app, entity) = arbitration_app(
+            FlightControlMode::Assisted,
+            FlightCommandInput {
+                player_throttle: Some(0.5),
+                assist_target_attitude: Some(assist_attitude),
+                ..Default::default()
+            },
+            RocketCommands {
+                target_attitude: DQuat::from_rotation_z(0.9),
+                throttle_cmd: 1.0,
+                ..Default::default()
+            },
+            ResolvedFlightCommands::default(),
+        );
+        app.update();
+
+        let commands = app.world().get::<RocketCommands>(entity).unwrap();
+        assert_eq!(commands.throttle_cmd, 0.5);
+        assert_eq!(commands.target_attitude, assist_attitude);
+    }
+
+    #[test]
+    fn a_non_finite_player_throttle_is_discarded_and_the_axis_holds() {
+        let (mut app, entity) = arbitration_app(
+            FlightControlMode::Direct,
+            FlightCommandInput {
+                player_throttle: Some(f32::NAN),
+                ..Default::default()
+            },
+            RocketCommands {
+                target_attitude: DQuat::IDENTITY,
+                throttle_cmd: 1.0,
+                ..Default::default()
+            },
+            ResolvedFlightCommands {
+                throttle: 0.4,
+                target_attitude: DQuat::IDENTITY,
+            },
+        );
+        app.update();
+
+        let commands = app.world().get::<RocketCommands>(entity).unwrap();
+        assert_eq!(commands.throttle_cmd, 0.4);
     }
 }

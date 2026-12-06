@@ -69,3 +69,40 @@ Nine unit tests in the module:
 Task 2.2 adds the per-rocket component and one FixedUpdate arbitration system
 ahead of `control_system`, converting `ResolvedCommands` into the existing
 `RocketCommands` fields. No physical quantity changes here.
+
+## Task 2.2 — FixedUpdate arbitration (same day)
+
+`RocketSet::Arbitration` now sits between `Guidance` and `Control`, and
+`command_arbitration_system` is registered there in the fixed chain.
+
+New adapter components (`rocket/components/mod.rs`):
+
+- `RocketCommandAuthority` wraps the domain `CommandAuthority`. It defaults to
+  `Autopilot`, so every existing autonomous ascent, entry and landing path is
+  bit-identical until the game flow exposes mode selection.
+- `FlightCommandInput` carries optional player and assist throttle and target
+  attitude. Input wiring is task 2.3; assists are task 2.4.
+- `ResolvedFlightCommands` stores the last arbitrated throttle and attitude.
+
+`command_arbitration_system` (`rocket/control.rs`) runs after guidance and
+before control. Guidance's `RocketCommands` values are the autopilot proposal;
+the system resolves throttle per axis and the target attitude as a group, writes
+the winners back to `RocketCommands`, and records them in
+`ResolvedFlightCommands`. An owner with no request holds the last resolved value
+rather than borrowing guidance's request. Non-finite or out-of-range inputs are
+discarded/handled before arbitration. Gimbal and RCS torque commands are still
+produced only by `control_system` and clamped by `services::actuation`.
+
+Pitch, yaw and roll share one target attitude, so attitude uses the pitch owner.
+All three axes have the same owner in the three default modes; per-axis mixing
+belongs to the assist work in task 2.4.
+
+Relaunch resets the authority to autopilot and clears proposals and resolved
+values with the rest of the flight state.
+
+Five tests in `rocket/control.rs` cover: autopilot commands unchanged
+(throttle bits and quaternion), direct-mode player override, hold-on-no-input,
+assisted attitude + player throttle, and a non-finite player throttle discarded
+in favour of the held value. The full library suite still passes every existing
+ascent, entry, landing and determinism regression; only the seven known
+dataset/budget failures remain.
