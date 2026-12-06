@@ -47,6 +47,14 @@ it is the 80 MB streaming budget's vegetation reservation, not generation
 speed. See
 [`2026-12-06-terrain-overhaul-audit.md`](2026-12-06-terrain-overhaul-audit.md).
 
+**2026-12-06 player command authority:** the MVP change gained its pure
+command-ownership layer: direct, assisted and autopilot modes each resolve one
+owner per axis (throttle, pitch, yaw, roll, RCS X/Y/Z), non-owner proposals are
+ignored, partial assists can return one axis to the player, and owner values are
+range/NaN validated before the actuator pipeline. Nine unit tests cover the
+policies. See
+[`2026-12-06-command-authority.md`](2026-12-06-command-authority.md).
+
 ## Where the project is
 
 A single Rust + Bevy simulator with three modes over one shared domain. The

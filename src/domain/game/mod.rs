@@ -4,6 +4,7 @@
 //! carry no Bevy state and no simulation behaviour; Bevy adapters and the
 //! application layer compile and adapt them into authoritative configuration.
 
+pub mod command_authority;
 pub mod mission;
 pub mod parts;
 pub mod profile;

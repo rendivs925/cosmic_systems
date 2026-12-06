@@ -42,7 +42,20 @@
 
 ## 2. Player Command Authority
 
-- [ ] 2.1 Define direct, assisted, and autopilot command-ownership state and per-axis input/assist/autopilot proposals.
+- [x] 2.1 Define direct, assisted, and autopilot command-ownership state and per-axis input/assist/autopilot proposals.
+
+  Added `domain/game/command_authority.rs`: `FlightControlMode` (`Direct`,
+  `Assisted`, `Autopilot`), seven `CommandAxis` values, `CommandSource`
+  (`Player`, `Assist`, `Autopilot`), per-source `CommandProposal` values, and
+  `CommandAuthority::arbitrate`, which resolves exactly one owner per axis. The
+  mode policies are: direct = player owns all; assisted = player keeps throttle
+  and RCS translation while the assist owns pitch/yaw/roll, with
+  `set_axis_owner` for partial assists; autopilot = guidance owns all. Proposals
+  from non-owners are ignored, owner values are range/NaN validated, and an
+  owner that omits an axis holds it rather than falling back to another source.
+  Nine unit tests cover the policies, overrides, mode switching, duplicate
+  sources, and invalid values. Actuator limits remain in `services::actuation`;
+  the FixedUpdate arbitration system is task 2.2.
 - [ ] 2.2 Add explicit FixedUpdate command arbitration ahead of the existing control and actuation systems.
 - [ ] 2.3 Implement desktop input bindings and rebinding/settings for throttle, attitude, RCS, staging, deployables, pause, cameras, and safe time warp.
 - [ ] 2.4 Add stability, maneuver, ascent, and landing assists that use the command-arbitration boundary rather than writing physical state.
