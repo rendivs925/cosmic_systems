@@ -532,7 +532,7 @@ mod tests {
         let reserve_kg = propulsion.vehicle.stages[0]
             .recovery_propellant_reserve_kg
             .expect("fixture first stage is recoverable");
-        propulsion.propellant_remaining_kg[0] = reserve_kg;
+        propulsion.propellant_remaining_kg[0] = f64::from(reserve_kg);
         for engine in &mut propulsion.vehicle.stages[0].engines {
             engine.state = EngineState::Running;
             engine.ignition_count = 1;

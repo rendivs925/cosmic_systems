@@ -24,9 +24,16 @@ struct VegetationParams {
     wind_spatial_frequency: f32,
     wind_direction: vec3<f32>,
     planet_center: vec3<f32>,
+    inertial_to_body: vec4<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> vegetation: VegetationParams;
+
+/// Rotate `v` by the unit quaternion `q` (xyz = axis*sin, w = cos).
+fn rotate_by_quat(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    let t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
 
 @vertex
 fn vertex(vertex: Vertex) -> VertexOutput {
@@ -43,7 +50,10 @@ fn vertex(vertex: Vertex) -> VertexOutput {
         world_from_local,
         vec4<f32>(vertex.position, 1.0),
     );
-    let body_position = base_world.xyz - vegetation.planet_center;
+    // Same body-fixed phase as the colour pass. This must match exactly so the
+    // cast shadow never lags the visible canopy.
+    let planet_relative = base_world.xyz - vegetation.planet_center;
+    let body_position = rotate_by_quat(vegetation.inertial_to_body, planet_relative);
     let phase = vegetation.time_s * vegetation.sway_frequency
         + dot(body_position, vegetation.wind_direction) * vegetation.wind_spatial_frequency;
     // Quadratic bend keeps the base planted and lets the canopy travel. This must

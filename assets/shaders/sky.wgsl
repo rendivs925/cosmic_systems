@@ -20,8 +20,16 @@
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> sky: SkyParams;
 
+// The integral is smooth and dominated by the low-order Rayleigh/Mie terms, so
+// a mobile view can use fewer samples without a visible band. The desktop path
+// keeps the denser march. `SkyMaterial::specialize` sets `SKY_MOBILE`.
+#ifdef SKY_MOBILE
+const VIEW_SAMPLES: u32 = 10u;
+const SUN_SAMPLES: u32 = 5u;
+#else
 const VIEW_SAMPLES: u32 = 16u;
 const SUN_SAMPLES: u32 = 8u;
+#endif
 
 @fragment
 fn fragment(in: VertexOutput) -> FragmentOutput {

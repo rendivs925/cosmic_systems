@@ -13,7 +13,7 @@ use crate::domain::services::simulation_run::{
 };
 use crate::domain::services::simulation_time::{SimulationTime, DEFAULT_FIXED_TIMESTEP_S};
 #[cfg(feature = "dem")]
-use crate::domain::services::terrain_source::DEFAULT_EARTH_DEM_PATH;
+use crate::domain::services::terrain_source::resolved_earth_dem;
 use crate::domain::value_objects::launch_site_coordinates::PredefinedLaunchSite;
 use crate::domain::value_objects::recovery_deck::RecoveryDeckCoordinates;
 use crate::infrastructure::bevy_adapters::entity_components::{
@@ -39,8 +39,13 @@ use sha2::{Digest, Sha256};
 
 #[cfg(feature = "dem")]
 fn terrain_source_identity() -> Result<String, String> {
-    let terrain_bytes = std::fs::read(DEFAULT_EARTH_DEM_PATH)
-        .map_err(|error| format!("cannot read terrain input {DEFAULT_EARTH_DEM_PATH}: {error}"))?;
+    let selection = resolved_earth_dem();
+    let terrain_bytes = std::fs::read(&selection.path).map_err(|error| {
+        format!(
+            "cannot read terrain input {}: {error}",
+            selection.path.display()
+        )
+    })?;
     Ok(format!(
         "earth-csdem-sha256:{:x}",
         Sha256::digest(terrain_bytes)

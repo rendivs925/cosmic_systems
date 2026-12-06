@@ -38,6 +38,9 @@ use crate::infrastructure::bevy_adapters::rocket::components::{
     PrimaryVehicle, RocketPhysicsState, RocketPlanetBinding,
 };
 use crate::infrastructure::bevy_adapters::rocket::planet::update_rocket_clouds;
+use crate::infrastructure::bevy_adapters::rocket::presentation::{
+    resolve_presentation_rotation, PresentationBodyRotation,
+};
 use crate::infrastructure::bevy_adapters::rocket::sky::update_rocket_sky;
 use crate::infrastructure::bevy_adapters::terrain::diagnostics::{
     TerrainDiagnosticMode, TerrainDiagnosticsPlugin,
@@ -83,6 +86,9 @@ const TERRAIN_PREPASS_SHADER: &str = "shaders/terrain_prepass.wgsl";
 /// completed terrain batch from stalling camera and HUD presentation. The cap is
 /// high enough to keep pace with the eight-bake generation budget; a larger
 /// backlog would otherwise leave generated patches invisible for seconds.
+#[cfg(target_os = "android")]
+const MAX_PATCH_UPLOADS_PER_FRAME: usize = 3;
+#[cfg(not(target_os = "android"))]
 const MAX_PATCH_UPLOADS_PER_FRAME: usize = 6;
 /// Ready messages are coalesced and publication backfill makes a rejected entry
 /// retryable, so this cap bounds memory without dropping visible terrain forever.
@@ -159,6 +165,13 @@ pub(crate) struct TerrainSurfaceExtension {
     morph_start_m: f32,
     #[uniform(104)]
     morph_end_m: f32,
+    /// Current camera-relative centre of the patch's mesh. The vertex stage
+    /// evaluates the LOD morph from the distance to this one point rather than
+    /// from each vertex's own distance, so the patch stays rigid and only
+    /// changes level as a whole. Per-vertex distances deformed the surface
+    /// continuously as the camera moved, which read as ground swimming.
+    #[uniform(104)]
+    patch_center: Vec3,
     /// Shared triplanar micro-detail texture (normal/albedo/roughness).
     #[texture(109)]
     #[sampler(110)]
@@ -437,6 +450,7 @@ pub(crate) fn build_terrain_material(
     imagery_blend: ImageryBlend,
     morph_start_m: f32,
     morph_end_m: f32,
+    patch_center: Vec3,
     detail_texture: Handle<Image>,
     detail_scale: f32,
     terrain_occlusion: Handle<Image>,
@@ -476,6 +490,7 @@ pub(crate) fn build_terrain_material(
             imagery_feather_deg: imagery_blend.feather_deg,
             morph_start_m,
             morph_end_m,
+            patch_center,
             detail_texture,
             detail_scale,
             terrain_occlusion,
@@ -595,6 +610,9 @@ pub struct TerrainPatchRenderState {
     /// View-distance morph band for this patch, passed through on material rebuild.
     pub(crate) morph_start_m: f32,
     pub(crate) morph_end_m: f32,
+    /// Body-fixed centre of the rendered mesh, used to update the rigid
+    /// per-patch morph distance when the body rotates or the origin rebases.
+    pub(crate) mesh_center_body_fixed: DVec3,
     /// Shared micro-detail inputs, passed through on material rebuild.
     pub(crate) detail_texture: Handle<Image>,
     pub(crate) detail_scale: f32,
@@ -835,6 +853,7 @@ pub struct TerrainOcclusionConfig {
     /// Body-fixed Sun-direction change (radians) that refreshes visible patches.
     pub refresh_tolerance_rad: f64,
     /// Maximum resident patches refreshed against a new Sun direction per frame.
+    /// Zero leaves every patch on the Sun direction it was baked with.
     pub max_refreshes_per_frame: u32,
     /// Bounded occlusion terms combined per rendered fragment (self-shadow and
     /// sky occlusion). Kept explicit so the per-fragment budget is visible in
@@ -857,10 +876,26 @@ impl Default for TerrainOcclusionConfig {
             // far terrain beyond the 20 km directional-shadow cascade range,
             // which is dominated by coarse patches.
             min_patch_level: 0,
-            self_shadow_strength: 1.0,
+            // 0.6 leaves 40 % of the direct beam in a terrain shadow. The
+            // previous 1.0 removed the whole beam, and rocket sky fill is only
+            // ~2.5 % of direct, so shadowed ground rendered almost black. That
+            // is why a coarse baked shadow read as a dark blotch rather than
+            // landscape shading. A partial direct term keeps the cast shadow
+            // readable without crushing it.
+            self_shadow_strength: 0.6,
             sky_occlusion_strength: 0.7,
             refresh_tolerance_rad: 0.02,
-            max_refreshes_per_frame: 2,
+            // A patch bakes once against the Sun at spawn. Refresh is disabled
+            // deliberately: as the planet rotates, the body-fixed Sun changes
+            // and the old refresh path re-baked only `max_refreshes_per_frame`
+            // visible patches per frame. With hundreds of patches that is a
+            // dark edge sweeping across the ground for seconds, detached from
+            // any local object — the "moving shadow" artefact. A re-spawned
+            // patch bakes with the current Sun, and within a flight the Sun
+            // moves a fraction of a degree, so the static bake is both stable
+            // and accurate. Long time-warp coasts trade freshness for a
+            // shadow that cannot crawl.
+            max_refreshes_per_frame: 0,
             samples_per_fragment: 2,
         }
     }
@@ -898,6 +933,7 @@ pub struct TerrainRenderPlugin;
 impl Plugin for TerrainRenderPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RenderOrigin>()
+            .init_resource::<PresentationBodyRotation>()
             .init_resource::<TerrainRenderConfig>()
             .init_resource::<super::cutouts::TerrainMeshCutouts>()
             .init_resource::<VolumetricGeologySettings>()
@@ -931,8 +967,15 @@ impl Plugin for TerrainRenderPlugin {
                 (
                     recenter_render_origin.before(stream_terrain_patches),
                     // Vegetation reads the wind the cloud deck applied this
-                    // frame, so foliage and clouds cannot disagree.
-                    update_vegetation_material.after(update_rocket_clouds),
+                    // frame, so foliage and clouds cannot disagree. It must
+                    // also use the same render origin and body rotation as the
+                    // patch transform that placed the foliage: a one-frame
+                    // mismatch would re-introduce the rotation-driven phase
+                    // drift the body-fixed phase is meant to cancel.
+                    update_vegetation_material
+                        .after(update_rocket_clouds)
+                        .after(recenter_render_origin)
+                        .after(update_patch_transforms),
                     update_terrain_material_origin.after(recenter_render_origin),
                     update_terrain_cloud_shadow.after(update_rocket_clouds),
                     update_water_material
@@ -954,11 +997,17 @@ impl Plugin for TerrainRenderPlugin {
             .add_systems(
                 Update,
                 (
+                    // Hiding/revealing runs before the transform pass so a
+                    // patch that becomes visible in this frame is placed with
+                    // the current body pose and render origin. The reverse
+                    // order left a revealed cached patch at its old transform
+                    // for one frame, which reads as the ground jumping under
+                    // the vehicle during a LOD handoff.
+                    hide_cached_patch_mesh_system,
                     update_patch_transforms,
                     reveal_cached_patch_mesh_system,
                     spawn_patch_mesh_system,
                     refresh_terrain_occlusion,
-                    hide_cached_patch_mesh_system,
                     despawn_patch_mesh_system,
                     finish_terrain_performance_frame,
                 )
@@ -972,6 +1021,8 @@ impl Plugin for TerrainRenderPlugin {
                     .after(spawn_patch_mesh_system)
                     .after(stream_terrain_imagery),
             );
+        #[cfg(target_os = "android")]
+        app.add_systems(Update, log_render_child_census);
     }
 }
 
@@ -1152,16 +1203,43 @@ fn update_water_material(
 /// climatology sample, published by `update_rocket_clouds`. The amplitude and
 /// the oscillation rate use the measured surface speed: foliage feels the wind
 /// at the ground, while the deck is advected by the mid-tropospheric wind.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The system resolves the active terrain body's presentation rotation from the streaming, ephemeris, and planet state it already owns."
+)]
 fn update_vegetation_material(
     time: Res<Time>,
     render_origin: Res<RenderOrigin>,
     wind: Res<PresentationWind>,
+    streaming: Option<Res<TerrainStreamingResource>>,
+    ephemeris_snapshot: Option<Res<EphemerisSnapshot>>,
+    presentation: Option<Res<PresentationBodyRotation>>,
+    planet_query: Query<&PlanetComponent>,
     mut vegetation_materials: ResMut<Assets<VegetationMaterial>>,
 ) {
     let elapsed_s = presentation_clock::presentation_time_s(time.elapsed_secs());
     let planet_center = (-render_origin.origin).as_vec3();
     let strength = sway_strength_for_surface_wind(wind.surface_speed_mps);
     let frequency = sway_frequency_for_surface_wind(wind.surface_speed_mps);
+    // The vegetation shader applies the wind phase in the body-fixed frame, so
+    // it needs the same body pose the terrain patches use for this frame. Before
+    // this was supplied the shader rotated the planet-relative position itself;
+    // without the rotation, Earth's spin advanced the phase at several hertz.
+    let inertial_to_body = streaming
+        .as_ref()
+        .and_then(|streaming| streaming.active_planet())
+        .and_then(|entity| planet_query.get(entity).ok())
+        .and_then(|planet| {
+            ephemeris_snapshot.as_ref().and_then(|snapshot| {
+                snapshot.orientation_for_catalog_body(&planet.domain_planet.name)
+            })
+        })
+        .map(|orientation| {
+            let body_to_inertial =
+                resolve_presentation_rotation(presentation.as_deref(), orientation);
+            Vec4::from_array(body_to_inertial.inverse().as_quat().to_array())
+        })
+        .unwrap_or(Vec4::W);
     for (_, material) in vegetation_materials.iter_mut() {
         let params = &mut material.extension.params;
         // Writing through `AssetMut` marks the asset modified and forces a
@@ -1170,6 +1248,7 @@ fn update_vegetation_material(
         // counts this: a stationary frame must create and re-extract nothing.
         if params.time_s == elapsed_s
             && params.planet_center == planet_center
+            && params.inertial_to_body == inertial_to_body
             && params.wind_direction == wind.direction_body_fixed
             && params.wind_strength == strength
             && params.sway_frequency == frequency
@@ -1178,6 +1257,7 @@ fn update_vegetation_material(
         }
         params.time_s = elapsed_s;
         params.planet_center = planet_center;
+        params.inertial_to_body = inertial_to_body;
         params.wind_direction = wind.direction_body_fixed;
         params.wind_strength = strength;
         params.sway_frequency = frequency;
@@ -1217,6 +1297,7 @@ struct TerrainMaterialFrame {
 /// stationary 1x scene does not re-upload every material each frame.
 fn update_terrain_material_origin(
     ephemeris_snapshot: Res<EphemerisSnapshot>,
+    presentation: Option<Res<PresentationBodyRotation>>,
     render_origin: Res<RenderOrigin>,
     rocket_query: Query<&RocketPlanetBinding, PrimaryVehicle>,
     planet_query: Query<&PlanetComponent>,
@@ -1237,7 +1318,7 @@ fn update_terrain_material_origin(
     else {
         return;
     };
-    let body_to_inertial = body_fixed_to_planet_inertial_rotation(orientation);
+    let body_to_inertial = resolve_presentation_rotation(presentation.as_deref(), orientation);
     let value = TerrainMaterialFrameValue {
         planet_center: (-render_origin.origin).as_vec3(),
         inertial_to_body: Vec4::from_array(body_to_inertial.inverse().as_quat().to_array()),
@@ -1346,9 +1427,21 @@ fn bind_cloud_noise_to_ground_materials(
 /// direct-sun term of the ground shading and never touches height, collision,
 /// altitude, or any simulation state.
 fn update_terrain_cloud_shadow(
+    time: Res<Time>,
     cloud: Res<CloudShadow>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
+    mut last_update_s: Local<f32>,
 ) {
+    // The shadow field advances with the wind, which moves a shadow edge by a
+    // few metres per frame. Re-extracting every material at 60 Hz is bandwidth
+    // for motion the eye cannot resolve; ten hertz keeps the edge smooth while
+    // removing five sixths of the uploads. A newly spawned material already
+    // carries the current field from spawn, so it is never stale.
+    let now_s = time.elapsed_secs();
+    if now_s - *last_update_s < 0.1 {
+        return;
+    }
+    *last_update_s = now_s;
     for (_, material) in materials.iter_mut() {
         if material.extension.cloud != *cloud {
             material.extension.cloud = *cloud;
@@ -1442,6 +1535,10 @@ struct TerrainSpawnInputs<'w> {
     /// Developer diagnostic mode. Copied into every material so switching a
     /// view never rebuilds geometry, images or cached patches.
     diagnostics: Res<'w, TerrainDiagnosticMode>,
+    /// Presentation epoch shared with the vehicle, terrain and clouds.
+    presentation: Option<Res<'w, PresentationBodyRotation>>,
+    ephemeris: Res<'w, EphemerisSnapshot>,
+    render_origin: Res<'w, RenderOrigin>,
 }
 
 #[expect(
@@ -1458,8 +1555,6 @@ fn spawn_patch_mesh_system(
     mut streaming: ResMut<TerrainStreamingResource>,
     asset_server: Res<AssetServer>,
     imagery: Res<TerrainImageryResource>,
-    render_origin: Res<RenderOrigin>,
-    ephemeris_snapshot: Res<EphemerisSnapshot>,
     planet_query: Query<(&PlanetComponent, Option<&PlanetTerrain>)>,
     water_quality: Res<WaterQualityConfig>,
     performance_config: Res<PerformanceMetricsConfig>,
@@ -1474,6 +1569,9 @@ fn spawn_patch_mesh_system(
         cloud_noise,
         cloud_shadow,
         diagnostics,
+        presentation,
+        ephemeris: ephemeris_snapshot,
+        render_origin,
     } = assets;
     let instrumentation_enabled = performance_config.instrumentation_enabled();
     let occlusion_config = render_assets.occlusion.clone();
@@ -1527,7 +1625,7 @@ fn spawn_patch_mesh_system(
         // geometry into the rocket-local flight frame so f32 mesh vertices stay
         // small near the camera (avoids precision loss at ~6371 km magnitudes
         // that degrades the sphere into a flat plane with broken triangles).
-        let body_to_inertial = body_fixed_to_planet_inertial_rotation(orientation);
+        let body_to_inertial = resolve_presentation_rotation(presentation.as_deref(), orientation);
         // Module 3 rock shell, when volumetric geology produced one for this
         // patch. Built here so it borrows the same body-fixed frame as the
         // heightmap mesh; it is spawned as a child below.
@@ -1675,6 +1773,23 @@ fn spawn_patch_mesh_system(
             input_flags,
             datum_radius_m,
         );
+        // Rigid patch centre for the LOD morph. Averaging the generated vertices
+        // keeps the morph distance correct for a patch whose relief shifts its
+        // centre away from the datum sphere; the per-frame transform then moves
+        // this single point with the body and render origin.
+        let mesh_center_body_fixed = if geometry.positions.is_empty() {
+            patch.center_direction() * f64::from(planet.domain_planet.radius_km) * 1_000.0
+        } else {
+            let sum = geometry
+                .positions
+                .iter()
+                .fold(DVec3::ZERO, |sum, position| {
+                    sum + DVec3::from_array(*position)
+                });
+            sum / geometry.positions.len() as f64
+        };
+        let patch_center =
+            (body_to_inertial * mesh_center_body_fixed - render_origin.origin).as_vec3();
         let material_handle = materials.add(build_terrain_material(
             base_material.clone(),
             local_albedo.clone(),
@@ -1685,6 +1800,7 @@ fn spawn_patch_mesh_system(
             imagery_blend,
             morph_start_m,
             morph_end_m,
+            patch_center,
             detail_texture.clone(),
             TERRAIN_DETAIL_SCALE,
             occlusion_texture.clone(),
@@ -1750,22 +1866,38 @@ fn spawn_patch_mesh_system(
         );
         // Ocean water over a baked patch gets its own material so the patch's
         // terrain occlusion map can shade the sea beyond the shadow cascades.
-        let water_material_handle = (water_mesh_handle.is_some() && occlusion_owned).then(|| {
-            let params = WaterParams {
-                wave_components: water_quality.wave_components_f32(),
-                foam_coverage: water_quality.foam_coverage,
-                ..WaterParams::default()
-            };
-            water_materials.add(WaterMaterial {
-                base: water_base_material(water_quality.refraction),
-                extension: WaterExtension::new(
-                    params,
-                    occlusion_texture.clone(),
-                    &cloud_noise,
-                    *cloud_shadow,
-                ),
-            })
-        });
+        // Mobile: share the water material only in the far field. Per-patch
+        // water materials carry the baked landscape-occlusion map that gives
+        // coastal shallows and shore transitions their shape; removing that
+        // near the camera reads as a flat blue sheet. Beyond 30 km the state
+        // switch is worth more than the detail.
+        #[cfg(target_os = "android")]
+        let use_shared_water_material = {
+            let planet_radius_m = f64::from(planet.domain_planet.radius_km) * 1_000.0;
+            let patch_center_m = body_to_inertial * (patch.center_direction() * planet_radius_m);
+            (patch_center_m - render_origin.origin).length() > 30_000.0
+        };
+        #[cfg(not(target_os = "android"))]
+        let use_shared_water_material = false;
+        let water_material_handle = (water_mesh_handle.is_some()
+            && occlusion_owned
+            && !use_shared_water_material)
+            .then(|| {
+                let params = WaterParams {
+                    wave_components: water_quality.wave_components_f32(),
+                    foam_coverage: water_quality.foam_coverage,
+                    ..WaterParams::default()
+                };
+                water_materials.add(WaterMaterial {
+                    base: water_base_material(water_quality.refraction),
+                    extension: WaterExtension::new(
+                        params,
+                        occlusion_texture.clone(),
+                        &cloud_noise,
+                        *cloud_shadow,
+                    ),
+                })
+            });
 
         // Geometry is already in the rocket-local flight frame; the entity sits
         // at the origin (the rocket's render position).
@@ -1850,6 +1982,7 @@ fn spawn_patch_mesh_system(
                     imagery_blend,
                     morph_start_m,
                     morph_end_m,
+                    mesh_center_body_fixed,
                     detail_texture,
                     detail_scale: TERRAIN_DETAIL_SCALE,
                     local_surface_handles,
@@ -1891,7 +2024,7 @@ fn spawn_patch_mesh_system(
                 // onto water. The depth pass runs the wind-matched, alpha-tested
                 // vegetation prepass shader, so shadows track the swaying canopy
                 // and leaf cards discard their transparent texels.
-                parent.spawn((
+                let mut vegetation = parent.spawn((
                     Mesh3d(vegetation_mesh_handle),
                     MeshMaterial3d(vegetation_material),
                     Transform::from_translation(
@@ -1906,6 +2039,12 @@ fn spawn_patch_mesh_system(
                         patch.face, patch.level, patch.tile_x, patch.tile_y
                     )),
                 ));
+                // The vegetation shadow cascade is a second full alpha-tested
+                // pass over every close patch. The phone scene is already
+                // terrain-draw bound; keep the canopy receiver but drop its
+                // caster pass on Android.
+                #[cfg(target_os = "android")]
+                vegetation.insert(NotShadowCaster);
             });
         }
 
@@ -2117,10 +2256,12 @@ fn reveal_cached_patch_mesh_system(
     mut pending_hides: ResMut<PendingTerrainPatchHides>,
     streaming: Res<TerrainStreamingResource>,
     ephemeris_snapshot: Res<EphemerisSnapshot>,
+    presentation: Option<Res<PresentationBodyRotation>>,
     render_origin: Res<RenderOrigin>,
     planet_query: Query<&PlanetComponent>,
     mut render_index: ResMut<TerrainPatchRenderIndex>,
     mut render_query: Query<(&TerrainPatchRenderState, &mut Transform, &mut Visibility)>,
+    mut materials: Option<ResMut<Assets<TerrainMaterial>>>,
 ) {
     for event in events.read() {
         let key = TerrainPatchRenderKey::from(event);
@@ -2146,12 +2287,22 @@ fn reveal_cached_patch_mesh_system(
                 else {
                     continue;
                 };
+                let body_to_inertial =
+                    resolve_presentation_rotation(presentation.as_deref(), orientation);
                 update_patch_transform(
                     &mut transform,
                     state,
-                    body_fixed_to_planet_inertial_rotation(orientation),
+                    body_to_inertial,
                     render_origin.origin,
                 );
+                if let Some(materials) = materials.as_mut() {
+                    if let Some(material) = materials.get_mut(&state.material_handle) {
+                        material.extension.patch_center = (body_to_inertial
+                            * state.mesh_center_body_fixed
+                            - render_origin.origin)
+                            .as_vec3();
+                    }
+                }
             }
             *visibility = if departing_ancestor {
                 Visibility::Hidden
@@ -2266,6 +2417,42 @@ fn reveal_published_descendants(
             }
         }
     }
+}
+
+/// Android-only render census. The startup `terrain:` line reports streaming
+/// state, but not how many child draws each patch contributes. This cadence-
+/// limited line separates terrain from water/vegetation/rock children when the
+/// device frame is terrain-bound.
+#[cfg(target_os = "android")]
+fn log_render_child_census(
+    time: Res<Time>,
+    patches: Query<(&Children, &Visibility), With<TerrainPatchRenderState>>,
+    water: Query<&Visibility, With<MeshMaterial3d<WaterMaterial>>>,
+    terrain_materials: Res<Assets<TerrainMaterial>>,
+    water_materials: Res<Assets<WaterMaterial>>,
+    mut last_s: Local<f32>,
+) {
+    let now = time.elapsed_secs();
+    if now - *last_s < 5.0 {
+        return;
+    }
+    *last_s = now;
+    let patch_count = patches.iter().count();
+    let visible_patches = patches
+        .iter()
+        .filter(|(_, visibility)| **visibility != Visibility::Hidden)
+        .count();
+    let child_count: usize = patches.iter().map(|(children, _)| children.len()).sum();
+    let visible_water = water
+        .iter()
+        .filter(|visibility| **visibility != Visibility::Hidden)
+        .count();
+    let water_count = water.iter().count();
+    crate::android::diagnostics::log(&format!(
+        "terrain_render: patches={patch_count} visible_patches={visible_patches} children={child_count} water={water_count} water_visible={visible_water} terrain_materials={} water_materials={}",
+        terrain_materials.len(),
+        water_materials.len(),
+    ));
 }
 
 /// System that despawns mesh entities when a terrain patch is evicted.
@@ -2626,9 +2813,11 @@ pub fn recenter_render_origin(
 /// writes for geometry that is not currently rendered.
 fn update_patch_transforms(
     ephemeris_snapshot: Res<EphemerisSnapshot>,
+    presentation: Option<Res<PresentationBodyRotation>>,
     render_origin: Res<RenderOrigin>,
     planet_query: Query<&PlanetComponent>,
     mut patch_query: Query<(&TerrainPatchRenderState, &mut Transform, &Visibility)>,
+    mut materials: Option<ResMut<Assets<TerrainMaterial>>>,
 ) {
     // Every visible patch belongs to the active planet, so resolve the body
     // rotation once and reuse it instead of rebuilding the same quaternion for
@@ -2649,7 +2838,7 @@ fn update_patch_transforms(
                 else {
                     continue;
                 };
-                let rotation = body_fixed_to_planet_inertial_rotation(orientation);
+                let rotation = resolve_presentation_rotation(presentation.as_deref(), orientation);
                 cached = Some((state.planet_entity, rotation));
                 rotation
             }
@@ -2660,6 +2849,19 @@ fn update_patch_transforms(
             body_to_inertial,
             render_origin.origin,
         );
+        // The vertex stage measures the LOD morph from this one camera-relative
+        // point, so the patch stays rigid while the camera moves and only its
+        // whole level changes. Updating the material here keeps the centre in
+        // the same frame as the transform it was just derived from.
+        let patch_center =
+            (body_to_inertial * state.mesh_center_body_fixed - render_origin.origin).as_vec3();
+        if let Some(materials) = materials.as_mut() {
+            if let Some(material) = materials.get_mut(&state.material_handle) {
+                if material.extension.patch_center != patch_center {
+                    material.extension.patch_center = patch_center;
+                }
+            }
+        }
     }
 }
 
@@ -3693,6 +3895,7 @@ mod tests {
             ImageryBlend::default(),
             0.0,
             1.0,
+            Vec3::ZERO,
             Handle::default(),
             1.0,
             Handle::default(),
@@ -4039,6 +4242,9 @@ mod tests {
             assert!(shader.contains("vertex.color.r * morph_factor"));
             assert!(shader.contains("morph_start_m"));
             assert!(shader.contains("morph_end_m"));
+            // The morph distance must come from one patch centre, not each
+            // vertex's own distance, or the surface deforms as the camera moves.
+            assert!(shader.contains("patch_center"));
         }
         assert!(prepass.contains("@binding(104) var<uniform> terrain_morph"));
         assert!(prepass.contains("prepass_io::{Vertex, VertexOutput}"));
@@ -4278,6 +4484,36 @@ mod tests {
         assert!(mesh.attribute(Mesh::ATTRIBUTE_UV_0).is_some());
         assert!(mesh.attribute(Mesh::ATTRIBUTE_UV_1).is_some());
         assert!(mesh.attribute(Mesh::ATTRIBUTE_COLOR).is_some());
+    }
+
+    /// The launch structure and a terrain patch are two independent entities.
+    /// They must land at the same render-space point for the same body-fixed
+    /// anchor after the body rotates and the render origin rebases, or the pad
+    /// visibly slides across the ground during prelaunch. This pins the shared
+    /// arithmetic: the patch is baked at spawn, the pad is re-evaluated from the
+    /// current body pose, and both must agree to f64 tolerance.
+    #[test]
+    fn launch_pad_and_baked_terrain_share_one_presentation_pose() {
+        let body_point = DVec3::new(4_000_000.0, 2_000_000.0, 4_500_000.0);
+        let body_to_inertial_at_spawn = DQuat::from_rotation_z(0.2) * DQuat::from_rotation_x(0.1);
+        let render_origin_at_spawn = DVec3::new(3_999_000.0, 1_999_000.0, 4_499_000.0);
+        let body_to_inertial = DQuat::from_rotation_z(0.200_03) * DQuat::from_rotation_x(0.100_01);
+        let render_origin = render_origin_at_spawn + DVec3::new(120.0, -35.0, 80.0);
+
+        let (rotation, translation) = patch_transform_components(
+            body_to_inertial_at_spawn,
+            render_origin_at_spawn,
+            body_to_inertial,
+            render_origin,
+        );
+        let baked_vertex = body_to_inertial_at_spawn * body_point - render_origin_at_spawn;
+        let terrain_world = rotation * baked_vertex + translation;
+        let pad_world = body_to_inertial * body_point - render_origin;
+
+        assert!(
+            (terrain_world - pad_world).length() < 1e-6,
+            "launch pad {pad_world:?} and terrain {terrain_world:?} diverged"
+        );
     }
 
     #[test]
@@ -4550,6 +4786,7 @@ mod tests {
             imagery_blend: ImageryBlend::default(),
             morph_start_m: 0.0,
             morph_end_m: 0.0,
+            mesh_center_body_fixed: DVec3::ZERO,
             detail_texture: Handle::default(),
             detail_scale: 0.0,
             local_surface_handles: None,
@@ -4886,6 +5123,25 @@ mod tests {
             sky_samples: 2,
             ..Default::default()
         }
+    }
+
+    /// The default landscape shadow must not be a beam-killing, Sun-chasing
+    /// overlay. `1.0` direct strength plus a 2.5 % sky fill rendered shadowed
+    /// ground almost black, and re-baking two patches per frame swept a dark
+    /// edge across the terrain as the planet rotated. A static, partial bake is
+    /// the production policy.
+    #[test]
+    fn default_landscape_shadow_is_static_and_filled() {
+        let config = TerrainOcclusionConfig::default();
+        assert_eq!(
+            config.max_refreshes_per_frame, 0,
+            "terrain self-shadow must not re-bake patch-by-patch as the Sun rotates"
+        );
+        assert!(
+            (0.4..=0.65).contains(&config.self_shadow_strength),
+            "landscape shadow must keep direct sun while remaining visible: {}",
+            config.self_shadow_strength
+        );
     }
 
     fn terrain_position_in_render_frame(
@@ -5264,6 +5520,7 @@ mod tests {
                     imagery_blend: ImageryBlend::default(),
                     morph_start_m: 0.0,
                     morph_end_m: 0.0,
+                    mesh_center_body_fixed: DVec3::ZERO,
                     detail_texture: Handle::default(),
                     detail_scale: 0.0,
                     local_surface_handles: None,
@@ -5311,6 +5568,7 @@ mod tests {
                     imagery_blend: ImageryBlend::default(),
                     morph_start_m: 0.0,
                     morph_end_m: 0.0,
+                    mesh_center_body_fixed: DVec3::ZERO,
                     detail_texture: Handle::default(),
                     detail_scale: 0.0,
                     local_surface_handles: None,
@@ -5703,6 +5961,7 @@ mod tests {
             imagery_blend: ImageryBlend::default(),
             morph_start_m: 0.0,
             morph_end_m: 0.0,
+            mesh_center_body_fixed: DVec3::ZERO,
             detail_texture: Handle::default(),
             detail_scale: 0.0,
             local_surface_handles: None,

@@ -17,7 +17,6 @@ use crate::domain::services::ephemeris::NaifBodyId;
 use crate::domain::services::physics::calculate_planet_position_f64;
 use crate::domain::services::physics_orbital::MOON_ORBIT_SCALE;
 use crate::domain::services::planet_factory::PlanetFactory;
-use crate::domain::services::reference_frames::body_fixed_to_planet_inertial_rotation;
 use crate::domain::services::simulation_time::SimulationTime;
 use crate::domain::services::terrain_source::ElevationBounds;
 use crate::domain::value_objects::atmospheric_optics::AtmosphericOptics;
@@ -26,6 +25,7 @@ use crate::domain::value_objects::solar_system_params::SolarSystemParameters;
 use crate::infrastructure::bevy_adapters::climate::{MeasuredClimate, PresentationWind};
 use crate::infrastructure::bevy_adapters::entity_components::*;
 use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
+use crate::infrastructure::bevy_adapters::performance_components::PerformanceStats;
 use crate::infrastructure::bevy_adapters::physical_scale::PhysicalScale;
 use crate::infrastructure::bevy_adapters::planet_appearance::color_for_body;
 use crate::infrastructure::bevy_adapters::rendering::cloud_assets::CloudNoiseAssets;
@@ -36,6 +36,9 @@ use crate::infrastructure::bevy_adapters::rendering::materials::{
 use crate::infrastructure::bevy_adapters::rendering::meshes::create_flight_globe_mesh;
 use crate::infrastructure::bevy_adapters::rendering::textures::{
     get_cloud_layer_config, get_planet_textures, load_texture,
+};
+use crate::infrastructure::bevy_adapters::rocket::presentation::{
+    resolve_presentation_rotation, PresentationBodyRotation,
 };
 use crate::infrastructure::bevy_adapters::terrain::render::{RenderOrigin, TerrainRenderConfig};
 // The far-field planet and cloud shells enclose the flight camera. If they cast
@@ -68,6 +71,119 @@ const CLOUD_DOME_FAR_FRACTION: f32 = 0.9;
 #[derive(Component, Debug, Clone)]
 pub struct RocketBoundPlanetSurface {
     body: CelestialBodyId,
+}
+
+/// Transparent cloud-layer order, latched with a hysteresis band so the
+/// depth-bias/draw-order decision cannot flip every frame around the cirrus
+/// base altitude. A flip changes the material depth bias and can force a
+/// pipeline re-specialization, which reads as a cloud stutter.
+#[derive(Resource, Default)]
+pub struct CloudLayerOrdering {
+    cirrus_first: Option<bool>,
+}
+
+/// Hysteresis half-band around the cirrus base for the layer-order latch.
+pub const CLOUD_ORDER_HYSTERESIS_M: f32 = 750.0;
+
+/// Adaptive cloud sample budget.
+///
+/// The deck is the single largest fragment cost in flight. Rather than cutting
+/// quality on every device, this scales the primary and sun march from the
+/// measured frame rate, with a two-second reaction time and a five-percent
+/// upward step so it cannot oscillate around a threshold. Density, extinction
+/// and lighting are unchanged; only sample density follows the device.
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct CloudQuality {
+    pub step_scale: f32,
+    low_s: f32,
+    high_s: f32,
+}
+
+impl Default for CloudQuality {
+    fn default() -> Self {
+        Self {
+            step_scale: 1.0,
+            low_s: 0.0,
+            high_s: 0.0,
+        }
+    }
+}
+
+/// Adjust the cloud step scale from the shared smoothed frame rate.
+pub fn update_cloud_quality(
+    time: Res<Time>,
+    performance: Res<PerformanceStats>,
+    mut quality: ResMut<CloudQuality>,
+) {
+    let fps = performance.fps_smoothed;
+    if !fps.is_finite() || fps <= 0.0 {
+        return;
+    }
+    let dt = time.delta_secs().min(0.5);
+    if fps < 24.0 {
+        quality.low_s += dt;
+        quality.high_s = 0.0;
+    } else if fps > 45.0 {
+        quality.high_s += dt;
+        quality.low_s = 0.0;
+    } else {
+        quality.low_s = 0.0;
+        quality.high_s = 0.0;
+    }
+    let previous = quality.step_scale;
+    if quality.low_s >= 2.0 {
+        quality.low_s = 0.0;
+        quality.step_scale = (quality.step_scale - 0.1).max(0.5);
+    }
+    if quality.high_s >= 3.0 {
+        quality.high_s = 0.0;
+        quality.step_scale = (quality.step_scale + 0.05).min(1.0);
+    }
+    if quality.step_scale != previous {
+        bevy::log::info!(
+            target: "clouds",
+            scale = quality.step_scale,
+            fps,
+            "cloud step budget adapted to measured frame rate"
+        );
+        // Bevy's `info!` goes to logcat, which the Termux host cannot read.
+        // Mirror the one line the device run needs into the startup log.
+        #[cfg(target_os = "android")]
+        crate::android::diagnostics::log(&format!(
+            "clouds: scale={:.2} fps={:.1}",
+            quality.step_scale, fps
+        ));
+    }
+}
+
+/// Base primary/sun march for a layer before adaptive scaling.
+fn cloud_step_budget(layer: RocketCloudLayer) -> (f32, f32) {
+    match layer {
+        #[cfg(target_os = "android")]
+        RocketCloudLayer::Low => (24.0, 3.0),
+        #[cfg(not(target_os = "android"))]
+        RocketCloudLayer::Low => (
+            96.0,
+            crate::infrastructure::bevy_adapters::rendering::materials::MAX_CLOUD_LIGHT_STEPS,
+        ),
+        RocketCloudLayer::Cirrus => (CIRRUS_PRIMARY_STEPS, CIRRUS_LIGHT_STEPS),
+    }
+}
+
+/// Whether the cirrus veil is farther from the camera than the water deck.
+/// `None` seeds the state from the current altitude; subsequent calls only
+/// change inside the hysteresis band.
+pub fn cirrus_draws_first(
+    previous: Option<bool>,
+    camera_radius_m: f32,
+    cirrus_base_radius_m: f32,
+) -> bool {
+    let threshold = cirrus_base_radius_m;
+    match previous {
+        Some(true) => camera_radius_m < threshold + CLOUD_ORDER_HYSTERESIS_M,
+        Some(false) => camera_radius_m < threshold - CLOUD_ORDER_HYSTERESIS_M,
+        None => camera_radius_m < threshold,
+    }
 }
 
 /// Marks the Rocket-mode geographic cloud deck. Observer air density must not
@@ -326,6 +442,23 @@ fn low_cloud_params(surface_radius_m: f32, body: &str) -> CloudParams {
     params
 }
 
+/// Mobile cirrus budget. The water-deck step cap alone was not enough: the
+/// cirrus veil still used its desktop 40 x 3 march, so the phone paid for two
+/// near-equal full-screen ray marches. A thin ice veil converges with far
+/// fewer samples; 12 x 2 keeps it visible without doubling the cloud cost.
+#[cfg(target_os = "android")]
+const CIRRUS_PRIMARY_STEPS: f32 = 16.0;
+#[cfg(not(target_os = "android"))]
+const CIRRUS_PRIMARY_STEPS: f32 = 40.0;
+#[cfg(target_os = "android")]
+const CIRRUS_LIGHT_STEPS: f32 = 3.0;
+#[cfg(not(target_os = "android"))]
+const CIRRUS_LIGHT_STEPS: f32 = 3.0;
+#[cfg(target_os = "android")]
+const CIRRUS_SCATTER_OCTAVES: f32 = 2.0;
+#[cfg(not(target_os = "android"))]
+const CIRRUS_SCATTER_OCTAVES: f32 = 2.0;
+
 /// Parameters for the thin high cirrus veil. Ice cloud is much less dense and
 /// optically thinner than the water deck, forms in a shallow layer, and is
 /// advected by the upper-tropospheric wind rather than the surface wind.
@@ -350,11 +483,11 @@ fn cirrus_cloud_params(surface_radius_m: f32) -> CloudParams {
     params.detail_scale = 1.6;
     params.noise_scale = 1.0 / 12_000.0;
     params.wind_speed = 45.0;
-    // A thin veil converges quickly; 40 view steps and 3 sun steps keep the
-    // extra pass near 15% of the water deck's sample count.
-    params.primary_steps = 40.0;
-    params.light_steps = 3.0;
-    params.multi_scatter_octaves = 2.0;
+    // A thin veil converges quickly; the platform constants keep the extra
+    // pass a small fraction of the water deck's sample count on mobile.
+    params.primary_steps = CIRRUS_PRIMARY_STEPS;
+    params.light_steps = CIRRUS_LIGHT_STEPS;
+    params.multi_scatter_octaves = CIRRUS_SCATTER_OCTAVES;
     params
 }
 
@@ -373,6 +506,14 @@ fn spawn_cloud_dome(
     sort_bias: f32,
     layer: RocketCloudLayer,
 ) {
+    #[cfg(target_os = "android")]
+    crate::android::diagnostics::log(&format!(
+        "clouds: {} steps={}x{} scatter_octaves={}",
+        layer.label(),
+        params.primary_steps,
+        params.light_steps,
+        params.multi_scatter_octaves,
+    ));
     let cloud_material = cloud_materials.add(CloudMaterial {
         params,
         base_noise: cloud_noise.base_noise.clone(),
@@ -527,6 +668,7 @@ pub fn update_rocket_planets(
     solar_params: Res<SolarSystemParameters>,
     physical_scale: Res<PhysicalScale>,
     render_origin: Res<RenderOrigin>,
+    presentation: Option<Res<PresentationBodyRotation>>,
     sim_time: Res<SimulationTime>,
     ephemeris_snapshot: Res<EphemerisSnapshot>,
     rocket_query: Query<(), With<RocketPhysicsState>>,
@@ -569,7 +711,7 @@ pub fn update_rocket_planets(
         };
         *transform = bound_planet_surface_transform(
             render_origin.origin,
-            body_fixed_to_planet_inertial_rotation(orientation),
+            resolve_presentation_rotation(presentation.as_deref(), orientation),
         );
     }
 
@@ -692,15 +834,24 @@ fn rocket_sun_disc_radius_m(planet_sun_distance_m: f64) -> f64 {
 /// render origin. Only a small uniform and the dome transform are written per
 /// frame; the noise textures are generated once at startup and never
 /// regenerated, and nothing here touches simulation state.
+/// Read-only frame state shared by the cloud update. Grouping keeps the system
+/// within Bevy's parameter limit while preserving independent resources.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct CloudFrameContext<'w> {
+    pub render_origin: Res<'w, RenderOrigin>,
+    pub ephemeris: Res<'w, EphemerisSnapshot>,
+    pub presentation: Option<Res<'w, PresentationBodyRotation>>,
+    pub bound_planet: Res<'w, RocketBoundPlanet>,
+    pub quality: Option<Res<'w, CloudQuality>>,
+}
+
 #[expect(
     clippy::type_complexity,
     clippy::too_many_arguments,
     reason = "The query selects the active camera projection and the disjoint cloud dome; the remaining parameters are independent ECS resources."
 )]
 pub fn update_rocket_clouds(
-    render_origin: Res<RenderOrigin>,
-    ephemeris_snapshot: Res<EphemerisSnapshot>,
-    bound_planet: Res<RocketBoundPlanet>,
+    context: CloudFrameContext,
     time: Res<Time>,
     rocket_query: Query<&RocketPhysicsState, PrimaryVehicle>,
     measured_climate: Option<Res<MeasuredClimate>>,
@@ -724,7 +875,13 @@ pub fn update_rocket_clouds(
         Res<crate::infrastructure::bevy_adapters::rendering::sky::SkyPresentation>,
     >,
     mut cloud_shadow: ResMut<CloudShadow>,
+    mut cloud_ordering: ResMut<CloudLayerOrdering>,
 ) {
+    let render_origin: &RenderOrigin = &context.render_origin;
+    let ephemeris_snapshot: &EphemerisSnapshot = &context.ephemeris;
+    let presentation = &context.presentation;
+    let bound_planet = &context.bound_planet;
+    let quality = &context.quality;
     let Some((_, camera_transform, projection)) =
         camera_query.iter().find(|(camera, _, _)| camera.is_active)
     else {
@@ -733,14 +890,14 @@ pub fn update_rocket_clouds(
     let Some(bound_id) = bound_planet.0.as_ref() else {
         return;
     };
-    let Some(sun) = bound_planet_sun(&ephemeris_snapshot, bound_id) else {
+    let Some(sun) = bound_planet_sun(ephemeris_snapshot, bound_id) else {
         return;
     };
     let Some(orientation) = ephemeris_snapshot.orientation_for_catalog_body(bound_id.as_str())
     else {
         return;
     };
-    let body_to_inertial = body_fixed_to_planet_inertial_rotation(orientation);
+    let body_to_inertial = resolve_presentation_rotation(presentation.as_deref(), orientation);
     let planet_rotation = Mat3::from_quat(body_to_inertial.as_quat());
     // Both ground materials rotate their fragment and the Sun into the
     // body-fixed frame the density field lives in.
@@ -755,7 +912,12 @@ pub fn update_rocket_clouds(
         .map(|planet| planet.domain_planet.radius_km * 1_000.0)
         .unwrap_or(0.0);
     let camera_radius = (camera_transform.translation - planet_center).length();
-    let cirrus_draws_first = camera_radius < surface_radius_m + CIRRUS_BOTTOM_ALTITUDE_M;
+    let cirrus_first = cirrus_draws_first(
+        cloud_ordering.cirrus_first,
+        camera_radius,
+        surface_radius_m + CIRRUS_BOTTOM_ALTITUDE_M,
+    );
+    cloud_ordering.cirrus_first = Some(cirrus_first);
     let sun_direction = sun.direction.as_vec3();
     let sun_color = LinearRgba::from(Color::srgb(1.0, 1.0, 0.98));
     let sun_irradiance = Vec3::new(sun_color.red, sun_color.green, sun_color.blue)
@@ -841,9 +1003,13 @@ pub fn update_rocket_clouds(
                 material.sky = sky.0;
             }
             material.params.time_s = elapsed_s;
+            let (base_primary, base_light) = cloud_step_budget(*layer);
+            let step_scale = quality.as_deref().map_or(1.0, |quality| quality.step_scale);
+            material.params.primary_steps = (base_primary * step_scale).round().max(8.0);
+            material.params.light_steps = (base_light * step_scale).round().max(2.0);
             let draws_first = match layer {
-                RocketCloudLayer::Cirrus => cirrus_draws_first,
-                RocketCloudLayer::Low => !cirrus_draws_first,
+                RocketCloudLayer::Cirrus => cirrus_first,
+                RocketCloudLayer::Low => !cirrus_first,
             };
             material.depth_bias = if draws_first {
                 CLOUD_SORT_BIAS_FAR
@@ -1013,6 +1179,58 @@ mod tests {
             .query_filtered::<(Has<NotShadowCaster>, Has<NotShadowReceiver>), With<RocketSunDisc>>(
             );
         assert_eq!(sun.single(app.world()).unwrap(), (true, true));
+    }
+
+    #[test]
+    fn cirrus_order_is_latched_inside_the_hysteresis_band() {
+        let base = 6_379_000.0;
+        // Seed below the base: cirrus is behind the water deck.
+        assert!(cirrus_draws_first(None, base - 100.0, base));
+        // Stay latched through the band and only flip above it.
+        assert!(cirrus_draws_first(
+            Some(true),
+            base + CLOUD_ORDER_HYSTERESIS_M - 1.0,
+            base
+        ));
+        assert!(!cirrus_draws_first(
+            Some(true),
+            base + CLOUD_ORDER_HYSTERESIS_M + 1.0,
+            base
+        ));
+        // Symmetric on the way back down.
+        assert!(!cirrus_draws_first(
+            Some(false),
+            base - CLOUD_ORDER_HYSTERESIS_M + 1.0,
+            base
+        ));
+        assert!(cirrus_draws_first(
+            Some(false),
+            base - CLOUD_ORDER_HYSTERESIS_M - 1.0,
+            base
+        ));
+    }
+
+    #[test]
+    fn cloud_step_budget_caps_both_layers() {
+        let low = low_cloud_params(6_371_000.0, "Earth");
+        let cirrus = cirrus_cloud_params(6_371_000.0);
+
+        #[cfg(target_os = "android")]
+        {
+            assert_eq!(low.primary_steps, 24.0);
+            assert_eq!(low.light_steps, 3.0);
+            assert_eq!(cirrus.primary_steps, 16.0);
+            assert_eq!(cirrus.light_steps, 3.0);
+            assert_eq!(cirrus.multi_scatter_octaves, 2.0);
+        }
+
+        // The cirrus veil must never cost as much as the water deck. The old
+        // mobile build capped only the water deck, leaving the cirrus 40 x 3
+        // march nearly as expensive as the 32 x 4 deck it sat above.
+        assert!(
+            cirrus.primary_steps * cirrus.light_steps < low.primary_steps * low.light_steps,
+            "cirrus sample count must stay below the water deck"
+        );
     }
 
     #[test]

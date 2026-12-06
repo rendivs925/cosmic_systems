@@ -231,6 +231,72 @@ mod tests {
         assert!(params.has_atmosphere());
     }
 
+    /// The Rayleigh and Mie phase functions are probability densities over the
+    /// sphere: integrated over every direction they must return exactly one.
+    /// A phase normalised to `1/(4π)` or `3/(4π)` still looks plausible in one
+    /// view, but makes the whole sky uniformly too dim or too bright -- the kind
+    /// of error that invites an arbitrary exposure multiplier. This pins the
+    /// closed forms used by the shader.
+    #[test]
+    fn scattering_phase_functions_are_normalised_over_the_sphere() {
+        // Mirrored from `assets/shaders/sky_radiance.wgsl`; the shader contract
+        // below keeps the two definitions from drifting apart.
+        let rayleigh =
+            |cos_theta: f64| 3.0 / (16.0 * std::f64::consts::PI) * (1.0 + cos_theta * cos_theta);
+        let mie = |cos_theta: f64, g: f64| {
+            let g2 = g * g;
+            let denom = (1.0 + g2 - 2.0 * g * cos_theta).max(1e-4);
+            (1.0 - g2) / (4.0 * std::f64::consts::PI * denom.powf(1.5))
+        };
+        let integrate_over_sphere = |f: &dyn Fn(f64) -> f64| {
+            const STEPS: usize = 20_000;
+            let mut sum = 0.0;
+            for i in 0..STEPS {
+                let mu = -1.0 + 2.0 * (i as f64 + 0.5) / STEPS as f64;
+                sum += f(mu) * (2.0 / STEPS as f64);
+            }
+            2.0 * std::f64::consts::PI * sum
+        };
+
+        let rayleigh_total = integrate_over_sphere(&rayleigh);
+        assert!((rayleigh_total - 1.0).abs() < 1e-6, "{rayleigh_total}");
+        // Forward, isotropic and backward lobes must all conserve energy.
+        for g in [0.0, 0.3, 0.8, -0.5] {
+            let total = integrate_over_sphere(&|mu| mie(mu, g));
+            assert!((total - 1.0).abs() < 5e-3, "g={g}: {total}");
+        }
+    }
+
+    #[test]
+    fn sky_shader_uses_the_normalised_phase_forms() {
+        let shader = include_str!("../../../../assets/shaders/sky_radiance.wgsl");
+        assert!(shader.contains("3.0 / (16.0 * SKY_PI) * (1.0 + cos_theta * cos_theta)"));
+        assert!(shader.contains("(1.0 - g2) / (4.0 * SKY_PI * pow(denom, 1.5))"));
+    }
+
+    /// Earth optics must stay inside their physical envelope. The blue
+    /// Rayleigh coefficient being several times the red one is a consequence of
+    /// the λ^-4 wavelength dependence, not a colour choice.
+    #[test]
+    fn earth_atmosphere_optics_are_physically_bounded() {
+        let optics = AtmosphericOptics::earth(6_371_000.0);
+        assert!(optics.top_radius_m > optics.bottom_radius_m);
+        assert_eq!(optics.top_radius_m - optics.bottom_radius_m, 100_000.0);
+        assert!(optics.rayleigh_scattering_per_m.iter().all(|c| *c > 0.0));
+        assert!(optics.rayleigh_scattering_per_m[1] > optics.rayleigh_scattering_per_m[0]);
+        assert!(optics.rayleigh_scattering_per_m[2] > optics.rayleigh_scattering_per_m[1]);
+        assert!(optics.mie_scattering_per_m > 0.0);
+        assert!(optics.mie_absorption_per_m > 0.0);
+        assert!(optics.mie_asymmetry > 0.0 && optics.mie_asymmetry < 1.0);
+        let ozone_low = optics.ozone_layer_altitude_m - optics.ozone_layer_width_m * 0.5;
+        let ozone_high = optics.ozone_layer_altitude_m + optics.ozone_layer_width_m * 0.5;
+        assert!(ozone_low >= 0.0);
+        assert!(ozone_high <= optics.top_radius_m - optics.bottom_radius_m);
+        // 440 nm / 680 nm channels: (680/440)^4 = 5.71.
+        let blue_to_red = optics.rayleigh_scattering_per_m[2] / optics.rayleigh_scattering_per_m[0];
+        assert!((blue_to_red - 5.71).abs() < 0.05, "{blue_to_red}");
+    }
+
     /// The uniform is written field by field from Bevy's `ShaderType` layout,
     /// so a field inserted on one side and not the other silently shifts every
     /// later value. The dome would keep drawing while the sea reflected a

@@ -71,7 +71,13 @@ const CLOUD_ALBEDO: f32 = 0.99;
 // radiance into the scene ambient, so keeping that fraction of the blocked beam
 // stands in for it; without this an overcast day is far darker than reality.
 // Presentation approximation only.
-const CLOUD_SHADOW_DIFFUSE_FLOOR: f32 = 0.2;
+//
+// Do not lower this back toward 0.2: the terrain also multiplies the baked
+// landscape self-shadow into the same direct term, so a cloud over a terrain
+// shadow compounded to ~8 % of the beam and read as a dark patch moving with
+// the deck, not as weather. 0.45 leaves the overcast cue while keeping a shadow
+// readable; the floor is the one knob both terrain and water share.
+const CLOUD_SHADOW_DIFFUSE_FLOOR: f32 = 0.45;
 
 // --- Convection, precipitation and lightning ------------------------------
 //
@@ -124,14 +130,27 @@ fn ray_sphere(origin: vec3<f32>, dir: vec3<f32>, radius: f32) -> vec2<f32> {
     return vec2(-b - root, -b + root);
 }
 
-// Lifted-condensation-level vertical profile: stratus is a thin flat layer,
-// cumulus has a flat base and billowing middle (spec section 3.3).
+// Lifted-condensation-level vertical profile. Three regimes are blended rather
+// than two: stratus is a thin flat sheet, stratocumulus is a thicker broken
+// sheet, and cumulus has a flat base with a billowing middle and a soft top
+// (Nubis / HZD cloud model). A two-way stratus/cumulus blend left the middle of
+// the type range with no distinct shape, so most of a partly cloudy sky read as
+// the same flat slab.
 fn height_profile(height_fraction: f32, cloud_type: f32) -> f32 {
     let stratus = saturate(remap(height_fraction, 0.0, 0.1, 0.0, 1.0))
         * saturate(remap(height_fraction, 0.15, 0.35, 1.0, 0.0));
+    let stratocumulus = saturate(remap(height_fraction, 0.0, 0.05, 0.0, 1.0))
+        * saturate(remap(height_fraction, 0.3, 0.6, 1.0, 0.0));
     let cumulus = saturate(remap(height_fraction, 0.0, 0.15, 0.0, 1.0))
         * saturate(remap(height_fraction, 0.45, 0.9, 1.0, 0.0));
-    return mix(stratus, cumulus, cloud_type);
+    let t = saturate(cloud_type);
+    let below_mid = mix(stratus, stratocumulus, saturate(t * 2.0));
+    let above_mid = mix(stratocumulus, cumulus, saturate(t * 2.0 - 1.0));
+    return mix(
+        below_mid,
+        above_mid,
+        smoothstep(0.45, 0.55, t),
+    );
 }
 
 /// Local fraction of the sky the deck covers, in [0, 1].
@@ -420,7 +439,16 @@ fn sample_density(
         lod,
     );
     let high_fbm = detail.r * 0.625 + detail.g * 0.25 + detail.b * 0.125;
-    let erosion = mix(high_fbm, 1.0 - high_fbm, saturate(height_fraction * 2.0));
+    // HZD/Nubis: invert the detail Worley at the cloud base so the first few
+    // hundred metres are fibrous and translucent, then use the non-inverted
+    // field toward the top so the upper body stays compact. The old curve did
+    // the opposite, which made every cloud look like it had a hard, dense slab
+    // for a base and a frayed top.
+    let erosion = mix(
+        high_fbm,
+        1.0 - high_fbm,
+        saturate(1.0 - height_fraction * 1.6),
+    );
     let final_density = saturate(remap(
         density_with_coverage,
         erosion * field.erosion_scale * 0.55,
@@ -584,6 +612,24 @@ fn cloud_shadow_visibility(
     let field = shadow.field;
     // A deck below the fragment cannot shadow it.
     if length(body_pos) >= field.bottom_radius {
+        return 1.0;
+    }
+    // Clear-sky rejection before the density march. A ground pixel with both a
+    // clear column overhead and a clear gap toward the Sun cannot receive a
+    // cloud shadow, so it skips the six-step 3D march entirely. Two 2D weather
+    // samples cost a fraction of one march step, and the sunward probe keeps a
+    // low-Sun shadow from a neighbouring cell.
+    let body_dir = normalize(body_pos);
+    let overhead = weather_sample(field, weather_map, weather_map_sampler, body_dir);
+    let sunward_pos =
+        body_pos + sun_body * max(field.top_radius - length(body_pos), 0.0);
+    let sunward = weather_sample(
+        field,
+        weather_map,
+        weather_map_sampler,
+        normalize(sunward_pos),
+    );
+    if weather_coverage(field, max(overhead.r, sunward.r)) < 0.01 {
         return 1.0;
     }
     let density_length = cloud_deck_density_length(

@@ -579,6 +579,7 @@ pub(crate) fn scroll_info_card(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update_notifications_ui(
     mut notifications: ResMut<NotificationQueue>,
     mut commands: Commands,

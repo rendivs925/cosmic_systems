@@ -2,8 +2,8 @@
 
 use super::components::{
     AblationState, AerodynamicForces, ForceAccumulator, GravityAcceleration, MaxQTracker,
-    RocketFlightConditions, RocketGeometry, RocketPhysicsState, SpecificForceAcceleration,
-    TorqueAccumulator,
+    PreContactVelocity, RocketFlightConditions, RocketGeometry, RocketPhysicsState,
+    SpecificForceAcceleration, TorqueAccumulator,
 };
 use crate::domain::services::aerodynamics::{
     aerodynamic_coefficients_with_nose_bluntness, aerodynamic_torque_body, angle_of_attack,
@@ -39,12 +39,13 @@ pub fn integrate_6dof(
         &mut RocketPhysicsState,
         Option<&GravityAcceleration>,
         Option<&mut SpecificForceAcceleration>,
+        Option<&mut PreContactVelocity>,
         &mut ForceAccumulator,
         &mut TorqueAccumulator,
     )>,
 ) {
     let dt = sim_time.fixed_timestep();
-    for (mut rocket, gravity, specific_force, mut force_accum, mut torque_accum) in
+    for (mut rocket, gravity, specific_force, pre_contact, mut force_accum, mut torque_accum) in
         rocket_query.iter_mut()
     {
         let net_force_n = force_accum.take_force_n();
@@ -55,6 +56,9 @@ pub fn integrate_6dof(
                 net_force_n / rocket.dynamics.mass_kg.max(f64::MIN_POSITIVE) - gravity_mps2;
         }
         rocket.dynamics.integrate_translation(net_force_n, dt);
+        if let Some(mut pre_contact) = pre_contact {
+            pre_contact.value = rocket.dynamics.velocity_mps;
+        }
         rocket.dynamics.integrate_rotation(net_torque_nm, dt);
     }
 }

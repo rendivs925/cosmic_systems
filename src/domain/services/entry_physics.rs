@@ -127,6 +127,29 @@ pub fn comms_blackout_active(electron_density_m3: f64, critical_density_m3: f64)
     electron_density_m3 > critical_density_m3
 }
 
+/// Elementary charge, coulombs (CODATA 2018).
+pub const ELEMENTARY_CHARGE_C: f64 = 1.602_176_634e-19;
+/// Electron rest mass, kilograms (CODATA 2018).
+pub const ELECTRON_MASS_KG: f64 = 9.109_383_701_5e-31;
+/// Vacuum permittivity, farads per metre (CODATA 2018).
+pub const VACUUM_PERMITTIVITY_F_M: f64 = 8.854_187_812_8e-12;
+
+/// Critical electron density at which the plasma frequency equals the comms
+/// carrier frequency, m⁻³.
+///
+/// The plasma frequency is `ω_p = sqrt(n e² / (ε₀ m_e))`. Setting
+/// `ω_p = 2πf` and solving for `n` gives
+/// `n_c = ε₀ m_e (2πf)² / e²`. The carrier frequency is therefore the
+/// authority; a separately stored density can silently disagree with it.
+pub fn critical_electron_density_m3(frequency_hz: f64) -> f64 {
+    if !frequency_hz.is_finite() || frequency_hz <= 0.0 {
+        return f64::INFINITY;
+    }
+    let angular_frequency = std::f64::consts::TAU * frequency_hz;
+    VACUUM_PERMITTIVITY_F_M * ELECTRON_MASS_KG * angular_frequency * angular_frequency
+        / (ELEMENTARY_CHARGE_C * ELEMENTARY_CHARGE_C)
+}
+
 /// Retro-propulsion thrust effectiveness multiplier from the DLR base-
 /// pressure correlation shape: 1.0 at or below the Mach threshold, then
 /// decreasing linearly in the Mach excess, clamped at
@@ -346,6 +369,21 @@ mod tests {
             }
         }
         assert_eq!(edges, vec![true, false], "exactly one start and one stop");
+    }
+
+    #[test]
+    fn critical_density_is_derived_from_the_carrier_frequency() {
+        // 2.3 GHz is the catalogued comms carrier; the historical constant is
+        // 6.6e16 m^-3. Deriving it from the frequency must reproduce that.
+        let derived = critical_electron_density_m3(2.3e9);
+        assert!(
+            (derived - 6.6e16).abs() < 6.6e16 * 0.02,
+            "2.3 GHz critical density {derived} disagrees with 6.6e16"
+        );
+        // A lower carrier needs a lower plasma density to black out.
+        assert!(critical_electron_density_m3(1.0e9) < derived);
+        assert!(critical_electron_density_m3(10.0e9) > derived);
+        assert!(critical_electron_density_m3(0.0).is_infinite());
     }
 
     #[test]

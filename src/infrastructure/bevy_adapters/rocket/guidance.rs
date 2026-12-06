@@ -92,7 +92,7 @@ fn available_core_thrust_n(
 fn available_propellant_kg(propulsion: &RocketPropulsion) -> f64 {
     propulsion
         .active_core_stage()
-        .map_or(0.0, |stage| f64::from(stage.burnable_propellant_kg()))
+        .map_or(0.0, |stage| stage.burnable_propellant_kg())
 }
 
 /// Engine subset for the terminal landing burn. While either the speed or the
@@ -1095,7 +1095,7 @@ mod tests {
         let propellant_remaining_kg = vehicle
             .stages
             .iter()
-            .map(|stage| stage.propellant_mass_kg)
+            .map(|stage| f64::from(stage.propellant_mass_kg))
             .collect();
         let conditions = RocketFlightConditions::from_sample(FlightConditions {
             atmosphere_relative_velocity_mps: DVec3::ZERO,
@@ -1162,10 +1162,10 @@ mod tests {
         engines_running: bool,
     ) -> Entity {
         let mut vehicle = Rocket::falcon9_test_fixture();
-        let propellant_remaining_kg: Vec<f32> = vehicle
+        let propellant_remaining_kg: Vec<f64> = vehicle
             .stages
             .iter()
-            .map(|stage| stage.propellant_mass_kg)
+            .map(|stage| f64::from(stage.propellant_mass_kg))
             .collect();
         for engine in &mut vehicle.stages[1].engines {
             if engines_running {

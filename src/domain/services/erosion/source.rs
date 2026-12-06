@@ -5,10 +5,34 @@ use super::simulate::{canonical_lat_lon, sample_channel};
 use super::{erode_tile, BaseProbe, ErosionConfig, ErosionTileStore, HeightRaster};
 use crate::domain::services::cube_sphere::{PatchGeometricError, TerrainPatch};
 use crate::domain::services::terrain_source::{ElevationBounds, SurfaceClass, TerrainSource};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+
+/// Distinguishes sources that may reuse the same thread-local cache slot.
+/// The value only tags a cache entry; it never enters terrain output, noise,
+/// erosion or physics, so assigning it at construction cannot change results.
+static NEXT_EROSION_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Most recent erosion tile on one worker thread: `(instance, tx, ty, tile)`.
+type LastErosionTile = (u64, i64, i64, Arc<HeightRaster>);
+
+thread_local! {
+    /// Most recent erosion tile on this worker thread: `(instance, tx, ty, tile)`.
+    ///
+    /// A 128² surface map samples one 2° tile tens of thousands of times. The
+    /// authoritative LRU is behind a mutex so all workers can share eviction,
+    /// which turned that per-sample lookup into a contended lock on the terrain
+    /// generation path. This slot is a pure read-through cache: a miss falls
+    /// back to the mutex-backed cache and revalidates nothing, because erosion
+    /// rasters are immutable and deterministic per instance. It holds one
+    /// `Arc`, so it cannot leak more than one tile per thread.
+    static LAST_EROSION_TILE: RefCell<Option<LastErosionTile>> =
+        const { RefCell::new(None) };
+}
 
 /// Failure installing an offline-baked erosion tile into the runtime cache.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +87,8 @@ pub struct ErodedTerrainSource {
     /// a miss falls back to the authoritative runtime bake and, when writable,
     /// records the result for later runs.
     store: Option<Arc<ErosionTileStore>>,
+    /// Cache tag for the per-thread last-tile slot. Not terrain input.
+    instance_id: u64,
 }
 
 /// One lock keeps LRU metadata and resident tiles coherent. Recency is tracked
@@ -170,6 +196,7 @@ impl ErodedTerrainSource {
             cache: Mutex::new(TileCache::with_capacity(cache_capacity)),
             in_flight: Mutex::new(HashMap::with_capacity(cache_capacity.min(8))),
             store,
+            instance_id: NEXT_EROSION_INSTANCE_ID.fetch_add(1, Ordering::Relaxed),
         }
     }
 
@@ -288,10 +315,34 @@ impl ErodedTerrainSource {
         self.cfg.seed ^ mix
     }
 
+    /// Read the tile covering `(lat, lon)`, reusing this worker thread's last
+    /// tile when possible. The shared LRU is mutex-protected; a per-thread
+    /// read-through slot keeps the hot sampling path off that lock. Misses fall
+    /// back to the authoritative cache/bake and are equivalent by construction.
     fn get_tile(&self, lat: f64, lon: f64) -> Arc<HeightRaster> {
         let (lat, lon) = canonical_lat_lon(lat, lon);
+        let (tx, ty) = Self::tile_key(lat, lon, self.cfg.tile_deg);
+        if let Some(tile) = self.last_thread_tile(tx, ty) {
+            return tile;
+        }
+        let tile = self.load_tile(tx, ty);
+        LAST_EROSION_TILE.with(|slot| {
+            *slot.borrow_mut() = Some((self.instance_id, tx, ty, Arc::clone(&tile)));
+        });
+        tile
+    }
+
+    fn last_thread_tile(&self, tx: i64, ty: i64) -> Option<Arc<HeightRaster>> {
+        LAST_EROSION_TILE.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .filter(|(instance, x, y, _)| *instance == self.instance_id && *x == tx && *y == ty)
+                .map(|(_, _, _, tile)| Arc::clone(tile))
+        })
+    }
+
+    fn load_tile(&self, tx: i64, ty: i64) -> Arc<HeightRaster> {
         let tile_deg = self.cfg.tile_deg;
-        let (tx, ty) = Self::tile_key(lat, lon, tile_deg);
 
         // Check cache first.
         {

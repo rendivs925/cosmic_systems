@@ -45,8 +45,10 @@ pub enum HudField {
     TwRatio,
     // Navigation / orbit
     AltitudeMsl,
+    AltitudeLaunch,
     RadarAltitude,
     VelocityHorizontal,
+    InertialSpeed,
     Apoapsis,
     Periapsis,
     SemiMajorAxis,

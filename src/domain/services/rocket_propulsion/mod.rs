@@ -43,10 +43,13 @@ pub fn ignition_allowed_during_ullage(time_since_separation_s: f32, settle_time_
     time_since_separation_s >= settle_time_s
 }
 
+mod delta_v;
 mod engine;
 mod gimbal;
 mod mass;
 mod staging;
+
+pub use delta_v::StagedDeltaVInput;
 
 pub use engine::{
     burn_duration_s, clamp_throttle_range, consume_propellant, engine_subset, engine_thrust_n,
@@ -101,6 +104,17 @@ mod tests {
     }
 
     #[test]
+    fn small_mass_flow_drains_a_large_tank_without_f32_rounding() {
+        // 0.01 kg per step is below the f32 ulp of a 400 t tank. The f64
+        // inventory must still remove exactly 10 kg over 1000 steps.
+        let mut propellant_kg = 400_000.0_f64;
+        for _ in 0..1_000 {
+            propellant_kg = consume_propellant(propellant_kg, 0.01, 1.0).remaining_kg;
+        }
+        assert!((400_000.0 - propellant_kg - 10.0).abs() < 1e-6);
+    }
+
+    #[test]
     fn final_partial_step_only_delivers_available_burn_impulse() {
         assert_eq!(burn_duration_s(0.0, 10.0, 1.0), 0.0);
         assert!((burn_duration_s(5.0, 10.0, 1.0) - 0.5).abs() < 1e-12);
@@ -113,7 +127,7 @@ mod tests {
         let mut propellant = rocket
             .stages
             .iter()
-            .map(|s| s.propellant_mass_kg)
+            .map(|s| f64::from(s.propellant_mass_kg))
             .collect::<Vec<_>>();
         let before = active_vehicle_mass(&rocket.stages, &propellant, 0);
         let (next, shed) = shed_stage(&rocket.stages, &propellant, 0).unwrap();
@@ -247,7 +261,7 @@ mod tests {
         let mut propellant = rocket
             .stages
             .iter()
-            .map(|s| s.propellant_mass_kg)
+            .map(|s| f64::from(s.propellant_mass_kg))
             .collect::<Vec<_>>();
 
         // Burn partway into the active stage so a residual exists at
@@ -259,7 +273,7 @@ mod tests {
             30.0,
         );
         propellant[0] = consumption.remaining_kg;
-        burned_total += consumption.consumed_kg as f64;
+        burned_total += consumption.consumed_kg;
 
         let mut shed_total = 0.0_f64;
         let mut active_stage = 0_usize;
@@ -741,7 +755,7 @@ mod tests {
     #[test]
     fn payload_mass_rides_with_active_vehicle_mass() {
         let rocket = Rocket::falcon9_test_fixture();
-        let propellant = vec![411_000.0_f32, 107_000.0];
+        let propellant = vec![411_000.0_f64, 107_000.0];
         assert_eq!(
             active_vehicle_mass_with_payload(&rocket.stages, &propellant, 0, 1_900.0),
             547_600.0 + 1_900.0
@@ -756,7 +770,7 @@ mod tests {
     #[test]
     fn serial_only_mass_and_inertia_are_unchanged_without_parallel_boosters() {
         let rocket = Rocket::falcon9_test_fixture();
-        let propellant = vec![411_000.0_f32, 107_000.0];
+        let propellant = vec![411_000.0_f64, 107_000.0];
         let serial_mass = active_vehicle_mass_with_payload(&rocket.stages, &propellant, 0, 100.0);
         let extended_mass = active_vehicle_mass_with_payload_and_boosters(
             &rocket.stages,

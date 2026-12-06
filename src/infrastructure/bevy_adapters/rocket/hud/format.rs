@@ -40,6 +40,14 @@ impl FieldFormatters {
                 let (value, unit) = units.altitude(telemetry.altitude_msl_m);
                 (format!("{value:.0} {unit}"), white)
             }
+            HudField::AltitudeLaunch => {
+                if telemetry.altitude_launch_site_m.is_finite() {
+                    let (value, unit) = units.altitude(telemetry.altitude_launch_site_m);
+                    (format!("{value:.0} {unit}"), white)
+                } else {
+                    ("N/A".to_string(), colors.dim)
+                }
+            }
             HudField::RadarAltitude => {
                 let (value, unit) = units.altitude(telemetry.radar_altitude_m);
                 (format!("{value:.1} {unit}"), white)
@@ -59,6 +67,10 @@ impl FieldFormatters {
             }
             HudField::VelocityHorizontal => {
                 let (value, unit) = units.speed(telemetry.velocity_horizontal_mps);
+                (format!("{value:.0} {unit}"), white)
+            }
+            HudField::InertialSpeed => {
+                let (value, unit) = units.speed(telemetry.inertial_speed_mps);
                 (format!("{value:.0} {unit}"), white)
             }
             HudField::MachNumber => (format!("{:.2}", telemetry.mach_number), white),
@@ -84,9 +96,19 @@ impl FieldFormatters {
                 (format!("{:.2} g", telemetry.g_load), color)
             }
             HudField::AngleOfAttack => {
-                (format!("{:+.1} deg", telemetry.angle_of_attack_deg), white)
+                if telemetry.angle_of_attack_deg.is_finite() {
+                    (format!("{:+.1} deg", telemetry.angle_of_attack_deg), white)
+                } else {
+                    ("N/A".to_string(), colors.dim)
+                }
             }
-            HudField::BankAngle => (format!("{:+.1} deg", telemetry.bank_angle_deg), white),
+            HudField::BankAngle => {
+                if telemetry.bank_angle_deg.is_finite() {
+                    (format!("{:+.1} deg", telemetry.bank_angle_deg), white)
+                } else {
+                    ("N/A".to_string(), colors.dim)
+                }
+            }
             HudField::Apoapsis => (
                 if telemetry.apoapsis_altitude_m.is_finite() {
                     let (value, unit) = units.distance_km(telemetry.apoapsis_altitude_m);
@@ -232,7 +254,14 @@ impl FieldFormatters {
                 ),
                 white,
             ),
-            HudField::Throttle => (format!("{:.0}%", telemetry.throttle * 100.0), white),
+            HudField::Throttle => (
+                format!(
+                    "{:.0}/{:.0}%",
+                    telemetry.throttle * 100.0,
+                    telemetry.throttle_commanded * 100.0
+                ),
+                white,
+            ),
             HudField::Gimbal => (
                 format!(
                     "{:+.2} / {:+.2} deg",

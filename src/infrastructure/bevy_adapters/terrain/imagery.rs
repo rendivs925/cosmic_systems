@@ -17,6 +17,7 @@ use crate::infrastructure::bevy_adapters::entity_components::PlanetComponent;
 use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 use crate::infrastructure::bevy_adapters::rendering::cloud_assets::CloudNoiseBinding;
 use crate::infrastructure::bevy_adapters::rendering::materials::CloudShadow;
+use crate::infrastructure::bevy_adapters::rocket::presentation::PresentationBodyRotation;
 use crate::infrastructure::bevy_adapters::terrain::diagnostics::TerrainDiagnosticMode;
 use crate::infrastructure::bevy_adapters::terrain::mips::{mip_chain_rgba8, MipFilter};
 use crate::infrastructure::bevy_adapters::terrain::render::{
@@ -318,6 +319,7 @@ pub(crate) fn apply_terrain_imagery(
     imagery: Res<TerrainImageryResource>,
     occlusion_config: Res<TerrainOcclusionConfig>,
     ephemeris_snapshot: Option<Res<EphemerisSnapshot>>,
+    presentation: Option<Res<PresentationBodyRotation>>,
     render_origin: Res<super::render::RenderOrigin>,
     planet_query: Query<&PlanetComponent>,
     cloud_noise: Res<CloudNoiseBinding>,
@@ -350,35 +352,52 @@ pub(crate) fn apply_terrain_imagery(
                     snapshot.orientation_for_catalog_body(&planet.domain_planet.name)
                 })
         });
-        let (inertial_to_body, detail_anchor, near_detail_anchor, meso_anchor, layer_anchor) =
-            if let Some(orientation) = orientation {
-                let body_to_inertial = body_fixed_to_planet_inertial_rotation(orientation);
-                (
-                    Vec4::from_array(body_to_inertial.inverse().as_quat().to_array()),
-                    body_texture_anchor(
-                        render_origin.origin,
-                        body_to_inertial,
-                        f64::from(state.detail_scale),
-                    ),
-                    body_texture_anchor(
-                        render_origin.origin,
-                        body_to_inertial,
-                        f64::from(state.layer.near_detail_scale),
-                    ),
-                    body_texture_anchor(
-                        render_origin.origin,
-                        body_to_inertial,
-                        f64::from(super::render::MESO_FREQUENCY),
-                    ),
-                    body_texture_anchor(
-                        render_origin.origin,
-                        body_to_inertial,
-                        f64::from(state.layer.tiling_scale),
-                    ),
-                )
-            } else {
-                (Vec4::W, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::ZERO)
-            };
+        let (
+            inertial_to_body,
+            detail_anchor,
+            near_detail_anchor,
+            meso_anchor,
+            layer_anchor,
+            patch_center,
+        ) = if let Some(orientation) = orientation {
+            let body_to_inertial = presentation
+                .as_deref()
+                .map(|presentation| presentation.resolve(orientation))
+                .unwrap_or_else(|| body_fixed_to_planet_inertial_rotation(orientation));
+            (
+                Vec4::from_array(body_to_inertial.inverse().as_quat().to_array()),
+                body_texture_anchor(
+                    render_origin.origin,
+                    body_to_inertial,
+                    f64::from(state.detail_scale),
+                ),
+                body_texture_anchor(
+                    render_origin.origin,
+                    body_to_inertial,
+                    f64::from(state.layer.near_detail_scale),
+                ),
+                body_texture_anchor(
+                    render_origin.origin,
+                    body_to_inertial,
+                    f64::from(super::render::MESO_FREQUENCY),
+                ),
+                body_texture_anchor(
+                    render_origin.origin,
+                    body_to_inertial,
+                    f64::from(state.layer.tiling_scale),
+                ),
+                (body_to_inertial * state.mesh_center_body_fixed - render_origin.origin).as_vec3(),
+            )
+        } else {
+            (
+                Vec4::W,
+                Vec3::ZERO,
+                Vec3::ZERO,
+                Vec3::ZERO,
+                Vec3::ZERO,
+                Vec3::ZERO,
+            )
+        };
         let material = build_terrain_material(
             state.base_material.clone(),
             state.local_albedo.clone(),
@@ -389,6 +408,7 @@ pub(crate) fn apply_terrain_imagery(
             state.imagery_blend,
             state.morph_start_m,
             state.morph_end_m,
+            patch_center,
             state.detail_texture.clone(),
             state.detail_scale,
             state.occlusion_texture.clone(),
@@ -420,10 +440,13 @@ pub(crate) fn apply_terrain_imagery(
             },
         );
         let new_handle = materials.add(material);
-        // Dropping the previous handle releases its material asset when nothing
-        // else references it.
+        // `Assets` does not free an asset merely because its last external
+        // handle is dropped; the upgrade path must remove the replaced material
+        // explicitly. Dropping only the handle leaked one material per imagery
+        // upgrade, so the census grew to several materials per patch and every
+        // per-frame material pass wrote all of them.
         let previous = std::mem::replace(&mut state.material_handle, new_handle.clone());
-        drop(previous);
+        materials.remove(previous.id());
         commands.entity(entity).insert(MeshMaterial3d(new_handle));
     }
 }
@@ -692,6 +715,7 @@ mod tests {
                 imagery_blend: ImageryBlend::default(),
                 morph_start_m: 0.0,
                 morph_end_m: 0.0,
+                mesh_center_body_fixed: DVec3::ZERO,
                 detail_texture: Handle::default(),
                 detail_scale: 0.0,
                 local_surface_handles: None,
@@ -739,6 +763,14 @@ mod tests {
         assert!(
             state.vegetation_mesh_handle.is_none() && state.water_mesh_handle.is_none(),
             "surface and vegetation meshes must not be rebuilt by imagery"
+        );
+        // The replaced material must be freed, not merely dropped: `Assets`
+        // keeps an asset alive until it is explicitly removed, and the old
+        // handle-only path leaked one material per imagery upgrade.
+        assert_eq!(
+            app.world().resource::<Assets<TerrainMaterial>>().len(),
+            1,
+            "the upgrade must replace, not accumulate, the patch material"
         );
         let upgraded = state.material_handle.clone();
         assert!(

@@ -42,6 +42,12 @@ pub(crate) const SUN_ILLUMINANCE_AT_EARTH_LUX: f32 = 127_000.0;
 /// first frame on a checkout that only has Earth's DEM.
 const FLIGHT_SURFACE_BODY: &str = "Earth";
 
+/// Screen-space contact occlusion needs a depth and a normal prepass over the
+/// terrain. On the target phone those two passes cost more than the term is
+/// worth at 832x384, so Android renders without them and the shader term is
+/// compiled out. Desktop keeps both prepasses.
+const CONTACT_OCCLUSION_ENABLED: bool = !cfg!(target_os = "android");
+
 pub(crate) fn solar_light_luminous_power_lm(solar_params: &SolarSystemParameters) -> f32 {
     // Bevy point lights use total luminous power (lm). At one rendered AU this
     // yields the measured top-of-atmosphere solar illuminance: E = Phi / 4pi r^2.
@@ -147,18 +153,17 @@ pub fn setup_space(
     // Bevy requires this driver workaround to be present when the camera is
     // spawned. Inserting it later leaves indirect drawing behavior unspecified.
     if rocket_mode.is_some() {
-        camera.insert((
-            bevy::render::view::NoIndirectDrawing,
+        camera.insert(bevy::render::view::NoIndirectDrawing);
+        if CONTACT_OCCLUSION_ENABLED {
             // The terrain material's contact occlusion reads the depth prepass,
             // and the terrain vertex stage morphs vertices between LODs. That
             // morph needs the vertex normal, which the prepass only binds when a
-            // normal prepass is present; with depth alone the morph would be
-            // compiled out and the prepass surface would no longer match the
-            // colour surface. Rocket-only: the solar map has no metre-scale
-            // ground detail to resolve and must not pay for the passes.
-            bevy::core_pipeline::prepass::DepthPrepass,
-            bevy::core_pipeline::prepass::NormalPrepass,
-        ));
+            // normal prepass is present.
+            camera.insert((
+                bevy::core_pipeline::prepass::DepthPrepass,
+                bevy::core_pipeline::prepass::NormalPrepass,
+            ));
+        }
     }
 
     // The Sun is an isotropic point emitter at solar-map scale. Its luminous

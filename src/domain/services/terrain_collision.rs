@@ -170,6 +170,50 @@ pub fn contact_altitude_m(
     (r - surface_radius).max(0.0)
 }
 
+/// Largest spacing used when sweeping a fast segment against the terrain.
+pub const CONTACT_SWEEP_STEP_M: f64 = 25.0;
+/// Above this segment length the two endpoints are assumed to be unrelated
+/// (spawn, relaunch, teleport) and no sweep is attempted.
+pub const CONTACT_SWEEP_MAX_LENGTH_M: f64 = 2_000.0;
+/// Hard cap on sweep samples so a malformed state cannot stall a fixed tick.
+pub const CONTACT_SWEEP_MAX_STEPS: usize = 80;
+
+/// First body-fixed point on a fast segment whose collidable surface altitude
+/// is zero or negative, or `None` when the whole segment stays above ground.
+///
+/// The fixed-step integrator evaluates contact only at the post-integration
+/// point. At 7 km/s and 1/64 s that point moves ~109 m, so a thin ridge can be
+/// crossed between samples. This bounded chord sweep detects the first sample
+/// at or below the surface and lets the caller resolve contact there. It is a
+/// safety net, not a replacement for the detailed point sample.
+pub fn first_contact_crossing_m(
+    source: &dyn TerrainSource,
+    previous_body_fixed_m: DVec3,
+    current_body_fixed_m: DVec3,
+    planet_radius_m: f64,
+    has_ocean: bool,
+) -> Option<DVec3> {
+    let segment = current_body_fixed_m - previous_body_fixed_m;
+    let length_m = segment.length();
+    if !length_m.is_finite()
+        || length_m <= CONTACT_SWEEP_STEP_M
+        || length_m > CONTACT_SWEEP_MAX_LENGTH_M
+        || !planet_radius_m.is_finite()
+        || planet_radius_m <= 0.0
+    {
+        return None;
+    }
+    let steps =
+        ((length_m / CONTACT_SWEEP_STEP_M).ceil() as usize).clamp(1, CONTACT_SWEEP_MAX_STEPS);
+    for index in 1..=steps {
+        let point = previous_body_fixed_m + segment * (index as f64 / steps as f64);
+        if contact_altitude_m(source, point, planet_radius_m, has_ocean) <= 0.0 {
+            return Some(point);
+        }
+    }
+    None
+}
+
 /// Ground contact outcome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GroundContact {
@@ -547,6 +591,52 @@ mod tests {
         // zero, so it must stay land even though it is below mean radius.
         assert_eq!(contact_surface_height_m(3.0, -29.7, false), 3.0);
         assert_eq!(contact_surface_height_m(-26.7, -29.7, false), -26.7);
+    }
+
+    #[derive(Debug)]
+    struct Ridge;
+
+    impl TerrainSource for Ridge {
+        fn height_m(&self, _latitude_deg: f64, longitude_deg: f64) -> f64 {
+            if longitude_deg.abs() < 0.000_2 {
+                5_000.0
+            } else {
+                0.0
+            }
+        }
+
+        fn elevation_bounds_m(&self) -> crate::domain::services::terrain_source::ElevationBounds {
+            crate::domain::services::terrain_source::ElevationBounds::new(0.0, 5_000.0)
+        }
+    }
+
+    #[test]
+    fn swept_segment_finds_a_ridge_between_two_airborne_samples() {
+        let source = Ridge;
+        let radius_m = EARTH_RADIUS_M + 1_000.0;
+        let previous = radial_direction(0.0, -0.001) * radius_m;
+        let current = radial_direction(0.0, 0.001) * radius_m;
+        // Both endpoints are 1 km above the terrain; the chord crosses the
+        // 5 km ridge at the midpoint. A point-only contact test would miss it.
+        assert!(contact_altitude_m(&source, previous, EARTH_RADIUS_M, false) > 0.0);
+        assert!(contact_altitude_m(&source, current, EARTH_RADIUS_M, false) > 0.0);
+        assert!(
+            first_contact_crossing_m(&source, previous, current, EARTH_RADIUS_M, false).is_some()
+        );
+    }
+
+    #[test]
+    fn swept_segment_ignores_a_clear_path_and_unrelated_teleports() {
+        let source = Ridge;
+        let radius_m = EARTH_RADIUS_M + 1_000.0;
+        let previous = radial_direction(0.0, 1.0) * radius_m;
+        let current = radial_direction(0.0, 1.001) * radius_m;
+        assert!(
+            first_contact_crossing_m(&source, previous, current, EARTH_RADIUS_M, false).is_none()
+        );
+        // A teleport-length segment is not swept.
+        let far = radial_direction(0.0, 100.0) * radius_m;
+        assert!(first_contact_crossing_m(&source, previous, far, EARTH_RADIUS_M, false).is_none());
     }
 
     #[test]

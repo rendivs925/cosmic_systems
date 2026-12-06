@@ -62,19 +62,19 @@ pub fn engine_thrust_n(engine: &RocketEngine, throttle: f32, ambient_pressure_pa
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PropellantConsumption {
     /// Propellant left after the step, kg.
-    pub remaining_kg: f32,
+    pub remaining_kg: f64,
     /// Propellant actually consumed during the step, kg.
-    pub consumed_kg: f32,
+    pub consumed_kg: f64,
 }
 
 /// Consume propellant at the given mass flow for `dt` seconds. Consumption
 /// never exceeds the available propellant.
 pub fn consume_propellant(
-    propellant_kg: f32,
+    propellant_kg: f64,
     mass_flow_kg_s: f64,
     dt: f64,
 ) -> PropellantConsumption {
-    let remaining_kg = (propellant_kg - (mass_flow_kg_s * dt) as f32).max(0.0);
+    let remaining_kg = (propellant_kg - mass_flow_kg_s * dt).max(0.0);
     PropellantConsumption {
         remaining_kg,
         consumed_kg: propellant_kg - remaining_kg,
@@ -83,11 +83,11 @@ pub fn consume_propellant(
 
 /// Duration for which a stage can actually produce thrust during one fixed
 /// step. A nearly empty tank cannot deliver a full-step impulse.
-pub fn burn_duration_s(propellant_kg: f32, mass_flow_kg_s: f64, dt: f64) -> f64 {
+pub fn burn_duration_s(propellant_kg: f64, mass_flow_kg_s: f64, dt: f64) -> f64 {
     if propellant_kg <= 0.0 || mass_flow_kg_s <= 0.0 || dt <= 0.0 {
         return 0.0;
     }
-    (propellant_kg as f64 / mass_flow_kg_s).min(dt)
+    (propellant_kg / mass_flow_kg_s).min(dt)
 }
 
 /// Clamp a commanded throttle to a per-engine throttle range and then to the

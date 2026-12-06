@@ -2,6 +2,48 @@
 
 Current as of `c43e98d` (2026-12-01, version 0.3.19).
 
+**2026-12-02 telemetry correctness pass:** pad G-load, speed frames, staged
+delta-v, open-orbit periapsis, MSL/AGL datums, flow angles and the blackout
+threshold were corrected. Evidence and test counts are in
+[`2026-12-02-telemetry-correctness.md`](2026-12-02-telemetry-correctness.md).
+
+**2026-12-03 rocket render performance:** the Android water and cirrus cloud
+budgets are both capped, terrain hysteresis and upload admission were adjusted,
+and 0.3.30 is built for device measurement. See
+[`2026-12-03-render-performance.md`](2026-12-03-render-performance.md).
+
+**2026-12-05 ground stability and cloud climate:** the terrain now shares the
+vehicle's presentation orientation, the LOD morph is per-patch and texture
+fields sample the pre-morph position, the imagery material leak is fixed, clear
+columns skip the cloud/shadow marches, the mobile sky budget is reduced, and the
+weather map carries latitude bands and east-west systems. See
+[`2026-12-05-ground-cloud-performance.md`](2026-12-05-ground-cloud-performance.md).
+
+**2026-12-06 measured terrain and mobile input:** the device was running
+procedural terrain because the preferred ETOPO 2022 DEM and geoid were absent;
+the runtime now falls back to the verified shipped ETOPO1 CSDEM. Restart/Cam
+presses are delivered before their consumers, touch drag/pinch now controls the
+camera, frame statistics are shared by every mode so adaptive cloud quality
+runs, and the cloud profile gained stratocumulus and wispy bases. See
+[`2026-12-06-ground-sync-input-datasets.md`](2026-12-06-ground-sync-input-datasets.md).
+
+**2026-12-06 projection, shadow and atmosphere gates:** a 0.3.37 Solar-mode run
+confirmed on-device touch delivery. The flight camera's near/far smoothing was
+frame-rate dependent and lagged the geometric horizon at 7–13 fps; it now uses a
+true exponential response. Android's generic shadow insert silently replaced the
+rocket cascade config; the rocket light is now the single authority. Scattering
+phase normalization and Earth optics bounds are pinned by tests. See
+[`2026-12-06-projection-shadow-atmosphere-gates.md`](2026-12-06-projection-shadow-atmosphere-gates.md).
+
+**2026-12-06 terrain audit and streaming fix:** the 0.3.39 rocket log showed only
+two terrain bakes in flight on an eight-core device and a scheduler that
+preferred distant shallow cover over the near-field chain, so `focus_lod=14`
+never reached the visible set. The async pool is now half the cores and the
+generation order is nearest-focus first within a tier. The audit also records
+what the existing cube-sphere/DEM/erosion/LOD/material pipeline already owns and
+which visual and dataset limits remain. See
+[`2026-12-06-terrain-overhaul-audit.md`](2026-12-06-terrain-overhaul-audit.md).
+
 ## Where the project is
 
 A single Rust + Bevy simulator with three modes over one shared domain. The

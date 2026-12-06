@@ -283,7 +283,7 @@ pub fn propulsion_staging(
                 RocketPropulsion {
                     vehicle: recovery_vehicle,
                     active_stage: 0,
-                    propellant_remaining_kg: vec![recovery_reserve_kg],
+                    propellant_remaining_kg: vec![f64::from(recovery_reserve_kg)],
                     booster_attachment: BoosterAttachmentState::Detached,
                     throttle: 0.0,
                     gimbal_pitch_rad: 0.0,

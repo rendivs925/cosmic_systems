@@ -112,15 +112,17 @@ pub const MAX_CLOUD_LIGHT_STEPS: f32 = 8.0;
 /// View-march and sun-march budget for the water deck.
 ///
 /// The desktop default is 96 x 8 = 768 density samples per pixel. On the target
-/// phone that renders the full-screen deck at about 8 fps, so the mobile build
-/// cuts both axes. This is a presentation quality cap: density, extinction and
-/// light transport are unchanged, only the sample count is.
+/// phone that rendered the full-screen deck at about 8 fps, so the mobile build
+/// uses 24 x 3 = 72 samples per water layer, and the cirrus layer is capped
+/// separately in `rocket/planet.rs`. This is a presentation quality cap:
+/// density, extinction and light transport are unchanged, only the sample
+/// count is.
 #[cfg(target_os = "android")]
-const DECK_PRIMARY_STEPS: f32 = 32.0;
+const DECK_PRIMARY_STEPS: f32 = 24.0;
 #[cfg(not(target_os = "android"))]
 const DECK_PRIMARY_STEPS: f32 = 96.0;
 #[cfg(target_os = "android")]
-const DECK_LIGHT_STEPS: f32 = 4.0;
+const DECK_LIGHT_STEPS: f32 = 3.0;
 #[cfg(not(target_os = "android"))]
 const DECK_LIGHT_STEPS: f32 = MAX_CLOUD_LIGHT_STEPS;
 
@@ -484,6 +486,26 @@ mod tests {
             .contains("field.bottom_radius <= 0.0 || field.top_radius <= field.bottom_radius"));
     }
 
+    /// The ground also multiplies the baked terrain self-shadow into the direct
+    /// term. A cloud floor near 0.2 compounded with that shadow to ~8 % of the
+    /// beam, which read as a dark patch sliding over the ground rather than as
+    /// weather. Keep a readable sky-fill floor so the two terms cannot black out
+    /// the surface together.
+    #[test]
+    fn ground_cloud_shadow_keeps_a_readable_diffuse_floor() {
+        let shader = include_str!("../../../../assets/shaders/cloud_density.wgsl");
+        let value = shader
+            .split("const CLOUD_SHADOW_DIFFUSE_FLOOR: f32 = ")
+            .nth(1)
+            .and_then(|rest| rest.split(';').next())
+            .and_then(|literal| literal.trim().parse::<f32>().ok())
+            .expect("cloud shadow floor must stay a literal constant");
+        assert!(
+            value >= 0.4,
+            "cloud shadow floor {value} compounds with the terrain self-shadow into near-black ground"
+        );
+    }
+
     /// `CloudShadow` is a uniform block shared by the terrain and water
     /// materials. If the Rust order and the WGSL order drift, a field is read
     /// from the wrong offset and the error surfaces as "the shadows look
@@ -632,11 +654,37 @@ mod tests {
         assert!((total - 1.75).abs() < 1e-6);
     }
 
+    /// The cloud field must offer the three boundary-layer regimes, not a
+    /// two-way stratus/cumulus slider, and must invert its detail at the base so
+    /// cloud bottoms are fibrous while the tops stay compact.
+    #[test]
+    fn cloud_height_profile_has_three_regimes_and_wispy_bases() {
+        let module = include_str!("../../../../assets/shaders/cloud_density.wgsl");
+        assert!(module.contains("let stratocumulus"));
+        assert!(module.contains("smoothstep(0.45, 0.55, t)"));
+        assert!(module.contains("1.0 - height_fraction * 1.6"));
+    }
+
     #[test]
     fn cloud_shader_separates_single_and_multiple_scattering() {
         let shader = include_str!("../../../../assets/shaders/clouds.wgsl");
         assert!(shader.contains("struct SunVisibility"));
         assert!(shader.contains("MULTI_SCATTER_ASYMMETRY"));
         assert!(shader.contains("phase_single * sun.single + phase_multi * sun.multi"));
+    }
+
+    /// The clear-sky rejection is a performance change, not a visual one: a ray
+    /// whose entry and midpoint weather columns are clear has no density field
+    /// to march, so it must return before the primary loop.
+    #[test]
+    fn clear_columns_skip_the_cloud_and_ground_marches() {
+        let clouds = include_str!("../../../../assets/shaders/clouds.wgsl");
+        assert!(clouds.contains("let mid_region = weather_sample("));
+        assert!(clouds.contains("weather_coverage(field, max(region.r, mid_region.r)) < 0.01"));
+
+        let density = include_str!("../../../../assets/shaders/cloud_density.wgsl");
+        assert!(density.contains("let overhead = weather_sample("));
+        assert!(density.contains("let sunward = weather_sample("));
+        assert!(density.contains("weather_coverage(field, max(overhead.r, sunward.r)) < 0.01"));
     }
 }

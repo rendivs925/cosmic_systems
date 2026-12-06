@@ -1801,3 +1801,148 @@ so the floor rises to 1,262 with `dem` and 1,210 without; the previous floor was
 | reserve trade-off with grid fins (pre-center-engine) | 25 t preserves insertion (200.526 × 199.353 km) and improves the crash to T+553.813 s, 305.62 m/s, 37.65° tilt, 549.01 km short — still a crash; 40 t breaks the ascent (separation T+135.1 s, Ascent→Reentry at 116.7 km); the committed config stays at 15 t |
 | 25 t + center engine + one-engine subset (experiment, not committed) | insertion 200.526 × 199.353 km; RTLS reaches powered descent with 4.186 t left but crashes with 195.85 m/s vertical, 222.57 m/s lateral, 39.05° tilt, 520.54 km short. A downrange deck profile with a three-engine entry burn (25.4 → 5.07 t, 2537 → 1890 m/s) crashes 158–622 km from the deck; re-flown after the fold it holds retrograde but still reaches 2.2 km/s at 15 km and peaks near 900 kPa |
 | RCS authority A/B | roll-slew fix (`0e333b0`): 5.0e7 / 5.0e6 / 1.0e6 / 5.0e5 N·m all hand off near 137.7 km, 1.0e5 cuts at 100 km/1,873 m/s, 2.0e4 loses control at ~T+145 s; after it, 5.0e3 and 2.0e4 circularize and 100 N·m still reaches the ascent cut. Per-thruster split (`70bfef5` vs `976f998`): accepted 201.1783 x 199.9759 vs 200.847 x 199.238 km, RCS 42.483 vs 0 kg, final mass 23,858.331 vs 23,901.016 kg |
+
+---
+
+## SC-09 — Pad and contact specific force
+
+**Defect.** G-load read approximately 0 g at rest on the pad. Contact was a
+post-integration velocity constraint, not a force in `ForceAccumulator`, while
+telemetry consumed the pre-contact specific-force sample.
+
+**Fix.** `integrate_6dof` records `PreContactVelocity`; after `GroundContact`,
+`apply_contact_specific_force` adds `(v_after − v_before)/dt` to
+`SpecificForceAcceleration`. A stationary pad now reads 1 g, free fall 0 g, and
+touchdown contact loads are visible.
+
+**Tests.** `pad_rest_reads_one_g_specific_force` and the existing ground-contact
+suite (11 passed). Ascent and determinism baselines are unchanged.
+
+## SC-10 — Speed frames
+
+**Defect.** `velocity_total_mps` was the air/ground-relative speed, not the
+inertial speed, and no channel distinguished the three frames. In a 400 km
+prograde equatorial orbit the display understated inertial speed by the
+~494 m/s surface rotation.
+
+**Fix.** Explicit `inertial_speed_mps`, `ground_speed_mps` and `airspeed_mps`.
+The atmosphere is assumed co-rotating, so air and ground speed coincide until a
+wind model exists. HUD `ORB` shows inertial speed; `SPD` remains ground/air.
+
+## SC-11 — Staged delta-v
+
+**Defect.** The HUD used one Tsiolkovsky term and the active stage's Isp for all
+remaining propellant. The catalog Falcon 9 read ~8.7 km/s instead of its ~14.3
+km/s staged budget.
+
+**Fix.** `StagedDeltaVInput::calculate()` sums one term per stage, treats
+parallel boosters as a concurrent phase with a thrust/mass-flow weighted Isp,
+and sheds dry structure when a tank empties. It is an ideal vacuum budget.
+
+**Tests.** Three domain tests, including the committed two-stage closed form
+and the after-separation case; one telemetry wiring test. The existing
+`falcon9_two_stage_delta_v_budget_matches_closed_form` still passes.
+
+## SC-12 — Open-orbit periapsis
+
+**Defect.** `orbital_elements_from_state_in_reference_frame` returned the
+current radius as the periapsis whenever the semi-major axis was not positive,
+so escape trajectories reported a false, moving periapsis.
+
+**Fix.** For every conic, `p = h²/μ` and `r_p = p/(1+e)`. Apoapsis remains
+infinite for `e ≥ 1`. Tests cover elliptical, parabolic and hyperbolic states
+away from the apsis.
+
+## SC-13 — MSL datum and AGL/radar duplication
+
+**Defect.** MSL was `|r| − R_mean`, ignoring the local EGM2008 undulation that
+the terrain source already provides. At the Papua pad (N ≈ 71.4 m) it read about
+74 m instead of the ~3 m pad elevation. `altitude_agl_m` and
+`radar_altitude_m` were the same field, and MSL used the center while AGL used
+the bottom point.
+
+**Fix.** `TerrainCollisionState` now stores COM AGL and the surface orthometric
+elevation. MSL = COM AGL + surface elevation; radar remains bottom-point AGL.
+The HUD labels `ALT`, `MSL`, `PAD`, `RADAR` explicitly. A synthetic test pins
+MSL = AGL + 3 m and keeps the inertial/ground frame split.
+
+**Fixed follow-up.** `refresh_flight_conditions` now samples the ISA above the
+same local sea-level datum (radius + EGM2008 undulation), so atmospheric density
+and the HUD MSL use one datum.
+
+**Residual.** The world still uses a spherical reference radius; absolute WGS-84
+ellipsoidal radius is a documented model choice, not a full geoid render.
+
+## SC-14 — Flow angles
+
+**Defect.** Telemetry reused the force model's per-axis angles: AoA was
+`atan2(−v_x, v_y)` and sideslip `asin(v_z/|v|)`, not the total angle between the
+longitudinal axis and the air-relative velocity. Zero airspeed returned 0.
+
+**Fix.** `total_angle_of_attack = acos(v_y/|v|)` and documented
+`total_sideslip = atan2(v_x, v_y)`; both return `None` at zero airspeed and the
+HUD shows `N/A`. The force model's per-axis coefficients are unchanged.
+
+## SC-15 — Plasma blackout threshold
+
+**Defect.** `comms_frequency_hz` was stored but never read; three configs
+hardcoded `6.6e16 m⁻³`.
+
+**Fix.** `critical_electron_density_m3(f) = ε₀ m_e (2πf)²/e²`; the duplicated
+config field was removed. The 2.3 GHz test reproduces the historical constant
+within 2%.
+
+## SC-16 — Propellant precision
+
+**Defect.** The live propellant inventory was `Vec<f32>`. At 400 t the f32 ulp
+is ~0.048 kg, so a low-flow engine consuming less than half an ulp per tick
+could round to no change; repeated subtraction also accumulated rounding.
+
+**Fix.** Propellant inventory, consumption, mass properties, staging and the
+staged-Δv input are `f64`. Catalog masses are converted once at the boundary.
+The test `small_mass_flow_drains_a_large_tank_without_f32_rounding` drains
+0.01 kg/tick from a 400 t tank for 1000 ticks and asserts 10 kg removed.
+
+**Baselines.** The committed ascent and gravity-turn baselines are unchanged;
+the catalog integer masses are exactly representable in f32 and therefore
+convert to the same f64 values.
+
+## SC-17 — Fast-segment terrain contact
+
+**Defect.** Contact was evaluated only at the post-integration point. At 7 km/s
+and the 64 Hz fixed step the contact point moves ~109 m, so a thin ridge could
+be crossed between samples and missed.
+
+**Fix.** `first_contact_crossing_m` sweeps the previous/current body-fixed chord
+at 25 m steps (capped at 80 samples and 2 km), using the shared
+`contact_altitude_m` law. `resolve_ground_contact` uses the previous
+`RocketRenderState` snapshot and moves the contact point to the first crossing,
+so the existing touchdown/crash logic resolves the impact. Tests cover a ridge
+between two airborne endpoints, a clear path, and a teleport-length segment.
+
+**Residual.** The sweep is a chord approximation between fixed ticks, not a
+continuous surface intersection against the rendered mesh.
+
+## SC-18 — Earth J2 default
+
+**Defect.** Rocket mode defaulted to `PlanetSun`, so the degree-two Earth
+oblateness term was present in the code but inactive unless the operator passed
+`earth-j2` explicitly. J2 is the dominant perturbation for LEO node precession
+and is part of the physical force model, not an optional experiment.
+
+**Fix.** `rocket_force_model_tier(None)` returns `ForceModelTier::EarthJ2`; an
+explicit CLI tier still overrides it. The J2 term is applied only to Earth, so
+a future non-Earth site is unaffected. A unit test pins the default and the
+override.
+
+**Residual.** The committed baseline harness constructs a snapshot without the
+J2 model, so it does not exercise the production J2 path; the dedicated
+`earth_j2_tier_uses_the_snapshot_orientation_and_model` test does.
+
+## Remaining after SC-18
+
+- Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
+  table is required before changing trajectories.
+- Time-warp backlog, live high-order coast integration, closed-form ascent
+  targeting, mixture ratio/chamber pressure, wall temperature, sensor noise and
+  rendezvous remain open.

@@ -1111,10 +1111,9 @@ mod tests {
     /// height; the DEM stores one f32 per shared edge sample, so this is exact.
     #[test]
     fn global_dem_shares_face_seam_samples() {
-        let source = DemTerrainSource::from_path(
-            crate::domain::services::terrain_source::DEFAULT_EARTH_DEM_PATH,
-        )
-        .expect("resident Earth DEM must load");
+        let selection = crate::domain::services::terrain_source::resolved_earth_dem();
+        let source =
+            DemTerrainSource::from_path(&selection.path).expect("resident Earth DEM must load");
         let faces = [
             (CubeFace::PosX, DVec3::X),
             (CubeFace::NegX, -DVec3::X),
@@ -1174,10 +1173,9 @@ mod tests {
     /// every longitude onto the same polar sample.
     #[test]
     fn global_dem_is_continuous_across_the_antimeridian_and_poles() {
-        let source = DemTerrainSource::from_path(
-            crate::domain::services::terrain_source::DEFAULT_EARTH_DEM_PATH,
-        )
-        .expect("resident Earth DEM must load");
+        let selection = crate::domain::services::terrain_source::resolved_earth_dem();
+        let source =
+            DemTerrainSource::from_path(&selection.path).expect("resident Earth DEM must load");
 
         // 1e-6 degrees is about 0.1 m on the ground; the sampled heights must not
         // step by more than the interpolation tolerance at that separation.

@@ -67,6 +67,16 @@ impl Material for SkyMaterial {
     ) -> Result<(), SpecializedMeshPipelineError> {
         // The camera is inside the dome, so both faces must be rasterizable.
         descriptor.primitive.cull_mode = None;
+        // The sky integral is a smooth, low-frequency field. The phone needs
+        // fewer view/sun samples than the desktop to look identical, and this
+        // pass runs behind every terrain and cloud pixel.
+        #[cfg(target_os = "android")]
+        {
+            descriptor.vertex.shader_defs.push("SKY_MOBILE".into());
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push("SKY_MOBILE".into());
+            }
+        }
         Ok(())
     }
 }

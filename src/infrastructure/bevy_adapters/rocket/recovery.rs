@@ -27,6 +27,7 @@ use crate::domain::value_objects::celestial_body_id::CelestialBodyId;
 use crate::domain::value_objects::recovery_deck::RecoveryDeckCoordinates;
 use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 use crate::infrastructure::bevy_adapters::physical_scale::PhysicalScale;
+use crate::infrastructure::bevy_adapters::rocket::presentation::PresentationBodyRotation;
 use crate::infrastructure::bevy_adapters::terrain::render::RenderOrigin;
 use bevy::asset::Assets;
 use bevy::color::Color;
@@ -161,6 +162,7 @@ pub fn ensure_recovery_deck_presentation(
 /// metre below the contact plane.
 pub fn sync_recovery_deck_presentation(
     ephemeris_snapshot: Res<EphemerisSnapshot>,
+    presentation: Option<Res<PresentationBodyRotation>>,
     render_origin: Res<RenderOrigin>,
     physical_scale: Res<PhysicalScale>,
     mut decks: Query<(&RecoveryDeckAnchor, &mut Transform)>,
@@ -171,7 +173,10 @@ pub fn sync_recovery_deck_presentation(
         else {
             continue;
         };
-        let body_to_inertial = body_fixed_to_planet_inertial_rotation(orientation);
+        let body_to_inertial = presentation
+            .as_deref()
+            .map(|presentation| presentation.resolve(orientation))
+            .unwrap_or_else(|| body_fixed_to_planet_inertial_rotation(orientation));
         let up_body_fixed = anchor.position_body_fixed_m.normalize_or_zero();
         let north_body_fixed = (DVec3::Y - up_body_fixed * up_body_fixed.y).normalize_or_zero();
         let Some(attitude) = orientation_from_up_and_heading(

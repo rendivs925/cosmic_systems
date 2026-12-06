@@ -88,9 +88,16 @@ pub struct VegetationParams {
     /// Horizontal wind direction in the patch-local body-fixed frame (unit).
     pub wind_direction: Vec3,
     /// Planet centre in the rebased inertial metre frame (the negated render
-    /// origin). Subtracting it recovers an origin-invariant body position so the
-    /// sway phase stays pinned to the planet when the render origin recentres.
+    /// origin). Subtracting it recovers an origin-invariant planet-relative
+    /// position so the sway phase survives a render-origin recentre.
     pub planet_center: Vec3,
+    /// Rotation from the current inertial render frame into the body-fixed
+    /// frame, as an `xyzw` quaternion. The sway phase is a body-fixed travelling
+    /// wave, so the position must be rotated into that frame before it is
+    /// dotted with the body-fixed wind direction. Without this the phase drifts
+    /// at `planet_angular_rate * radius * wind_spatial_frequency` as the planet
+    /// rotates, which made foliage buzz at several hertz with no wind at all.
+    pub inertial_to_body: Vec4,
 }
 
 impl Default for VegetationParams {
@@ -102,6 +109,7 @@ impl Default for VegetationParams {
             wind_spatial_frequency: WIND_SPATIAL_FREQUENCY_RAD_M,
             wind_direction: Vec3::new(0.82, 0.0, 0.57).normalize(),
             planet_center: Vec3::ZERO,
+            inertial_to_body: Vec4::new(0.0, 0.0, 0.0, 1.0),
         }
     }
 }
@@ -147,6 +155,7 @@ const VEGETATION_PARAM_FIELDS: &[&str] = &[
     "wind_spatial_frequency",
     "wind_direction",
     "planet_center",
+    "inertial_to_body",
 ];
 
 /// Extract the field names of the first `VegetationParams` struct in a shader.
@@ -184,6 +193,7 @@ mod tests {
         assert!(params.wind_spatial_frequency > 0.0 && params.wind_spatial_frequency.is_finite());
         assert!((params.wind_direction.length() - 1.0).abs() < 1e-5);
         assert_eq!(params.planet_center, Vec3::ZERO);
+        assert_eq!(params.inertial_to_body, Vec4::new(0.0, 0.0, 0.0, 1.0));
     }
 
     /// The fallback wind speed must reproduce the tuned default amplitude and
@@ -238,6 +248,44 @@ mod tests {
                     .map(|name| name.to_string())
                     .collect::<Vec<_>>(),
                 "VegetationParams field order drifted from a vegetation shader"
+            );
+        }
+    }
+
+    /// The wind phase is a body-fixed travelling wave. It must be evaluated
+    /// from a body-fixed position, never by dotting the inertial position with
+    /// the body-fixed wind vector: Earth's rotation alone advanced that phase at
+    /// `omega * radius * wind_spatial_frequency` (~37 rad/s at the surface), so
+    /// every plant buzzed at several hertz with the wind clock at zero.
+    #[test]
+    fn sway_phase_is_evaluated_in_the_body_frame() {
+        for (name, source) in [
+            (
+                "vegetation.wgsl",
+                include_str!("../../../../assets/shaders/vegetation.wgsl"),
+            ),
+            (
+                "vegetation_prepass.wgsl",
+                include_str!("../../../../assets/shaders/vegetation_prepass.wgsl"),
+            ),
+        ] {
+            assert!(
+                source.contains("inertial_to_body: vec4<f32>"),
+                "{name} must receive the inertial-to-body rotation"
+            );
+            assert!(
+                source.contains("rotate_by_quat(vegetation.inertial_to_body, planet_relative)"),
+                "{name} must rotate the planet-relative position into the body frame"
+            );
+            assert!(
+                source.contains("let planet_relative = base_world.xyz - vegetation.planet_center;"),
+                "{name} must subtract the render-origin planet centre first"
+            );
+            assert!(
+                !source.contains(
+                    "dot(base_world.xyz - vegetation.planet_center, vegetation.wind_direction)"
+                ),
+                "{name} still phases in the inertial frame"
             );
         }
     }

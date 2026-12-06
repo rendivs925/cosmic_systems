@@ -4,6 +4,8 @@
 //! and on-screen controls read as one system. Values are logical pixels (dp).
 //! Touch targets follow the 48 dp minimum with a 56 dp default.
 
+#![allow(dead_code)] // Complete design-token scale; not every token is consumed yet.
+
 use bevy::prelude::*;
 
 // Spacing scale (4 dp base).

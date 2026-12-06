@@ -32,6 +32,9 @@ use crate::infrastructure::bevy_adapters::entity_components::Selectable;
 use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 use crate::infrastructure::bevy_adapters::physical_scale::PhysicalScale;
 use crate::infrastructure::bevy_adapters::rocket::components::*;
+use crate::infrastructure::bevy_adapters::rocket::presentation::{
+    resolve_presentation_rotation, PresentationBodyRotation,
+};
 use crate::infrastructure::bevy_adapters::rocket::telemetry::FlightRecorder;
 use crate::infrastructure::bevy_adapters::terrain::cutouts::TerrainMeshCutouts;
 use crate::infrastructure::bevy_adapters::terrain::render::RenderOrigin;
@@ -222,6 +225,7 @@ fn spawn_rocket_core(commands: &mut Commands, setup: &LaunchSetup) -> Entity {
             TorqueAccumulator::default(),
             GravityAcceleration::default(),
             SpecificForceAcceleration::default(),
+            PreContactVelocity::default(),
             RocketPlanetBinding {
                 planet_name: CelestialBodyId::earth(),
             },
@@ -832,6 +836,7 @@ fn spawn_tower_member(
 /// ephemeris and render-origin boundary as the rocket and terrain patches.
 pub fn sync_launch_pad_presentation(
     ephemeris_snapshot: Res<EphemerisSnapshot>,
+    presentation: Option<Res<PresentationBodyRotation>>,
     render_origin: Res<RenderOrigin>,
     physical_scale: Res<PhysicalScale>,
     mut pads: Query<(&LaunchPadPresentation, &mut Transform)>,
@@ -842,7 +847,7 @@ pub fn sync_launch_pad_presentation(
         else {
             continue;
         };
-        let body_to_inertial = body_fixed_to_planet_inertial_rotation(orientation);
+        let body_to_inertial = resolve_presentation_rotation(presentation.as_deref(), orientation);
         let Some(attitude) = orientation_from_up_and_heading(
             body_to_inertial * pad.normal_body_fixed,
             body_to_inertial * pad.heading_body_fixed,

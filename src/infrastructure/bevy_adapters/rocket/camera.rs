@@ -1,15 +1,16 @@
 // Rocket camera mode systems for different viewing perspectives.
 
 use super::components::*;
-use super::presentation::render_dynamics_state;
+use super::presentation::{render_dynamics_state, resolve_presentation_rotation};
 use crate::domain::services::cube_sphere::{PatchGeometry, TerrainPatch};
-use crate::domain::services::reference_frames::body_fixed_to_planet_inertial_rotation;
 use crate::infrastructure::bevy_adapters::entity_components::PlanetComponent;
 use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 use crate::infrastructure::bevy_adapters::terrain::render::RenderOrigin;
 use crate::infrastructure::bevy_adapters::terrain::streaming::TerrainStreamingResource;
 use crate::infrastructure::bevy_adapters::terrain::surface::surface_radius;
+use crate::infrastructure::bevy_adapters::ui_components::CameraTouchGuard;
 use bevy::input::mouse::{MouseMotion, MouseWheel};
+use bevy::input::touch::{Touch, Touches};
 use bevy::math::{DQuat, DVec3};
 use bevy::math::{Quat, Vec3};
 use bevy::pbr::{DistanceFog, FogFalloff};
@@ -82,6 +83,13 @@ pub fn setup_rocket_camera_and_origin(
             proj.near = 0.5;
             proj.far = 100_000.0;
         }
+        // Bloom is a multi-pass full-screen effect inherited from the shared
+        // solar camera. Flight lighting does not need it, and on the phone it
+        // competes with terrain/cloud fill. Keep HDR/tonemapping, drop Bloom.
+        #[cfg(target_os = "android")]
+        commands
+            .entity(entity)
+            .remove::<bevy::post_process::bloom::Bloom>();
         commands.entity(entity).insert((
             // Flight presentation is calibrated to physical sunlight: HDR keeps
             // highlight range for the solar disc, and the sunlight exposure
@@ -203,6 +211,81 @@ pub fn handle_free_camera_input(
     }
 }
 
+/// Touch camera: one-finger drag orbits, two-finger pinch zooms.
+///
+/// Android has no mouse, so `handle_free_camera_input` cannot see a gesture.
+/// A drag that starts above the on-screen control bar switches to the free
+/// orbit and applies the touch delta; a pinch scales the orbit distance. The
+/// gesture comes from `Touches` deltas, so it is independent of frame rate and
+/// of the render origin. Touches that start on the control bar belong to a
+/// button and are ignored here.
+pub fn handle_touch_camera_input(
+    touches: Res<Touches>,
+    windows: Query<&Window>,
+    config: Res<RocketCameraConfig>,
+    guard: Option<Res<CameraTouchGuard>>,
+    mut controller_query: Query<&mut RocketCameraController>,
+) {
+    let active: Vec<&Touch> = touches.iter().collect();
+    if active.is_empty() {
+        return;
+    }
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let blocked_bottom =
+        window.height() - guard.as_deref().map_or(0.0, |guard| guard.bottom_px) - 2.0;
+    if active
+        .iter()
+        .any(|touch| touch.start_position().y > blocked_bottom)
+    {
+        return;
+    }
+
+    if active.len() >= 2 {
+        let first = active[0];
+        let second = active[1];
+        let previous = first
+            .previous_position()
+            .distance(second.previous_position());
+        let current = first.position().distance(second.position());
+        if previous > 1.0 && current > 1.0 {
+            let scale = current / previous;
+            for mut controller in &mut controller_query {
+                if controller.current_mode != RocketCameraMode::Free
+                    && controller.target_mode != RocketCameraMode::Free
+                {
+                    controller.free_orbit_distance =
+                        (config.chase_distance * 1.5).clamp(20.0, 40_000.0);
+                    controller.request_mode(RocketCameraMode::Free);
+                }
+                controller.free_orbit_distance =
+                    (controller.free_orbit_distance / scale).clamp(20.0, 40_000.0);
+            }
+        }
+        return;
+    }
+
+    let delta = active[0].delta();
+    if delta.length_squared() < 0.25 {
+        return;
+    }
+    for mut controller in &mut controller_query {
+        if controller.current_mode != RocketCameraMode::Free
+            && controller.target_mode != RocketCameraMode::Free
+        {
+            // Start from a framing comparable to the chase view instead of the
+            // controller's 600 m default, which would shrink the pad to a dot
+            // on the first touch.
+            controller.free_orbit_distance = (config.chase_distance * 1.5).clamp(20.0, 40_000.0);
+            controller.request_mode(RocketCameraMode::Free);
+        }
+        controller.free_orbit_yaw -= delta.x * 0.005;
+        controller.free_orbit_pitch =
+            (controller.free_orbit_pitch + delta.y * 0.005).clamp(0.05, 1.45);
+    }
+}
+
 /// System to update rocket camera based on current mode.
 /// Operates in flight units (1 unit = 1 meter) using the rocket's Transform,
 /// which `interpolate_render_transform` refreshes every frame from the
@@ -219,6 +302,7 @@ pub fn update_rocket_camera(
     fixed_time: Res<Time<Fixed>>,
     config: Res<RocketCameraConfig>,
     render_origin: Res<RenderOrigin>,
+    presentation: Option<Res<super::presentation::PresentationBodyRotation>>,
     streaming: Option<Res<TerrainStreamingResource>>,
     ephemeris: Res<EphemerisSnapshot>,
     planet_query: Query<(&PlanetComponent, &Transform), Without<Camera3d>>,
@@ -362,7 +446,7 @@ pub fn update_rocket_camera(
                 render_pose.translation = camera_above_streamed_surface(
                     render_pose.translation,
                     render_origin.origin,
-                    body_fixed_to_planet_inertial_rotation(orientation),
+                    resolve_presentation_rotation(presentation.as_deref(), orientation),
                     streaming
                         .generated
                         .iter()
@@ -472,6 +556,47 @@ fn camera_smoothing_alpha(smooth_factor: f32, delta_seconds: f32) -> f32 {
         return 1.0;
     }
     1.0 - (1.0 - smooth_factor).powf((delta_seconds.max(0.0)) * 60.0)
+}
+
+/// First-order response rate for the flight camera's near/far planes, in
+/// inverse seconds. The projection is smoothed across mode and altitude changes
+/// so the depth range cannot pop; a 0.5 s time constant hides a mode switch and
+/// still keeps the far plane beyond the geometric horizon during a fast ascent.
+const PROJECTION_SMOOTHING_RATE_PER_S: f32 = 2.0;
+
+/// Fraction of the remaining error to remove over `delta_seconds` for a
+/// first-order exponential response with time constant `1/rate`.
+///
+/// This is deliberately expressed as `1 - exp(-rate * dt)`: composing the
+/// result across `n` steps of `dt` equals one step of `n * dt`, so the visible
+/// transition takes the same wall-clock time at 7 fps and at 120 fps.
+fn exponential_smoothing_fraction(rate_per_second: f32, delta_seconds: f32) -> f32 {
+    if rate_per_second <= 0.0 {
+        return 0.0;
+    }
+    1.0 - (-rate_per_second * delta_seconds.max(0.0)).exp()
+}
+
+/// Advance a perspective near/far pair toward its target without ever letting
+/// the far plane cross the near plane.
+///
+/// The far target is floored at `1.1 * near` because the near and far planes
+/// converge from different previous modes: interpolating them independently can
+/// momentarily invert the frustum, which is an invalid projection rather than a
+/// visual artifact.
+fn smooth_projection_planes(
+    current_near: f32,
+    current_far: f32,
+    target_near: f32,
+    target_far: f32,
+    alpha: f32,
+) -> (f32, f32) {
+    let alpha = alpha.clamp(0.0, 1.0);
+    let near = current_near.lerp(target_near.max(f32::MIN_POSITIVE), alpha);
+    let far = current_far
+        .lerp(target_far.max(near * 1.1), alpha)
+        .max(near * 1.1);
+    (near, far)
 }
 
 /// Camera rotation looking from `eye` at `target`, with an up reference that is
@@ -680,6 +805,7 @@ fn compute_free_camera(
 
 /// System to update the camera near/far planes for rocket mode.
 pub fn update_rocket_camera_projection(
+    time: Res<Time>,
     camera_mode: Res<RocketCameraMode>,
     rocket_query: Query<&RocketPhysicsState, PrimaryVehicle>,
     rocket_binding_query: Query<&RocketPlanetBinding, PrimaryVehicle>,
@@ -706,6 +832,12 @@ pub fn update_rocket_camera_projection(
     // that intersection turns the curved globe into a flat far-plane slice.
     let horizon_distance_m =
         (height_above_surface * (2.0 * planet_radius + height_above_surface)).sqrt();
+
+    // One frame-rate-independent response. The previous fixed `0.016 s` step was
+    // a 60 Hz assumption: on the target phone at 7-13 fps the far plane moved
+    // 5-8x slower than intended, so during ascent it trailed the geometric
+    // horizon by kilometres and sliced the curved globe with the far plane.
+    let alpha = exponential_smoothing_fraction(PROJECTION_SMOOTHING_RATE_PER_S, time.delta_secs());
 
     for projection in camera_query.iter_mut() {
         if let Projection::Perspective(proj) = projection.into_inner() {
@@ -738,9 +870,10 @@ pub fn update_rocket_camera_projection(
                 }
             };
 
-            let lerp = 1.0 - (-2.0_f32 * 0.016).exp(); // ~60Hz
-            proj.near = proj.near.lerp(near, lerp);
-            proj.far = proj.far.lerp(far.clamp(proj.near * 1.1, far), lerp);
+            let (smoothed_near, smoothed_far) =
+                smooth_projection_planes(proj.near, proj.far, near, far, alpha);
+            proj.near = smoothed_near;
+            proj.far = smoothed_far;
         }
     }
 }
@@ -951,6 +1084,51 @@ mod tests {
         let at_60_fps = advance(1.0 / 60.0, 60);
         let at_120_fps = advance(1.0 / 120.0, 120);
         assert!((at_60_fps - at_120_fps).abs() < 1e-5);
+    }
+
+    #[test]
+    fn projection_smoothing_is_independent_of_render_frame_rate() {
+        let start = (10.0_f32, 19_000_000.0_f32);
+        let target = (0.5_f32, 100_000.0_f32);
+        let simulate = |delta_seconds: f32, frames: usize| {
+            let mut planes = start;
+            for _ in 0..frames {
+                let alpha =
+                    exponential_smoothing_fraction(PROJECTION_SMOOTHING_RATE_PER_S, delta_seconds);
+                planes = smooth_projection_planes(planes.0, planes.1, target.0, target.1, alpha);
+            }
+            planes
+        };
+
+        // Two seconds of wall-clock time at the desktop rate and at the worst
+        // frame rate observed on the target phone.
+        let at_60_fps = simulate(1.0 / 60.0, 120);
+        let at_8_fps = simulate(1.0 / 8.0, 16);
+
+        let near_progress = |planes: (f32, f32)| (start.0 - planes.0) / (start.0 - target.0);
+        let far_progress = |planes: (f32, f32)| (start.1 - planes.1) / (start.1 - target.1);
+        let expected = 1.0 - (-PROJECTION_SMOOTHING_RATE_PER_S * 2.0).exp();
+
+        assert!((near_progress(at_60_fps) - near_progress(at_8_fps)).abs() < 1e-4);
+        assert!((far_progress(at_60_fps) - far_progress(at_8_fps)).abs() < 1e-4);
+        assert!((near_progress(at_60_fps) - expected).abs() < 1e-4);
+        assert!((far_progress(at_60_fps) - expected).abs() < 1e-4);
+    }
+
+    #[test]
+    fn projection_planes_keep_far_beyond_near_during_a_mode_change() {
+        // Orbital (near 10 m) to cockpit (near 1 cm) while the far target also
+        // shrinks by three orders of magnitude.
+        let mut planes = (10.0_f32, 19_000_000.0_f32);
+        for _ in 0..120 {
+            planes = smooth_projection_planes(planes.0, planes.1, 0.01, 5_000.0, 0.25);
+            assert!(planes.1 > planes.0, "frustum inverted: {planes:?}");
+            assert!(planes.0.is_finite() && planes.1.is_finite());
+        }
+        // A pathological target whose far plane is below the near plane must
+        // still produce a valid frustum instead of panicking in `clamp`.
+        let (near, far) = smooth_projection_planes(500.0, 600.0, 0.01, 0.02, 1.0);
+        assert!(far > near);
     }
 
     #[test]

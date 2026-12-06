@@ -8,9 +8,11 @@ use super::events::{
 };
 use super::gravity_orbit::ActiveForceModel;
 use crate::domain::entities::rocket::EngineState;
-use crate::domain::services::aerodynamics::{angle_of_attack, angle_of_sideslip};
+use crate::domain::services::aerodynamics::{total_angle_of_attack, total_sideslip};
 use crate::domain::services::regression::RocketStateSample;
-use crate::domain::services::rocket_propulsion::{stage_thrust_body, STANDARD_GRAVITY_MPS2};
+use crate::domain::services::rocket_propulsion::{
+    stage_thrust_body, StagedDeltaVInput, STANDARD_GRAVITY_MPS2,
+};
 use crate::domain::services::simulation_artifact::{
     SimulationEventType, SimulationTelemetryEvent, SimulationTelemetryFrame,
 };
@@ -227,7 +229,7 @@ pub fn build_simulation_telemetry_frame(
             .propulsion
             .propellant_remaining_kg
             .iter()
-            .map(|value| f64::from(*value))
+            .copied()
             .sum(),
         throttle_unit: f64::from(access.propulsion.throttle),
         mach_number: access.conditions.mach_number,
@@ -238,9 +240,9 @@ pub fn build_simulation_telemetry_frame(
             access.collision.ground_contact,
             crate::domain::services::terrain_collision::GroundContact::None
         ),
-        angle_of_attack_rad: Some(angle_of_attack(
+        angle_of_attack_rad: total_angle_of_attack(
             dynamics.orientation.inverse() * access.conditions.atmosphere_relative_velocity_mps,
-        )),
+        ),
         total_heat_flux_w_m2: Some(access.thermal.total_heat_flux_w_m2),
         gravitational_parameter_m3_s2,
         applied_thrust_n: access.applied.map(|value| value.thrust_n),
@@ -288,6 +290,10 @@ pub struct TelemetryContext<'a> {
     pub angular_velocity_radps: DVec3,
     pub mass_kg: f64,
     pub propulsion: &'a RocketPropulsion,
+    /// Latest guidance/player command. Optional so isolated domain fixtures do
+    /// not need to construct a command component; production always supplies
+    /// it.
+    pub commands: Option<&'a RocketCommands>,
     pub mission_state: &'a RocketMissionState,
     pub autopilot: &'a RocketAutopilot,
     pub orbital: &'a OrbitalElements,
@@ -312,7 +318,6 @@ struct TelemetryThrust {
 
 #[derive(Debug, Clone, Copy)]
 struct TelemetryMassProperties {
-    dry_mass_kg: f64,
     propellant_fraction: f64,
     active_stage_propellant_kg: f64,
     active_stage_propellant_fraction: f64,
@@ -329,11 +334,22 @@ impl<'a> TelemetryContext<'a> {
         }
 
         let up_dir = self.position_m / radius;
-        let altitude_m = (radius - self.planet_radius_m).max(0.0);
+        // MSL is AGL plus the local orthometric surface elevation. The terrain
+        // authority supplies that offset, including the local geoid undulation;
+        // subtracting only the catalog mean radius would report ellipsoidal
+        // height above a sphere, not height above sea level.
+        let altitude_msl_m =
+            (self.collision.com_altitude_agl_m + self.collision.surface_elevation_msl_m).max(0.0);
         let relative_velocity = self.conditions.atmosphere_relative_velocity_mps;
-        let speed = self.conditions.airspeed_mps;
+        // The atmosphere is co-rotating (no wind model), so the air-relative
+        // and ground-relative speeds coincide. The inertial speed is
+        // deliberately a separate channel: in orbit it differs by the surface
+        // rotation (up to ~465 m/s at the equator).
+        let ground_speed = self.conditions.airspeed_mps;
+        let airspeed = self.conditions.airspeed_mps;
+        let inertial_speed = self.velocity_mps.length();
         let vertical_speed = relative_velocity.dot(up_dir);
-        let horizontal_speed = (speed * speed - vertical_speed * vertical_speed)
+        let horizontal_speed = (ground_speed * ground_speed - vertical_speed * vertical_speed)
             .max(0.0)
             .sqrt();
 
@@ -363,8 +379,10 @@ impl<'a> TelemetryContext<'a> {
         );
 
         let body_velocity = self.orientation.inverse() * relative_velocity;
-        let aoa = angle_of_attack(body_velocity).to_degrees();
-        let aos = angle_of_sideslip(body_velocity).to_degrees();
+        // The total flow angle is the physical AoA/sideslip. Undefined at zero
+        // airspeed; report NaN rather than a fabricated zero.
+        let aoa = total_angle_of_attack(body_velocity).map_or(f64::NAN, |angle| angle.to_degrees());
+        let aos = total_sideslip(body_velocity).map_or(f64::NAN, |angle| angle.to_degrees());
 
         let ang_vel = self.angular_velocity_radps;
         let roll_rate = ang_vel.y.to_degrees();
@@ -404,19 +422,44 @@ impl<'a> TelemetryContext<'a> {
 
         let mass_properties = self.compute_mass_properties();
 
-        let delta_v = Self::compute_delta_v(
-            self.mass_kg,
-            mass_properties.dry_mass_kg,
-            thrust.isp_vacuum_s,
-        );
+        let delta_v = StagedDeltaVInput {
+            stages: &self.propulsion.vehicle.stages,
+            propellant_remaining_kg: &self.propulsion.propellant_remaining_kg,
+            active_stage: self.propulsion.active_stage,
+            attached_payload_kg: self.propulsion.attached_payload_kg,
+            boosters: self.propulsion.vehicle.parallel_boosters.as_ref(),
+            booster_propellant_remaining_kg: self
+                .propulsion
+                .attached_booster_inventory()
+                .unwrap_or_default(),
+            active_engine_count: None,
+        }
+        .calculate();
+
+        // Signed height above the launch-pad plane. The autopilot target is the
+        // pad (or recovery deck) in the planet-centered inertial frame; its
+        // radial direction is the local pad normal.
+        let altitude_launch_site_m =
+            if self.autopilot.target_landing_position_m.length_squared() > 1.0 {
+                (self.position_m - self.autopilot.target_landing_position_m)
+                    .dot(self.autopilot.target_landing_position_m.normalize())
+            } else {
+                f64::NAN
+            };
+        let throttle_commanded = self
+            .commands
+            .map_or(self.propulsion.throttle, |commands| commands.throttle_cmd);
 
         // Blackout authority is the CommsState component written by
         // compute_plasma_blackout; telemetry only mirrors it here.
         let plasma_blackout = self.comms.in_blackout;
 
         DerivedTelemetry {
-            altitude_m,
-            speed,
+            altitude_msl_m,
+            altitude_launch_site_m,
+            inertial_speed,
+            ground_speed,
+            airspeed,
             vertical_speed,
             horizontal_speed,
             mach,
@@ -431,6 +474,7 @@ impl<'a> TelemetryContext<'a> {
             active_stage_initial_propellant_kg: mass_properties.active_stage_initial_propellant_kg,
             total_propellant_kg: mass_properties.total_propellant_kg,
             delta_v,
+            throttle_commanded,
             aoa,
             aos,
             roll_rate,
@@ -506,17 +550,13 @@ impl<'a> TelemetryContext<'a> {
                     boosters.stage.propellant_mass_kg as f64 * boosters.count() as f64
                 });
         let total_propellant_remaining: f64 =
-            self.propulsion.propellant_remaining_kg.iter().sum::<f32>() as f64
+            self.propulsion.propellant_remaining_kg.iter().sum::<f64>()
                 + self
                     .propulsion
                     .attached_booster_inventory()
                     .unwrap_or_default()
                     .iter()
-                    .sum::<f32>() as f64;
-        // Physics is the sole wet-mass authority. Subtracting its live attached
-        // propellant inventory preserves every structural change, including
-        // fairing and booster separation plus ablation mass loss.
-        let dry_mass = (self.mass_kg - total_propellant_remaining).max(0.0);
+                    .sum::<f64>();
         let propellant_fraction = if total_propellant_initial > 0.0 {
             total_propellant_remaining / total_propellant_initial
         } else {
@@ -531,7 +571,7 @@ impl<'a> TelemetryContext<'a> {
             .propellant_remaining_kg
             .get(active_stage)
             .copied()
-            .unwrap_or(0.0) as f64;
+            .unwrap_or(0.0);
         let active_stage_initial_propellant_kg = self
             .propulsion
             .vehicle
@@ -545,7 +585,6 @@ impl<'a> TelemetryContext<'a> {
             0.0
         };
         TelemetryMassProperties {
-            dry_mass_kg: dry_mass,
             propellant_fraction,
             active_stage_propellant_kg,
             active_stage_propellant_fraction,
@@ -553,21 +592,16 @@ impl<'a> TelemetryContext<'a> {
             total_propellant_kg: total_propellant_remaining,
         }
     }
-
-    fn compute_delta_v(initial_mass: f64, dry_mass: f64, isp_vac: f64) -> f64 {
-        if initial_mass > dry_mass && dry_mass > 0.0 && isp_vac > 0.0 {
-            isp_vac * STANDARD_GRAVITY_MPS2 * (initial_mass / dry_mass).ln()
-        } else {
-            0.0
-        }
-    }
 }
 
 /// Pre-computed derived telemetry values to avoid duplication.
 #[derive(Debug, Clone, Default)]
 struct DerivedTelemetry {
-    altitude_m: f64,
-    speed: f64,
+    altitude_msl_m: f64,
+    altitude_launch_site_m: f64,
+    inertial_speed: f64,
+    ground_speed: f64,
+    airspeed: f64,
     vertical_speed: f64,
     horizontal_speed: f64,
     mach: f64,
@@ -582,6 +616,7 @@ struct DerivedTelemetry {
     active_stage_initial_propellant_kg: f64,
     total_propellant_kg: f64,
     delta_v: f64,
+    throttle_commanded: f32,
     aoa: f64,
     aos: f64,
     roll_rate: f64,
@@ -601,9 +636,13 @@ pub fn compute_telemetry_from_context<'a>(ctx: &TelemetryContext<'a>) -> RocketT
 
     RocketTelemetry {
         force_model: ctx.force_model.validation_report(),
-        altitude_agl_m: ctx.collision.radar_altitude_m,
-        altitude_msl_m: d.altitude_m,
-        velocity_total_mps: d.speed,
+        altitude_agl_m: ctx.collision.com_altitude_agl_m,
+        altitude_msl_m: d.altitude_msl_m,
+        altitude_launch_site_m: d.altitude_launch_site_m,
+        inertial_speed_mps: d.inertial_speed,
+        ground_speed_mps: d.ground_speed,
+        airspeed_mps: d.airspeed,
+        velocity_total_mps: d.ground_speed,
         velocity_vertical_mps: d.vertical_speed,
         velocity_horizontal_mps: d.horizontal_speed,
         mach_number: d.mach,
@@ -680,6 +719,7 @@ pub fn compute_telemetry_from_context<'a>(ctx: &TelemetryContext<'a>) -> RocketT
         pitch_rate_dps: d.pitch_rate,
         yaw_rate_dps: d.yaw_rate,
         throttle: ctx.propulsion.throttle,
+        throttle_commanded: d.throttle_commanded,
         gimbal_pitch_deg: ctx.propulsion.gimbal_pitch_rad.to_degrees(),
         gimbal_yaw_deg: ctx.propulsion.gimbal_yaw_rad.to_degrees(),
         radar_altitude_m: ctx.collision.radar_altitude_m,
@@ -724,6 +764,7 @@ pub fn compute_rocket_telemetry_system(
             &RocketPlanetBinding,
             &RocketPhysicsState,
             &RocketPropulsion,
+            Option<&RocketCommands>,
             &RocketMissionState,
             &RocketAutopilot,
             &OrbitalElements,
@@ -748,6 +789,7 @@ pub fn compute_rocket_telemetry_system(
         binding,
         rocket,
         propulsion,
+        commands,
         mission_state,
         autopilot,
         orbital,
@@ -785,6 +827,7 @@ pub fn compute_rocket_telemetry_system(
             angular_velocity_radps: rocket.dynamics.angular_velocity_radps,
             mass_kg: rocket.dynamics.mass_kg,
             propulsion,
+            commands,
             mission_state,
             autopilot,
             orbital,
@@ -838,6 +881,7 @@ pub fn record_flight_data_system(
         &RocketPlanetBinding,
         &RocketPhysicsState,
         &RocketPropulsion,
+        Option<&RocketCommands>,
         &RocketMissionState,
         &RocketAutopilot,
         &OrbitalElements,
@@ -859,6 +903,7 @@ pub fn record_flight_data_system(
         binding,
         rocket,
         propulsion,
+        commands,
         mission_state,
         autopilot,
         orbital,
@@ -904,6 +949,7 @@ pub fn record_flight_data_system(
             angular_velocity_radps: rocket.dynamics.angular_velocity_radps,
             mass_kg: rocket.dynamics.mass_kg,
             propulsion,
+            commands,
             mission_state,
             autopilot,
             orbital,
@@ -1090,6 +1136,7 @@ mod g_load_tests {
             angular_velocity_radps: DVec3::ZERO,
             mass_kg: MASS_KG,
             propulsion: &propulsion,
+            commands: None,
             mission_state: &mission_state,
             autopilot: &autopilot,
             orbital: &orbital,
@@ -1154,6 +1201,7 @@ mod g_load_tests {
             angular_velocity_radps: DVec3::ZERO,
             mass_kg: MASS_KG,
             propulsion: &propulsion,
+            commands: None,
             mission_state: &mission_state,
             autopilot: &autopilot,
             orbital: &orbital,
@@ -1222,6 +1270,7 @@ mod g_load_tests {
             angular_velocity_radps: DVec3::ZERO,
             mass_kg: MASS_KG,
             propulsion: &propulsion,
+            commands: None,
             mission_state: &mission_state,
             autopilot: &autopilot,
             orbital: &orbital,
@@ -1241,6 +1290,205 @@ mod g_load_tests {
             "coasting in vacuum must read 0 g, got {}",
             t.g_load
         );
+    }
+
+    #[test]
+    fn speed_channels_keep_inertial_and_ground_frames_distinct() {
+        let vehicle = single_engine_vehicle(0.0);
+        let propulsion = RocketPropulsion {
+            vehicle,
+            active_stage: 0,
+            propellant_remaining_kg: vec![600.0],
+            booster_attachment: BoosterAttachmentState::Detached,
+            throttle: 0.0,
+            gimbal_pitch_rad: 0.0,
+            gimbal_yaw_rad: 0.0,
+            time_since_separation_s: 0.0,
+            ullage_settle_time_s: 0.0,
+            separations_count: 0,
+            attached_payload_kg: 0.0,
+        };
+        let mission_state = RocketMissionState::default();
+        let autopilot = RocketAutopilot::default();
+        let orbital = OrbitalElements::default();
+        // Co-rotating atmosphere at rest relative to the surface: airspeed 0,
+        // while the inertial state carries the surface-rotation velocity.
+        let conditions = RocketFlightConditions::from_sample(FlightConditions::from_atmosphere(
+            0.0,
+            EarthAtmosphere.properties(0.0),
+            DVec3::ZERO,
+        ));
+        let comms = CommsState::default();
+        let aero_forces = AerodynamicForces::default();
+        let thermal = ThermalState::default();
+        let ablation = AblationState::default();
+        let parachute = ParachuteState::default();
+        let collision = TerrainCollisionState {
+            com_altitude_agl_m: 1_000.0,
+            surface_elevation_msl_m: 3.0,
+            ..Default::default()
+        };
+        let t = telemetry(&TelemetryContext {
+            sim_time: 0.0,
+            dt: 1.0 / 60.0,
+            planet_mu_m3_s2: gravitational_parameter(EARTH_MASS_KG),
+            planet_radius_m: EARTH_RADIUS_M,
+            position_m: DVec3::new(EARTH_RADIUS_M + 997.0, 0.0, 0.0),
+            velocity_mps: DVec3::new(0.0, 0.0, 465.0),
+            orientation: DQuat::IDENTITY,
+            angular_velocity_radps: DVec3::ZERO,
+            mass_kg: MASS_KG,
+            propulsion: &propulsion,
+            commands: None,
+            mission_state: &mission_state,
+            autopilot: &autopilot,
+            orbital: &orbital,
+            conditions: &conditions,
+            comms: &comms,
+            aero_forces: &aero_forces,
+            specific_force: None,
+            thermal: &thermal,
+            ablation: &ablation,
+            parachute: &parachute,
+            collision: &collision,
+            force_model: crate::domain::services::gravity::ForceModelConfig::default(),
+        });
+
+        assert!((t.inertial_speed_mps - 465.0).abs() < 1e-9);
+        assert!(t.ground_speed_mps.abs() < 1e-9);
+        assert!(t.airspeed_mps.abs() < 1e-9);
+        // MSL = AGL + local orthometric surface elevation.
+        assert!((t.altitude_agl_m - 1_000.0).abs() < 1e-9);
+        assert!((t.altitude_msl_m - 1_003.0).abs() < 1e-9);
+        assert!((t.radar_altitude_m - 0.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn telemetry_delta_v_uses_the_staged_budget() {
+        let vehicle = Rocket::falcon9_test_fixture();
+        let payload = vehicle.stages[1].fairing_dry_mass_kg.unwrap_or(0.0);
+        let propellant_remaining_kg: Vec<f64> = vehicle
+            .stages
+            .iter()
+            .map(|stage| f64::from(stage.propellant_mass_kg))
+            .collect();
+        let mass_kg = vehicle.total_dry_mass_kg() as f64
+            + vehicle.total_propellant_mass_kg() as f64
+            + f64::from(payload);
+        let propulsion = RocketPropulsion {
+            vehicle,
+            active_stage: 0,
+            propellant_remaining_kg,
+            booster_attachment: BoosterAttachmentState::Detached,
+            throttle: 0.0,
+            gimbal_pitch_rad: 0.0,
+            gimbal_yaw_rad: 0.0,
+            time_since_separation_s: 0.0,
+            ullage_settle_time_s: 0.0,
+            separations_count: 0,
+            attached_payload_kg: payload,
+        };
+        let mission_state = RocketMissionState::PreLaunch;
+        let autopilot = RocketAutopilot::default();
+        let orbital = OrbitalElements::default();
+        let conditions = RocketFlightConditions::default();
+        let comms = CommsState::default();
+        let aero_forces = AerodynamicForces::default();
+        let thermal = ThermalState::default();
+        let ablation = AblationState::default();
+        let parachute = ParachuteState::default();
+        let collision = TerrainCollisionState::default();
+        let t = telemetry(&TelemetryContext {
+            sim_time: 0.0,
+            dt: 1.0 / 64.0,
+            planet_mu_m3_s2: gravitational_parameter(EARTH_MASS_KG),
+            planet_radius_m: EARTH_RADIUS_M,
+            position_m: DVec3::new(EARTH_RADIUS_M, 0.0, 0.0),
+            velocity_mps: DVec3::ZERO,
+            orientation: DQuat::IDENTITY,
+            angular_velocity_radps: DVec3::ZERO,
+            mass_kg,
+            propulsion: &propulsion,
+            commands: None,
+            mission_state: &mission_state,
+            autopilot: &autopilot,
+            orbital: &orbital,
+            conditions: &conditions,
+            comms: &comms,
+            aero_forces: &aero_forces,
+            specific_force: None,
+            thermal: &thermal,
+            ablation: &ablation,
+            parachute: &parachute,
+            collision: &collision,
+            force_model: crate::domain::services::gravity::ForceModelConfig::default(),
+        });
+
+        assert!(
+            (t.delta_v_remaining_mps - 14_300.0).abs() < 600.0,
+            "staged delta-v {} is not the ~14.3 km/s budget",
+            t.delta_v_remaining_mps
+        );
+    }
+
+    #[test]
+    fn zero_airspeed_leaves_flow_angles_undefined() {
+        let vehicle = single_engine_vehicle(0.0);
+        let propulsion = RocketPropulsion {
+            vehicle,
+            active_stage: 0,
+            propellant_remaining_kg: vec![600.0],
+            booster_attachment: BoosterAttachmentState::Detached,
+            throttle: 0.0,
+            gimbal_pitch_rad: 0.0,
+            gimbal_yaw_rad: 0.0,
+            time_since_separation_s: 0.0,
+            ullage_settle_time_s: 0.0,
+            separations_count: 0,
+            attached_payload_kg: 0.0,
+        };
+        let mission_state = RocketMissionState::default();
+        let autopilot = RocketAutopilot::default();
+        let orbital = OrbitalElements::default();
+        let conditions = RocketFlightConditions::from_sample(FlightConditions::from_atmosphere(
+            0.0,
+            EarthAtmosphere.properties(0.0),
+            DVec3::ZERO,
+        ));
+        let comms = CommsState::default();
+        let aero_forces = AerodynamicForces::default();
+        let thermal = ThermalState::default();
+        let ablation = AblationState::default();
+        let parachute = ParachuteState::default();
+        let collision = TerrainCollisionState::default();
+        let t = telemetry(&TelemetryContext {
+            sim_time: 0.0,
+            dt: 1.0 / 60.0,
+            planet_mu_m3_s2: gravitational_parameter(EARTH_MASS_KG),
+            planet_radius_m: EARTH_RADIUS_M,
+            position_m: DVec3::new(EARTH_RADIUS_M, 0.0, 0.0),
+            velocity_mps: DVec3::ZERO,
+            orientation: DQuat::IDENTITY,
+            angular_velocity_radps: DVec3::ZERO,
+            mass_kg: MASS_KG,
+            propulsion: &propulsion,
+            commands: None,
+            mission_state: &mission_state,
+            autopilot: &autopilot,
+            orbital: &orbital,
+            conditions: &conditions,
+            comms: &comms,
+            aero_forces: &aero_forces,
+            specific_force: None,
+            thermal: &thermal,
+            ablation: &ablation,
+            parachute: &parachute,
+            collision: &collision,
+            force_model: crate::domain::services::gravity::ForceModelConfig::default(),
+        });
+
+        assert!(t.angle_of_attack_deg.is_nan());
+        assert!(t.sideslip_angle_deg.is_nan());
     }
 
     #[test]
@@ -1285,6 +1533,7 @@ mod g_load_tests {
             angular_velocity_radps: DVec3::ZERO,
             mass_kg: 950.0,
             propulsion: &propulsion,
+            commands: None,
             mission_state: &mission_state,
             autopilot: &autopilot,
             orbital: &orbital,
@@ -1301,10 +1550,6 @@ mod g_load_tests {
 
         let mass_properties = context.compute_mass_properties();
 
-        assert_eq!(mass_properties.dry_mass_kg, 350.0);
-        let delta_v =
-            TelemetryContext::compute_delta_v(context.mass_kg, mass_properties.dry_mass_kg, 300.0);
-        let expected_delta_v = 300.0 * STANDARD_GRAVITY_MPS2 * (950.0_f64 / 350.0).ln();
-        assert!((delta_v - expected_delta_v).abs() < 1e-9);
+        assert!((context.mass_kg - mass_properties.total_propellant_kg - 350.0).abs() < 1e-9);
     }
 }

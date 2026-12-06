@@ -32,6 +32,7 @@ struct TerrainMorph {
     imagery_feather_deg: f32,
     morph_start_m: f32,
     morph_end_m: f32,
+    patch_center: vec3<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(104) var<uniform> terrain_morph: TerrainMorph;
@@ -45,13 +46,9 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 
 #ifdef VERTEX_COLORS
 #ifdef VERTEX_NORMALS
-    let world_before = mesh_functions::mesh_position_local_to_world(
-        world_from_local,
-        vec4<f32>(local_position, 1.0),
-    );
-    let view_distance = distance(world_before.xyz, view.world_position);
+    let morph_distance = distance(view.world_position, terrain_morph.patch_center);
     let morph_factor = clamp(
-        (view_distance - terrain_morph.morph_start_m)
+        (morph_distance - terrain_morph.morph_start_m)
             / max(terrain_morph.morph_end_m - terrain_morph.morph_start_m, 1.0),
         0.0,
         1.0,

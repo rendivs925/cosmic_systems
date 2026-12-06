@@ -27,7 +27,7 @@ use crate::application::plugins::{
 };
 use crate::application::rocket_config::{RocketCatalog, VehicleSelection};
 use crate::application::solar_system_startup::SolarCameraEnabled;
-use crate::domain::services::gravity::ForceModelConfig;
+use crate::domain::services::gravity::{ForceModelConfig, ForceModelTier};
 use crate::infrastructure::bevy_adapters::rocket::gravity_orbit::ActiveForceModel;
 use crate::infrastructure::bevy_adapters::rocket::recovery::RecoveryDeckRequest;
 
@@ -60,12 +60,19 @@ pub fn validate_vehicle_selection(options: &LaunchOptions) -> Result<(), String>
 }
 
 pub fn rocket_task_pool_options() -> TaskPoolOptions {
-    // Reserve CPU capacity for rendering, IO, and fixed simulation.
+    // Half the logical cores, capped so a big.LITTLE phone still has render,
+    // IO and fixed-simulation capacity left. The 0.25 policy measured only two
+    // terrain bakes in flight on the 8-core validation device
+    // (`terrain: inflight=2 blocked=219` at launch); the ground took tens of
+    // seconds to refine and stayed on multi-kilometre patches while the player
+    // was already on the pad. Terrain work is the dominant async consumer, so
+    // this pool size is the throughput control for streaming. The previous
+    // quarter-core policy is retained nowhere else.
     TaskPoolOptions {
         async_compute: TaskPoolThreadAssignmentPolicy {
-            min_threads: 1,
+            min_threads: 2,
             max_threads: 6,
-            percent: 0.25,
+            percent: 0.5,
             on_thread_spawn: None,
             on_thread_destroy: None,
         },
@@ -233,9 +240,12 @@ pub fn build_app(options: LaunchOptions) -> App {
             if let Some(deck) = recovery_deck {
                 app.insert_resource(RecoveryDeckRequest(deck));
             }
-            if let Some(tier) = force_model {
-                app.insert_resource(ActiveForceModel(ForceModelConfig::new(tier)));
-            }
+            // Earth-bound rocket flight defaults to the degree-two gravity
+            // field. The J2 term is the dominant oblateness perturbation for
+            // LEO and was previously opt-in, so the default ascent and coast
+            // behaved as a spherical Earth. A CLI tier still overrides it.
+            let tier = rocket_force_model_tier(force_model);
+            app.insert_resource(ActiveForceModel(ForceModelConfig::new(tier)));
             // Rocket mode owns its camera, HUD, and input context.
             app.add_plugins((SharedSimulationPlugin, RocketModePlugin));
         }
@@ -244,35 +254,19 @@ pub fn build_app(options: LaunchOptions) -> App {
     app
 }
 
-/// Apply Android-safe presentation settings to newly spawned views and lights.
+/// Apply Android-safe presentation settings to newly spawned views.
 ///
 /// MSAA is still disabled: it is the documented driver problem (bevyengine/bevy
-/// #8229) and Bevy's own mobile example turns it off. Shadows are **not**
-/// disabled wholesale. The issues that motivated a blanket disable are old and
-/// driver-specific, and a phone without shadows loses the largest realism cue in
-/// the rocket scene. Instead the cost is bounded with a two-cascade
-/// configuration; the desktop four-cascade path is untouched.
+/// #8229) and Bevy's own mobile example turns it off. Shadow configuration is
+/// deliberately **not** set here. The rocket Sun light declares its own
+/// `CascadeShadowConfig` from `ROCKET_SHADOW_*`, and a second generic insert
+/// silently overwrote it on Android, so the rocket constants were dead code on
+/// the target device. One light, one owner: any future light that needs shadows
+/// must declare them where it is spawned.
 #[cfg(target_os = "android")]
-fn android_presentation_defaults(
-    mut commands: Commands,
-    cameras: Query<Entity, Added<Camera>>,
-    lights: Query<Entity, Added<DirectionalLight>>,
-) {
-    use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder};
-
+fn android_presentation_defaults(mut commands: Commands, cameras: Query<Entity, Added<Camera>>) {
     for entity in &cameras {
         commands.entity(entity).insert(Msaa::Off);
-    }
-    for entity in &lights {
-        commands
-            .entity(entity)
-            .insert(CascadeShadowConfig::from(CascadeShadowConfigBuilder {
-                num_cascades: 2,
-                minimum_distance: 1.0,
-                first_cascade_far_bound: 350.0,
-                maximum_distance: 8_000.0,
-                ..default()
-            }));
     }
 }
 
@@ -298,6 +292,9 @@ fn android_diagnostics(
     cameras: Query<&Msaa>,
     lights: Query<(&DirectionalLight, Option<&CascadeShadowConfig>)>,
     windows: Query<&Window>,
+    performance: Res<
+        crate::infrastructure::bevy_adapters::performance_components::PerformanceStats,
+    >,
     mut state: Local<AndroidDiagnosticsState>,
 ) {
     use crate::android::diagnostics;
@@ -347,8 +344,21 @@ fn android_diagnostics(
                 .single()
                 .map(|window| (window.width(), window.height()))
                 .unwrap_or((0.0, 0.0));
+            // Percentiles separate a steadily slow frame from a few long stalls.
+            // Average FPS alone hides the latter, which is what makes the camera
+            // and touch feel broken even when the mean looks acceptable.
+            let (p95_ms, p99_ms, low_fps) = performance
+                .frame_time_summary()
+                .map(|summary| {
+                    (
+                        summary.p95_ms,
+                        summary.p99_ms,
+                        (1000.0 / summary.p99_ms.max(0.001)).min(999.0),
+                    )
+                })
+                .unwrap_or((0.0, 0.0, 0.0));
             diagnostics::log(&format!(
-                "perf: fps={fps:.1} avg_ms={:.2} max_ms={:.2} stalls={} mem_mb={memory} window={width:.0}x{height:.0}",
+                "perf: fps={fps:.1} low_fps={low_fps:.1} avg_ms={:.2} p95_ms={p95_ms:.2} p99_ms={p99_ms:.2} max_ms={:.2} stalls={} mem_mb={memory} window={width:.0}x{height:.0}",
                 1000.0 / fps.max(0.001),
                 state.max_delta_s * 1000.0,
                 state.stalls
@@ -374,14 +384,38 @@ fn android_diagnostics(
     }
 }
 
+/// Force-model tier used by rocket flight when the caller does not override
+/// it. Earth-bound flight defaults to the degree-two field because J2 is the
+/// dominant oblateness perturbation for LEO. The J2 term only applies to
+/// Earth, so the same default is harmless for a future non-Earth site.
+pub(crate) fn rocket_force_model_tier(override_tier: Option<ForceModelTier>) -> ForceModelTier {
+    override_tier.unwrap_or(ForceModelTier::EarthJ2)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::rocket_task_pool_options;
+    use super::{rocket_force_model_tier, rocket_task_pool_options};
+    use crate::domain::services::gravity::ForceModelTier;
+
+    #[test]
+    fn rocket_defaults_to_earth_j2_and_honours_an_override() {
+        assert_eq!(rocket_force_model_tier(None), ForceModelTier::EarthJ2);
+        assert_eq!(
+            rocket_force_model_tier(Some(ForceModelTier::TwoBody)),
+            ForceModelTier::TwoBody
+        );
+    }
 
     #[test]
     fn rocket_mode_reserves_cpu_capacity_for_presentation_during_terrain_bakes() {
         let options = rocket_task_pool_options();
         assert_eq!(options.async_compute.max_threads, 6);
-        assert_eq!(options.async_compute.percent, 0.25);
+        // Terrain streaming is generation-bound on the validation device: a
+        // quarter of eight logical cores admitted only two bakes in flight and
+        // left the launch view on coarse patches for tens of seconds. Half the
+        // cores is the measured minimum that still leaves the render thread,
+        // IO pool and fixed simulation on the other half.
+        assert!(options.async_compute.percent >= 0.5);
+        assert!(options.async_compute.min_threads >= 2);
     }
 }

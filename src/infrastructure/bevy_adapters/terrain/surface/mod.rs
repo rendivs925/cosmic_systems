@@ -388,10 +388,24 @@ pub(crate) fn terrain_detail_texture() -> Image {
 /// vertical grain on the bark cell. A reserved opaque patch at the bark cell's
 /// top-left corner lets boulders sample solid geometry that the alpha mask never
 /// discards.
+///
+/// The atlas ships a complete mip chain and bleeds the foliage colour into every
+/// transparent texel. Both are required for a minified alpha mask: without mips
+/// a 256² cut-out sampled under a tree several kilometres away hits individual
+/// leaf and gap texels every frame, so the silhouette breaks into dark specks
+/// that move with the wind. Without the colour bleed the transparent texels are
+/// black, and ordinary box filtering darkens every mip edge even when the mask
+/// survives.
 pub(crate) fn vegetation_atlas() -> Image {
     let res = VEGETATION_ATLAS_RES as usize;
     let cell = res / 2;
-    let mut data = vec![0u8; res * res * 4];
+    // Start from the foliage's neutral colour with zero coverage. Shapes below
+    // overwrite both channels; every texel they leave untouched keeps a valid
+    // colour and only loses coverage.
+    let mut data = vec![255u8; res * res * 4];
+    for texel in data.as_chunks_mut::<4>().0 {
+        texel[3] = 0;
+    }
 
     draw_grass_tuft(&mut data, res, 0, 0, cell);
     draw_conifer(&mut data, res, cell, 0, cell);
@@ -408,22 +422,35 @@ pub(crate) fn vegetation_atlas() -> Image {
     mottle_foliage(&mut data, res, cell, 0, cell, 0x0C0F);
     mottle_foliage(&mut data, res, 0, cell, cell, 0x1B0A);
 
-    let mut image = Image::new(
+    // A transparent texel must never contribute black to a filtered edge. The
+    // drawing helpers leave the initial white in place; assert it here by
+    // rewriting any zeroed RGB that a future helper might introduce.
+    for texel in data.as_chunks_mut::<4>().0 {
+        if texel[3] == 0 {
+            texel[0] = 255;
+            texel[1] = 255;
+            texel[2] = 255;
+        }
+    }
+
+    let (mip_data, mip_levels) = mip_chain_rgba8(res as u32, res as u32, &data, MipFilter::Color);
+    let mut image = Image::new_uninit(
         Extent3d {
             width: res as u32,
             height: res as u32,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        data,
         TextureFormat::Rgba8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );
+    image.data = Some(mip_data);
+    image.texture_descriptor.mip_level_count = mip_levels;
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         mag_filter: ImageFilterMode::Linear,
         min_filter: ImageFilterMode::Linear,
         mipmap_filter: ImageFilterMode::Linear,
-        anisotropy_clamp: 4,
+        anisotropy_clamp: 8,
         ..Default::default()
     });
     image
@@ -1406,6 +1433,50 @@ mod tests {
         let oy = (OPAQUE_UV[1] * res as f32) as usize;
         let opaque_index = (oy * res + ox) * 4;
         assert_eq!(data[opaque_index + 3], 255, "rock patch must be opaque");
+    }
+
+    /// A minified alpha mask needs a mip chain, and the transparent texels must
+    /// carry the foliage colour rather than black. Without either, a distant
+    /// canopy samples a random leaf/gap and the tiny uncovered gaps filter to
+    /// black, which is exactly the dark-speck pattern that animated with the
+    /// wind.
+    #[test]
+    fn vegetation_atlas_ships_mips_and_never_bleeds_black() {
+        let atlas = vegetation_atlas();
+        let res = VEGETATION_ATLAS_RES as usize;
+        let levels = atlas.texture_descriptor.mip_level_count;
+        assert!(
+            levels > 1,
+            "foliage atlas must have a mip chain, got {levels} level(s)"
+        );
+        assert_eq!(
+            levels,
+            u32::BITS - VEGETATION_ATLAS_RES.leading_zeros(),
+            "atlas mip chain must run down to one texel"
+        );
+
+        let data = atlas.data.as_ref().expect("atlas must own its texels");
+        let base_len = res * res * 4;
+        let mut transparent = 0usize;
+        for texel in data[..base_len].as_chunks::<4>().0 {
+            if texel[3] == 0 {
+                transparent += 1;
+                assert_eq!(
+                    [texel[0], texel[1], texel[2]],
+                    [255, 255, 255],
+                    "a transparent texel is black and will darken every filtered edge"
+                );
+            }
+        }
+        assert!(transparent > 0, "the atlas needs cut-out gaps to test");
+
+        // The coarsest mip must still carry foliage colour, not be crushed to
+        // black by the transparent background.
+        let last = &data[data.len() - 4..];
+        assert!(
+            last[0] > 64 && last[1] > 64 && last[2] > 64,
+            "coarsest atlas mip is nearly black: {last:?}"
+        );
     }
 
     #[test]

@@ -51,6 +51,16 @@ pub struct UiPointerState {
     pub is_over_ui: bool,
 }
 
+/// Bottom inset (logical pixels) occupied by the on-screen control bar.
+///
+/// A touch that starts inside this region belongs to a button, so the camera
+/// gesture handler must ignore it. The Android controls measure the laid-out
+/// bar and publish it here; every other platform leaves it at zero.
+#[derive(Resource, Default, Debug, Clone, Copy)]
+pub struct CameraTouchGuard {
+    pub bottom_px: f32,
+}
+
 /// A tap resolved by the touch layer, in logical screen pixels.
 ///
 /// Touch input cannot reuse the desktop mouse path by moving the window cursor:

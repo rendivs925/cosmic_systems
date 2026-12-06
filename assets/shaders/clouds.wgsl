@@ -33,6 +33,7 @@
 #import "shaders/cloud_density.wgsl"::LIGHTNING_PEAK
 #import "shaders/cloud_density.wgsl"::cloud_lightning_emission
 #import "shaders/cloud_density.wgsl"::weather_sample
+#import "shaders/cloud_density.wgsl"::weather_coverage
 #import "shaders/sky_radiance.wgsl"::SkyParams
 #import "shaders/sky_radiance.wgsl"::sky_radiance_direction
 
@@ -296,6 +297,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> CloudFra
     let entry_dir = normalize(inertial_to_body * (cam_pos + ray_dir * segment_start));
     let region = weather_sample(field, weather_map, weather_map_sampler, entry_dir);
     let lightning = cloud_lightning_emission(field, region, entry_dir);
+
+    // Clear-sky rejection. The density field is carved by the weather map's
+    // coverage rank, so a ray whose entry and midpoint both sit below the clear
+    // threshold cannot contain cloud. Most pixels of a partly cloudy sky take
+    // this path, skipping the whole primary/sun march — the largest single
+    // mobile saving without reducing the sample count where cloud exists.
+    let mid_dir = normalize(
+        inertial_to_body * (cam_pos + ray_dir * (0.5 * (segment_start + segment_end))),
+    );
+    let mid_region = weather_sample(field, weather_map, weather_map_sampler, mid_dir);
+    if weather_coverage(field, max(region.r, mid_region.r)) < 0.01 {
+        out.color = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        return out;
+    }
 
     let steps = max(clouds.primary_steps, 1.0);
     let step_size = (segment_end - segment_start) / steps;

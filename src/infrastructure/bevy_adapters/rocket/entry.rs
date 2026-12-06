@@ -5,9 +5,10 @@ use super::components::{
 };
 use super::events::CommsBlackoutEvent;
 use crate::domain::services::entry_physics::{
-    capped_tps_recession_m, comms_blackout_active, convective_heat_flux_w_m2, electron_density_m3,
-    radiative_heat_flux_w_m2, retro_propulsion_effectiveness,
-    retro_propulsion_plume_faces_freestream, tps_mass_loss_kg, tps_recession_rate_mps,
+    capped_tps_recession_m, comms_blackout_active, convective_heat_flux_w_m2,
+    critical_electron_density_m3, electron_density_m3, radiative_heat_flux_w_m2,
+    retro_propulsion_effectiveness, retro_propulsion_plume_faces_freestream, tps_mass_loss_kg,
+    tps_recession_rate_mps,
 };
 use crate::domain::services::rocket_propulsion::stage_thrust_body;
 use crate::domain::services::simulation_time::SimulationTime;
@@ -135,8 +136,8 @@ pub fn compute_plasma_blackout(
     for (rocket_entity, conditions, mut comms) in rocket_query.iter_mut() {
         let electron_density =
             electron_density_m3(conditions.density_kg_m3, conditions.airspeed_mps);
-        let blackout_active =
-            comms_blackout_active(electron_density, config.critical_electron_density_m3);
+        let critical_density_m3 = critical_electron_density_m3(config.comms_frequency_hz);
+        let blackout_active = comms_blackout_active(electron_density, critical_density_m3);
 
         // Edge detection against the previous tick's state.
         if blackout_active != comms.in_blackout {
@@ -324,7 +325,7 @@ mod tests {
         let propellant = vehicle
             .stages
             .iter()
-            .map(|stage| stage.propellant_mass_kg)
+            .map(|stage| f64::from(stage.propellant_mass_kg))
             .collect();
         let conditions = FlightConditions {
             altitude_m: 11_000.0,

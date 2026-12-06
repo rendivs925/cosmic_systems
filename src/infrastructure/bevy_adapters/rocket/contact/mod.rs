@@ -1,22 +1,23 @@
 //! Terrain-contact preparation and constraint adapters.
 
 use super::components::{
-    DroneShipLandingTarget, GroundRest, LandingLegs, LandingScorecard, RecoveringStage,
-    RocketAutopilot, RocketFlightConditions, RocketGeometry, RocketMissionState,
-    RocketPhysicsState, RocketPlanetBinding, RocketPropulsion, TerrainCollisionState, TipOverState,
+    DroneShipLandingTarget, GroundRest, LandingLegs, LandingScorecard, PreContactVelocity,
+    RecoveringStage, RocketAutopilot, RocketFlightConditions, RocketGeometry, RocketMissionState,
+    RocketPhysicsState, RocketPlanetBinding, RocketPropulsion, RocketRenderState,
+    SpecificForceAcceleration, TerrainCollisionState, TipOverState,
 };
 use super::events::{CrashEvent, LiftoffEvent, SplashdownDetectedEvent, TouchdownEvent};
 use crate::domain::services::reference_frames::{
-    body_fixed_to_planet_inertial_rotation, body_fixed_to_terrain_lat_lon, enu_basis,
-    geodetic_to_body_fixed, geodetic_to_terrain_lat_lon, planet_inertial_to_body_fixed,
-    surface_velocity_in_planet_inertial,
+    body_fixed_to_planet_inertial, body_fixed_to_planet_inertial_rotation,
+    body_fixed_to_terrain_lat_lon, enu_basis, geodetic_to_body_fixed, geodetic_to_terrain_lat_lon,
+    planet_inertial_to_body_fixed, surface_velocity_in_planet_inertial,
 };
 use crate::domain::services::rocket_dynamics::orientation_from_up_and_heading;
 use crate::domain::services::rocket_propulsion::stage_thrust_body;
 use crate::domain::services::simulation_time::SimulationTime;
 use crate::domain::services::terrain_collision::{
-    contact_surface_height_m, decompose_velocity, evaluate_touchdown, liftoff_from_rest,
-    resolve_resting_contact, sample_surface, GroundContact, TouchdownCriteria,
+    contact_surface_height_m, decompose_velocity, evaluate_touchdown, first_contact_crossing_m,
+    liftoff_from_rest, resolve_resting_contact, sample_surface, GroundContact, TouchdownCriteria,
 };
 use crate::domain::services::terrain_source::SurfaceClass;
 use crate::domain::value_objects::launch_site_coordinates::LaunchSiteCoordinates;
@@ -90,6 +91,34 @@ pub fn deploy_landing_legs(
     }
 }
 
+/// Fold the ground-contact velocity constraint into the sensed specific force.
+///
+/// `integrate_6dof` records the non-gravitational force before contact. The
+/// contact system then changes velocity by imposing a normal impulse and
+/// tangential damping. A stationary vehicle on the pad has zero net force in
+/// that first sample, so without this correction an accelerometer would read
+/// 0 g instead of the 1 g support force. The change in velocity divided by the
+/// fixed step is exactly the contact acceleration.
+pub fn apply_contact_specific_force(
+    sim_time: Res<SimulationTime>,
+    mut rocket_query: Query<(
+        &RocketPhysicsState,
+        &PreContactVelocity,
+        &mut SpecificForceAcceleration,
+    )>,
+) {
+    let dt = sim_time.fixed_timestep();
+    if !dt.is_finite() || dt <= 0.0 {
+        return;
+    }
+    for (rocket, pre_contact, mut specific_force) in rocket_query.iter_mut() {
+        let contact_acceleration_mps2 = (rocket.dynamics.velocity_mps - pre_contact.value) / dt;
+        if contact_acceleration_mps2.is_finite() {
+            specific_force.value += contact_acceleration_mps2;
+        }
+    }
+}
+
 /// Authoritative rocket-terrain contact. Runs POST-integration in
 /// [`RocketSet::GroundContact`], so verdicts and constraints act on the
 /// just-integrated state: samples collision terrain, refreshes the
@@ -111,6 +140,7 @@ pub fn resolve_ground_contact(
     mut touchdown_writer: MessageWriter<TouchdownEvent>,
     mut crash_writer: MessageWriter<CrashEvent>,
     planet_query: Query<(Entity, &PlanetComponent, &PlanetTerrain)>,
+    render_query: Query<&RocketRenderState>,
     mut rocket_query: Query<GroundContactAccess>,
 ) {
     let dt = sim_time.fixed_timestep();
@@ -155,12 +185,45 @@ pub fn resolve_ground_contact(
 
         let lower_extent_body_m = geometry.lower_extent_body_m();
         let lower_offset_world_m = rocket.dynamics.orientation * lower_extent_body_m;
-        let contact_position_m = rocket.dynamics.position_m + lower_offset_world_m;
+        let mut contact_position_m = rocket.dynamics.position_m + lower_offset_world_m;
         let rotating_surface = access.launch_site.is_some() || access.recovering_stage.is_some();
         let orientation =
             ephemeris_snapshot.orientation_for_catalog_body(&planet.domain_planet.name);
         if rotating_surface && orientation.is_none() {
             continue;
+        }
+        // A fast fixed tick can cross a thin ridge between the previous and
+        // current contact points. Sweep that chord and move the contact point
+        // to the first sample at or below the collidable surface. The detailed
+        // sample below then resolves the impact at that point.
+        if let Ok(render) = render_query.get(rocket_entity) {
+            let previous_contact_m =
+                render.prev.position_m + render.prev.orientation * lower_extent_body_m;
+            if previous_contact_m.is_finite() && contact_position_m.is_finite() {
+                let previous_bf = orientation
+                    .filter(|_| rotating_surface)
+                    .map_or(previous_contact_m, |orientation| {
+                        planet_inertial_to_body_fixed(previous_contact_m, orientation)
+                    });
+                let current_bf = orientation
+                    .filter(|_| rotating_surface)
+                    .map_or(contact_position_m, |orientation| {
+                        planet_inertial_to_body_fixed(contact_position_m, orientation)
+                    });
+                if let Some(crossing_bf) = first_contact_crossing_m(
+                    planet_terrain.source.as_ref(),
+                    previous_bf,
+                    current_bf,
+                    radius_m,
+                    planet.domain_planet.has_ocean,
+                ) {
+                    contact_position_m = orientation
+                        .filter(|_| rotating_surface)
+                        .map_or(crossing_bf, |orientation| {
+                            body_fixed_to_planet_inertial(crossing_bf, orientation)
+                        });
+                }
+            }
         }
         let position_bf = orientation
             .filter(|_| rotating_surface)
@@ -195,7 +258,15 @@ pub fn resolve_ground_contact(
         // An ocean surface is the sea-level geoid, not the sloped sea floor, and
         // its impact is flat.
 
+        let up_inertial = rocket.dynamics.position_m.normalize_or_zero();
         collision.radar_altitude_m = signed_altitude_m.max(0.0);
+        collision.com_altitude_agl_m =
+            (signed_altitude_m + (-lower_offset_world_m).dot(up_inertial)).max(0.0);
+        collision.surface_elevation_msl_m = if over_water {
+            0.0
+        } else {
+            sample.height_m - sea_level_height_m
+        };
         collision.slope_deg = if over_water { 0.0 } else { sample.slope_deg };
         collision.over_water = over_water;
 
@@ -267,8 +338,24 @@ pub fn resolve_ground_contact(
                 rocket.dynamics.angular_velocity_radps = DVec3::ZERO;
                 rest.active = true;
                 collision.radar_altitude_m = 0.0;
+                collision.com_altitude_agl_m = (-(pad_orientation * lower_extent_body_m))
+                    .dot(pad_normal)
+                    .max(0.0);
+                let pad_sea_level_height_m = planet_terrain
+                    .source
+                    .sea_level_height_m(pad_latitude_deg, pad_longitude_deg);
+                let pad_over_water = planet.domain_planet.has_ocean
+                    && planet_terrain
+                        .source
+                        .surface_class(pad_latitude_deg, pad_longitude_deg)
+                        == SurfaceClass::Ocean;
+                collision.surface_elevation_msl_m = if pad_over_water {
+                    0.0
+                } else {
+                    pad_sample.height_m - pad_sea_level_height_m
+                };
                 collision.slope_deg = pad_sample.slope_deg;
-                collision.over_water = planet.domain_planet.has_ocean && pad_sample.height_m < 0.0;
+                collision.over_water = pad_over_water;
                 collision.ground_contact = GroundContact::Landed;
                 tip_over.exceeded_for_s = 0.0;
                 tip_over.fall = None;

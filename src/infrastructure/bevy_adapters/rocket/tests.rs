@@ -473,7 +473,7 @@ mod ground_contact_tests {
     use crate::infrastructure::bevy_adapters::entity_components::{PlanetComponent, PlanetTerrain};
     use crate::infrastructure::bevy_adapters::rocket::components::TerrainCollisionState;
     use crate::infrastructure::bevy_adapters::rocket::contact::{
-        advance_topple, deploy_landing_legs, resolve_ground_contact,
+        advance_topple, apply_contact_specific_force, deploy_landing_legs, resolve_ground_contact,
     };
     use crate::infrastructure::bevy_adapters::rocket::dynamics::{
         accumulate_forces, integrate_6dof,
@@ -573,10 +573,10 @@ mod ground_contact_tests {
         let surface_radius = EARTH_RADIUS_M + h;
 
         let vehicle = test_vehicle(rated_thrust_kn);
-        let propellant = vehicle
+        let propellant: Vec<f64> = vehicle
             .stages
             .iter()
-            .map(|stage| stage.propellant_mass_kg)
+            .map(|stage| f64::from(stage.propellant_mass_kg))
             .collect();
         let (inertia, com) =
             crate::domain::services::rocket_dynamics::rocket_inertia_tensor(1000.0, 0.0, 0.5, 10.0);
@@ -623,6 +623,15 @@ mod ground_contact_tests {
                 planet_name: CelestialBodyId::earth(),
             },
         ));
+        let pad_entity = {
+            let world = app.world_mut();
+            let mut query = world.query_filtered::<Entity, With<RocketPhysicsState>>();
+            query.single(world).expect("pad rocket was just spawned")
+        };
+        app.world_mut().entity_mut(pad_entity).insert((
+            SpecificForceAcceleration::default(),
+            PreContactVelocity::default(),
+        ));
 
         // Mirror production force writers: non-gravity forces only —
         // accumulate_forces contributes the single gravity term.
@@ -648,6 +657,7 @@ mod ground_contact_tests {
                 accumulate_forces,
                 integrate_6dof,
                 resolve_ground_contact,
+                apply_contact_specific_force,
             )
                 .chain(),
         );
@@ -683,6 +693,36 @@ mod ground_contact_tests {
             rocket.dynamics.velocity_mps.length()
         );
         assert_eq!(collision.ground_contact, GroundContact::Landed);
+    }
+
+    /// Regression: a stationary accelerometer on the pad must read 1 g. The
+    /// contact constraint is a velocity change, not a force in the accumulator,
+    /// so the specific-force sample must include the post-contact impulse.
+    #[test]
+    fn pad_rest_reads_one_g_specific_force() {
+        let mut app = pad_app(0.0, 20.0);
+        for _ in 0..96 {
+            app.update();
+        }
+
+        let world = app.world_mut();
+        let mut q = world.query::<(&SpecificForceAcceleration, &GroundRest)>();
+        let (specific_force, rest) = q.single(world).unwrap();
+        assert!(rest.active, "vehicle must still be resting on the pad");
+        let g_load = specific_force.value.length() / G0;
+        assert!(
+            (g_load - 1.0).abs() < 1e-3,
+            "pad specific force must read 1 g, got {g_load} g ({:?})",
+            specific_force.value
+        );
+        // The support force points away from the body, not into the ground.
+        assert!(
+            specific_force.value.dot(radial_direction(
+                ksc_terrain_coordinates().0,
+                ksc_terrain_coordinates().1
+            )) > 0.0,
+            "support specific force must point upward"
+        );
     }
 
     #[test]
@@ -1088,7 +1128,7 @@ mod ground_contact_tests {
             .iter()
             .zip(&propulsion.propellant_remaining_kg)
         {
-            assert!((remaining - stage.propellant_mass_kg).abs() < 1e-3);
+            assert!((remaining - f64::from(stage.propellant_mass_kg)).abs() < 1e-3);
         }
         let expected_surface_velocity = surface_velocity_in_planet_inertial(
             rocket.dynamics.position_m,
@@ -1417,10 +1457,10 @@ mod recovery_pipeline_tests {
         let terrain_surface_m = EARTH_RADIUS_M + terrain_source.height_m(lat, lon);
         let deck_center_m = up * (terrain_surface_m + deck_altitude_m);
         let vehicle = recovery_stage();
-        let propellant = vehicle
+        let propellant: Vec<f64> = vehicle
             .stages
             .iter()
-            .map(|stage| stage.propellant_mass_kg)
+            .map(|stage| f64::from(stage.propellant_mass_kg))
             .collect();
         let (inertia, center_of_mass_m) = rocket_inertia_tensor(400.0, 600.0, 0.5, 10.0);
 
@@ -2023,10 +2063,10 @@ mod ascent_pipeline_tests {
             .last()
             .and_then(|stage| stage.engines.first())
             .map_or(220.0, |engine| f64::from(engine.isp_vacuum));
-        let propellant = vehicle
+        let propellant: Vec<f64> = vehicle
             .stages
             .iter()
-            .map(|stage| stage.propellant_mass_kg)
+            .map(|stage| f64::from(stage.propellant_mass_kg))
             .collect();
         let total_mass_kg = vehicle.total_mass_kg() as f64;
         let (inertia, com) = crate::domain::services::rocket_dynamics::rocket_inertia_tensor(
@@ -2441,10 +2481,10 @@ mod ascent_pipeline_tests {
         )));
 
         let vehicle = electron_like();
-        let propellant = vehicle
+        let propellant: Vec<f64> = vehicle
             .stages
             .iter()
-            .map(|stage| stage.propellant_mass_kg)
+            .map(|stage| f64::from(stage.propellant_mass_kg))
             .collect();
         let total_mass_kg = vehicle.total_mass_kg() as f64;
         let (inertia, com) = crate::domain::services::rocket_dynamics::rocket_inertia_tensor(
@@ -2543,7 +2583,8 @@ mod ascent_pipeline_tests {
             rocket.dynamics.mass_kg
         );
         assert!(
-            propulsion.propellant_remaining_kg[1] < propulsion.vehicle.stages[1].propellant_mass_kg,
+            propulsion.propellant_remaining_kg[1]
+                < f64::from(propulsion.vehicle.stages[1].propellant_mass_kg),
             "stage 2 must also have consumed propellant post-staging"
         );
         assert!(rocket.dynamics.mass_kg.is_finite() && rocket.dynamics.mass_kg > 0.0);
@@ -2674,7 +2715,7 @@ mod ascent_pipeline_tests {
                 RocketPropulsion {
                     vehicle,
                     active_stage: 0,
-                    propellant_remaining_kg: vec![reserve_kg, 30_000.0],
+                    propellant_remaining_kg: vec![f64::from(reserve_kg), 30_000.0],
                     booster_attachment: BoosterAttachmentState::Detached,
                     throttle: 0.0,
                     gimbal_pitch_rad: 0.0,
@@ -2730,7 +2771,7 @@ mod ascent_pipeline_tests {
     /// seconds, so staging and mass bookkeeping must match exactly.
     #[test]
     fn burn_rig_invariants_hold_across_time_warp_factors() {
-        let mut expected_post_burn: Option<(f32, f64)> = None;
+        let mut expected_post_burn: Option<(f64, f64)> = None;
 
         for acceleration in [1.0, 10.0, 100.0] {
             let mut app = burn_rig_app(acceleration);
@@ -2769,7 +2810,7 @@ mod ascent_pipeline_tests {
             );
             if let Some(expected) = expected_post_burn {
                 assert!(
-                    (post_burn.0 - expected.0).abs() < f32::EPSILON,
+                    (post_burn.0 - expected.0).abs() < f64::EPSILON,
                     "stage-2 propellant diverged at {acceleration}x: {} vs {}",
                     post_burn.0,
                     expected.0
@@ -3740,10 +3781,10 @@ mod rcs_pipeline_tests {
     fn per_thruster_rcs_allocates_torque_and_draws_final_stage_propellant() {
         const DT: f64 = 1.0 / 64.0;
         let vehicle = Rocket::falcon9_test_fixture();
-        let propellant_remaining_kg: Vec<f32> = vehicle
+        let propellant_remaining_kg: Vec<f64> = vehicle
             .stages
             .iter()
-            .map(|stage| stage.propellant_mass_kg)
+            .map(|stage| f64::from(stage.propellant_mass_kg))
             .collect();
         let final_stage_before_kg = f64::from(*propellant_remaining_kg.last().unwrap());
 
@@ -3818,10 +3859,10 @@ mod rcs_pipeline_tests {
     fn failed_thruster_removes_authority_in_the_pipeline() {
         const DT: f64 = 1.0 / 64.0;
         let vehicle = Rocket::falcon9_test_fixture();
-        let propellant_remaining_kg: Vec<f32> = vehicle
+        let propellant_remaining_kg: Vec<f64> = vehicle
             .stages
             .iter()
-            .map(|stage| stage.propellant_mass_kg)
+            .map(|stage| f64::from(stage.propellant_mass_kg))
             .collect();
 
         let mut app = App::new();

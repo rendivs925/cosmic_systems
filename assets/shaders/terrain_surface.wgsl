@@ -171,6 +171,10 @@ struct TerrainSurfaceExtension {
     // View-distance band over which a patch morphs toward its coarser parent.
     morph_start_m: f32,
     morph_end_m: f32,
+    // Camera-relative centre of this patch's mesh. The morph is evaluated from
+    // this single point so the patch is rigid; using each vertex's own distance
+    // deformed the surface continuously as the camera moved.
+    patch_center: vec3<f32>,
     // Repetitions per metre of the shared micro-detail texture.
     detail_scale: f32,
     // Fraction of the baked self-shadow applied to the direct-sun term.
@@ -757,16 +761,19 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 
     let world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
     var local_position = vertex.position;
+    var morph_factor = 0.0;
 
 #ifdef VERTEX_COLORS
 #ifdef VERTEX_NORMALS
-    let world_before = mesh_functions::mesh_position_local_to_world(
-        world_from_local,
-        vec4<f32>(local_position, 1.0),
-    );
-    let view_distance = distance(world_before.xyz, view.world_position);
-    let morph_factor = clamp(
-        (view_distance - terrain_surface.morph_start_m)
+    // One distance for the whole patch. The previous per-vertex distance made
+    // every vertex change its morph amount as the camera moved, so the surface
+    // deformed continuously and the ground appeared to swim even when the
+    // vehicle was stationary relative to it. A shared centre keeps the patch
+    // rigid and limits the change to a whole-level LOD transition, which the
+    // skirt ring already hides.
+    let morph_distance = distance(view.world_position, terrain_surface.patch_center);
+    morph_factor = clamp(
+        (morph_distance - terrain_surface.morph_start_m)
             / max(terrain_surface.morph_end_m - terrain_surface.morph_start_m, 1.0),
         0.0,
         1.0,
@@ -796,6 +803,10 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 #endif
 #ifdef VERTEX_COLORS
     out.color = vertex.color;
+    // Blue carries the applied morph fraction to the fragment stage. Ground
+    // texture coordinates are reconstructed from the pre-morph position so the
+    // albedo/detail fields stay pinned to the planet while the mesh morphs.
+    out.color.b = morph_factor;
 #endif
 #ifdef VERTEX_OUTPUT_INSTANCE_INDEX
     out.instance_index = vertex.instance_index;
@@ -873,15 +884,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // continuous across patches and pinned to the rotating surface. This
     // planet-scale coordinate is only used for the low-frequency macro field,
     // where sub-metre error is invisible.
+    // Recover the pre-morph surface position for texture fields. The vertex
+    // stage displaced the rendered position by `delta * morph_factor`; removing
+    // that displacement keeps every albedo, layer and detail field pinned to the
+    // planet while the mesh transitions between LODs. Lighting still uses the
+    // morphed position and normal.
+#ifdef VERTEX_COLORS
+    let texture_world = in.world_position.xyz
+        - normalize(in.world_normal) * (in.color.r * in.color.b);
+#else
+    let texture_world = in.world_position.xyz;
+#endif
     let body_position = rotate_by_quat(
         terrain_surface.inertial_to_body,
-        in.world_position.xyz - terrain_surface.planet_center,
+        texture_world - terrain_surface.planet_center,
     );
     // Render-relative position rotated into the body frame: a small, precise
     // vector. The per-scale anchors below restore the absolute tiling phase, so
     // high-frequency ground detail keeps sub-metre precision without evaluating
     // a planet-scale f32 coordinate per fragment.
-    let body_local = rotate_by_quat(terrain_surface.inertial_to_body, in.world_position.xyz);
+    let body_local = rotate_by_quat(terrain_surface.inertial_to_body, texture_world);
     // The triplanar axis weights must be selected in the same frame as the
     // position they project, so rotate the geometric normal into body-fixed too.
     // Lighting keeps the inertial `pbr_input.N`.
@@ -1162,7 +1184,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     if terrain_surface.diagnostic_mode != DIAG_NORMAL {
         var morph_offset_m = 0.0;
 #ifdef VERTEX_COLORS
-        morph_offset_m = in.color.r;
+        morph_offset_m = in.color.r * in.color.b;
 #endif
         // Sea-level datum radius is supplied per patch from the terrain
         // authority's own sea level at the patch centre, so the height and

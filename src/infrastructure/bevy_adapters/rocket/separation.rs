@@ -72,6 +72,7 @@ pub fn spawn_spent_stage_physics(commands: &mut Commands, spec: &SpentStageSpec)
             TorqueAccumulator::default(),
             GravityAcceleration::default(),
             SpecificForceAcceleration::default(),
+            PreContactVelocity::default(),
             RocketFlightConditions::default(),
             RocketPlanetBinding {
                 planet_name: spec.planet_id.clone(),
@@ -456,7 +457,7 @@ mod tests {
         let fairing_mass_kg = final_stage
             .fairing_dry_mass_kg
             .expect("test fairing belongs to final stage");
-        let propellant_remaining_kg = vec![0.0, final_stage.propellant_mass_kg];
+        let propellant_remaining_kg = vec![0.0, f64::from(final_stage.propellant_mass_kg)];
         let initial_mass_kg = final_stage.dry_mass_kg as f64
             + final_stage.propellant_mass_kg as f64
             + fairing_mass_kg as f64;

@@ -83,8 +83,9 @@ use crate::infrastructure::bevy_adapters::rocket::audio::{
     RocketAudioControlCadence,
 };
 use crate::infrastructure::bevy_adapters::rocket::camera::{
-    handle_free_camera_input, handle_rocket_camera_input, setup_rocket_camera_and_origin,
-    setup_rocket_camera_controller, update_rocket_camera, update_rocket_camera_projection,
+    handle_free_camera_input, handle_rocket_camera_input, handle_touch_camera_input,
+    setup_rocket_camera_and_origin, setup_rocket_camera_controller, update_rocket_camera,
+    update_rocket_camera_projection,
 };
 use crate::infrastructure::bevy_adapters::rocket::capture_view::{
     apply_capture_pose, apply_capture_track_camera, warm_start_capture_flight,
@@ -94,7 +95,8 @@ use crate::infrastructure::bevy_adapters::rocket::components::{
     RocketCameraConfig, RocketCameraMode, RocketMode, RocketPresentationQuality, RocketTelemetry,
 };
 use crate::infrastructure::bevy_adapters::rocket::contact::{
-    advance_topple, deploy_landing_legs, resolve_ground_contact, TerrainSurfaceSampleCache,
+    advance_topple, apply_contact_specific_force, deploy_landing_legs, resolve_ground_contact,
+    TerrainSurfaceSampleCache,
 };
 use crate::infrastructure::bevy_adapters::rocket::control::{actuation_system, control_system};
 use crate::infrastructure::bevy_adapters::rocket::debug::RocketDebugPlugin;
@@ -145,11 +147,12 @@ use crate::infrastructure::bevy_adapters::rocket::lifecycle_effects::{
 };
 use crate::infrastructure::bevy_adapters::rocket::orbit::RocketOrbitPlugin;
 use crate::infrastructure::bevy_adapters::rocket::planet::{
-    isolate_rocket_presentation, setup_rocket_planets, update_rocket_clouds, update_rocket_planets,
-    update_rocket_sun_disc, RocketBoundPlanet,
+    isolate_rocket_presentation, setup_rocket_planets, update_cloud_quality, update_rocket_clouds,
+    update_rocket_planets, update_rocket_sun_disc, CloudLayerOrdering, CloudQuality,
+    RocketBoundPlanet,
 };
 use crate::infrastructure::bevy_adapters::rocket::presentation::{
-    capture_render_state, interpolate_render_transform,
+    capture_render_state, interpolate_render_transform, update_presentation_body_rotation,
 };
 use crate::infrastructure::bevy_adapters::rocket::propulsion::{
     propulsion_consumption, propulsion_gimbal, propulsion_staging, propulsion_thrust,
@@ -193,8 +196,8 @@ use crate::infrastructure::bevy_adapters::terrain::streaming::{
     share_elevation_tile_source, TerrainStreamingResource,
 };
 use crate::infrastructure::bevy_adapters::ui_components::{
-    CameraInputState, NotificationQueue, ScreenshotState, SelectedPlanet, TapSelectionRequest,
-    UiPointerState, VideoRecordingState, ZenMode,
+    CameraInputState, CameraTouchGuard, NotificationQueue, ScreenshotState, SelectedPlanet,
+    TapSelectionRequest, UiPointerState, VideoRecordingState, ZenMode,
 };
 use crate::presentation::ui::*;
 use crate::presentation::ui_setup::setup_ui;
@@ -254,6 +257,17 @@ impl Plugin for SharedSimulationPlugin {
         }
         app.insert_resource(performance_config);
         app.init_resource::<PerformanceMetricsReporter>();
+        app.init_resource::<CameraTouchGuard>();
+        // One frame-time authority for every mode. Cloud quality, the HUD and
+        // the profiling reporter all read this resource; registering it only in
+        // solar mode left rocket mode frozen at the default 60 fps, so adaptive
+        // cloud quality never observed the real 7-13 fps.
+        app.add_systems(
+            Update,
+            (update_performance_stats, log_performance_metrics)
+                .chain()
+                .in_set(PerformanceMetricsSet::Report),
+        );
         app.insert_resource(UiPointerState::default());
         // Touch taps reach the selection raycast through this message rather
         // than through `Window`'s cursor, which `ui_focus_system` treats as
@@ -331,14 +345,6 @@ impl Plugin for SharedSimulationPlugin {
             update_planet_reflections.run_if(solar_presentation_enabled),
         );
         app.add_systems(Update, apply_pending_material_textures);
-
-        // Performance metrics feed the shared UI in every simulation mode.
-        app.add_systems(
-            Update,
-            (update_performance_stats, log_performance_metrics)
-                .chain()
-                .in_set(PerformanceMetricsSet::Report),
-        );
 
         // Screenshot and recording
         app.add_systems(
@@ -614,6 +620,9 @@ impl Plugin for RocketFixedSimulationPlugin {
                 advance_topple
                     .in_set(RocketSet::GroundContact)
                     .after(resolve_ground_contact),
+                apply_contact_specific_force
+                    .in_set(RocketSet::GroundContact)
+                    .after(advance_topple),
                 capture_render_state.in_set(RocketSet::SyncRender),
             ),
         );
@@ -671,6 +680,7 @@ impl Plugin for RocketModePlugin {
         app.init_resource::<RocketAtmosphericEffectAssets>();
         app.init_resource::<RocketLifecycleEffectAssets>();
         app.init_resource::<RocketPresentationMetrics>();
+        app.init_resource::<CloudLayerOrdering>();
         app.init_resource::<ActiveForceModel>();
         app.init_resource::<RocketEventFeed>();
         app.init_resource::<ReplaySnapshotStream>();
@@ -773,6 +783,11 @@ impl Plugin for RocketModePlugin {
                 // order before the first frame. Inert unless the environment
                 // asks for it.
                 warm_start_capture_flight.before(interpolate_render_transform),
+                // One presentation timestamp for the planet, terrain, clouds
+                // and vehicle. It must resolve before the render origin is
+                // consumed, otherwise a rotating surface advances a whole fixed
+                // tick while the camera moves continuously.
+                update_presentation_body_rotation.before(recenter_render_origin),
                 interpolate_render_transform
                     .after(recenter_render_origin)
                     .after(handle_rocket_launch_input),
@@ -802,6 +817,15 @@ impl Plugin for RocketModePlugin {
                 .chain(),
         );
         app.add_systems(Update, update_flight_starfield.after(apply_capture_pose));
+        // Touch drag/pinch is the only camera control Android has. It is
+        // registered separately so the main update chain stays within Bevy's
+        // tuple limit; the ordering still puts it before the pose derivation.
+        app.add_systems(
+            Update,
+            handle_touch_camera_input
+                .after(handle_free_camera_input)
+                .before(update_rocket_camera),
+        );
         // Deck visuals follow the authoritative body-fixed deck through the
         // same render-origin boundary as the terrain and launch pad.
         app.add_systems(
@@ -954,6 +978,8 @@ impl Plugin for RocketModePlugin {
         app.add_systems(Update, update_rocket_planets.after(recenter_render_origin));
         // Volumetric cloud deck follows the active camera's far plane; one small
         // uniform update per frame.
+        app.init_resource::<CloudQuality>();
+        app.add_systems(Update, update_cloud_quality.before(update_rocket_clouds));
         app.add_systems(Update, update_rocket_clouds.after(apply_capture_pose));
         app.add_systems(Update, update_rocket_sun_disc.after(apply_capture_pose));
         // Physically based sky follows the active camera's far plane and the

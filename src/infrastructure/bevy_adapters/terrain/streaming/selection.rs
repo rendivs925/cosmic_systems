@@ -420,6 +420,39 @@ pub(super) fn patch_is_behind_horizon(
 /// Sample the highest projected-error patches first within a bounded traversal.
 /// Breadth-first sampling exhausts the allowance on coarse terrain before
 /// reaching close surface detail. All viewport-visible roots remain candidates.
+/// Android far-terrain cutoff. Beyond this the bound-planet fallback globe is
+/// the presentation; a 400 km patch adds a draw and material switch that the
+/// 832x384 view cannot resolve. Desktop keeps the full visible hemisphere.
+#[cfg(target_os = "android")]
+const MOBILE_TERRAIN_DRAW_DISTANCE_M: f64 = 400_000.0;
+#[cfg(not(target_os = "android"))]
+const MOBILE_TERRAIN_DRAW_DISTANCE_M: f64 = f64::INFINITY;
+
+/// Android LOD cap by camera-to-patch-centre distance. The mobile scene is
+/// draw/material-bound: refining a patch 100 km away adds another unique
+/// terrain material and draw call without adding pixels the 832x384 view can
+/// resolve. Near-camera refinement is untouched, so the level-14 close-detail
+/// contract still holds.
+#[cfg(target_os = "android")]
+fn mobile_distance_level_cap(distance_m: f64) -> u32 {
+    if distance_m <= 80_000.0 {
+        14
+    } else if distance_m <= 160_000.0 {
+        12
+    } else if distance_m <= 350_000.0 {
+        10
+    } else if distance_m <= 700_000.0 {
+        8
+    } else {
+        6
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+fn mobile_distance_level_cap(_distance_m: f64) -> u32 {
+    MAX_PATCH_LEVEL
+}
+
 pub(super) fn projected_errors_for_viewport(
     viewport: &TerrainViewport,
     max_level: u32,
@@ -454,8 +487,19 @@ pub(super) fn projected_errors_for_viewport(
             break;
         }
         let (patch, error_px) = pending.swap_remove(index);
+        let patch_center_m = patch.center_direction() * radius_m;
+        let distance_m = (patch_center_m - viewport.position_m).length();
+        // Keep the coarse quadtree roots and levels 0-5 as a cheap planet-wide
+        // fallback; only cull refined far patches, where the centre distance is
+        // a meaningful draw/materal-cost proxy.
+        if patch.level >= 6 && distance_m > MOBILE_TERRAIN_DRAW_DISTANCE_M {
+            continue;
+        }
         errors.insert(patch, error_px);
-        if patch.level >= max_level || error_px <= SCREEN_ERROR_PX {
+        if patch.level >= max_level
+            || patch.level >= mobile_distance_level_cap(distance_m)
+            || error_px <= SCREEN_ERROR_PX
+        {
             continue;
         }
 

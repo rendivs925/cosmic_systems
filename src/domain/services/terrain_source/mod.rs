@@ -37,10 +37,10 @@ pub use catalog::EarthTerrainSource;
 #[cfg(feature = "dem")]
 pub use catalog::{
     earth_eroded_base, earth_erosion_config, earth_erosion_namespace, erosion_store,
-    EarthTerrainDataError, MarsTerrainSource, MoonTerrainSource, DEFAULT_EARTH_DEM_PATH,
-    DEFAULT_EARTH_ELEVATION_MANIFEST_ROOT, DEFAULT_EARTH_GEOID_PATH,
-    DEFAULT_EROSION_CACHE_MAX_BYTES, DEFAULT_MARS_DEM_PATH, DEFAULT_MOON_DEM_PATH,
-    EARTH_SITE_PLATFORM_CLEARANCE_M,
+    resolved_earth_dem, EarthDemSelection, EarthTerrainDataError, MarsTerrainSource,
+    MoonTerrainSource, DEFAULT_EARTH_DEM_PATH, DEFAULT_EARTH_ELEVATION_MANIFEST_ROOT,
+    DEFAULT_EARTH_GEOID_PATH, DEFAULT_EROSION_CACHE_MAX_BYTES, DEFAULT_MARS_DEM_PATH,
+    DEFAULT_MOON_DEM_PATH, EARTH_SITE_PLATFORM_CLEARANCE_M, FALLBACK_EARTH_DEM_PATH,
 };
 pub use layered::{
     DetailLodFade, FarDetailLayer, LayeredTerrainSource, TerrainDetailLayer, TerrainElevationLayer,
@@ -475,7 +475,8 @@ mod tests {
     #[cfg(feature = "dem")]
     #[test]
     fn earth_source_without_a_package_has_no_tile_handle_and_missing_root_errors() {
-        let source = EarthTerrainSource::with_dem_path(DEFAULT_EARTH_DEM_PATH)
+        let selection = crate::domain::services::terrain_source::resolved_earth_dem();
+        let source = EarthTerrainSource::with_dem_path(&selection.path)
             .expect("resident Earth DEM must load");
         assert!(
             source.elevation_tile_source().is_none(),
@@ -483,7 +484,7 @@ mod tests {
         );
 
         let missing = EarthTerrainSource::with_dem_and_elevation_manifest(
-            DEFAULT_EARTH_DEM_PATH,
+            &selection.path,
             "assets/large_files/terrain/missing_earth_elevation_pyramid",
         );
         assert!(matches!(
@@ -492,7 +493,7 @@ mod tests {
         ));
 
         let missing_roots = EarthTerrainSource::with_dem_and_elevation_manifest_roots(
-            DEFAULT_EARTH_DEM_PATH,
+            &selection.path,
             [
                 "assets/large_files/terrain/missing_elevation_root_a",
                 "assets/large_files/terrain/missing_elevation_root_b",
@@ -669,7 +670,8 @@ mod tests {
     #[test]
     fn default_earth_source_adds_bounded_detail_over_the_eroded_dem_package() {
         let default_source = EarthTerrainSource::new();
-        let package_source = DemTerrainSource::from_path(DEFAULT_EARTH_DEM_PATH)
+        let selection = crate::domain::services::terrain_source::resolved_earth_dem();
+        let package_source = DemTerrainSource::from_path(&selection.path)
             .expect("resident Earth terrain package must load");
         // Erosion is part of Earth's base authority, so the bounded detail is
         // the difference from the eroded base, not the un-eroded package.

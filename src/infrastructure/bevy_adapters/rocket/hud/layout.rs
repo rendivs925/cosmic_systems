@@ -314,6 +314,15 @@ fn spawn_flight_panel(parent: &mut ChildSpawnerCommands, builder: &HudBuilder) {
                 p,
                 builder,
                 HudPanel::Left,
+                "PAD",
+                HudField::AltitudeLaunch,
+                normal_style(builder),
+                true,
+            );
+            stat_row(
+                p,
+                builder,
+                HudPanel::Left,
                 "RADAR",
                 HudField::RadarAltitude,
                 normal_style(builder),
@@ -325,6 +334,15 @@ fn spawn_flight_panel(parent: &mut ChildSpawnerCommands, builder: &HudBuilder) {
                 HudPanel::Left,
                 "H-SPD",
                 HudField::VelocityHorizontal,
+                normal_style(builder),
+                true,
+            );
+            stat_row(
+                p,
+                builder,
+                HudPanel::Left,
+                "ORB",
+                HudField::InertialSpeed,
                 normal_style(builder),
                 true,
             );

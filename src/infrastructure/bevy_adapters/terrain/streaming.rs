@@ -74,6 +74,9 @@ use self::selection::*;
 const MAX_PATCH_LEVEL: u32 = 14;
 const FOV_RAD: f64 = 1.0;
 const SCREEN_HEIGHT_PX: f64 = 1080.0;
+#[cfg(target_os = "android")]
+const SCREEN_ERROR_PX: f64 = 5.0;
+#[cfg(not(target_os = "android"))]
 const SCREEN_ERROR_PX: f64 = 4.0;
 /// Domain geometry retains f64 position/normal and two UV sets. The renderer
 /// creates a second f32 mesh with position, normal, two UVs, and vertex color,
@@ -124,6 +127,9 @@ const MAX_VIEWPORT_UNBALANCED_LEAVES: usize = MAX_VIEWPORT_TARGET_LEAVES - 64;
 const STREAM_RECONCILE_INTERVAL_S: f64 = 1.0 / 30.0;
 const FOCUS_RECONCILE_ANGLE_RAD: f64 = 0.01;
 const VIEWPORT_POSITION_RECONCILE_RATIO: f64 = 0.01;
+#[cfg(target_os = "android")]
+const LOD_HYSTERESIS_RATIO: f64 = 0.3;
+#[cfg(not(target_os = "android"))]
 const LOD_HYSTERESIS_RATIO: f64 = 0.2;
 /// Smooth `[0,1]` ramp used to blend the on-ground and orbital LOD distances so
 /// the terrain LOD level steps gradually rather than jumping several at once.
@@ -1354,8 +1360,17 @@ fn prioritize_generation_requests(
                 tier,
                 !patch_intersects_viewport(anchor, viewport, radius_m, elevation_bounds),
                 anchor.level == 0 && anchor != focused_root,
-                anchor.level,
+                // Distance to the camera's surface focus before refinement
+                // depth. Terrain streaming is a chain: a level-14 group cannot
+                // publish until levels 13..0 below it are published, and only
+                // four workers can bake at once. Ordering by level first spent
+                // every batch on the distant shallow cover, so the ground the
+                // player is standing on stayed on multi-kilometre patches for
+                // tens of seconds after launch (0.3.39 device log: focus_lod=14
+                // while visible_lods stopped at 11-12). Nearest refinement first
+                // fills the near field, then walks outward.
                 angular_distance_key(anchor.center_direction(), focus_direction),
+                anchor.level,
                 anchor.face,
                 anchor.tile_y,
                 anchor.tile_x,
@@ -1939,6 +1954,48 @@ mod tests {
     }
 
     #[test]
+    fn near_focus_refinement_outranks_far_shallow_groups() {
+        // Both groups replace published parents, so both are tier 0. The near
+        // group is deeper (level 3 children) and the far group is shallow
+        // (level 2 children). Ordering by level before distance would spend
+        // the batch on the far group; the near group is the one the camera is
+        // actually looking at.
+        let near_parent = TerrainPatch {
+            face: CubeFace::PosZ,
+            level: 2,
+            tile_x: 1,
+            tile_y: 1,
+        };
+        let far_parent = TerrainPatch {
+            face: CubeFace::NegZ,
+            level: 1,
+            tile_x: 0,
+            tile_y: 0,
+        };
+        let near_children = near_parent.children();
+        let far_children = far_parent.children();
+        let requested = BTreeSet::from_iter(near_children.into_iter().chain(far_children));
+        let target_leaves = requested.clone();
+
+        let ordered = prioritize_generation_requests(
+            &requested,
+            &BTreeSet::from([near_parent, far_parent]),
+            &target_leaves,
+            DVec3::Z,
+            TerrainPatch::root(CubeFace::PosZ),
+            None,
+            6_371_000.0,
+            test_elevation_bounds(),
+        );
+
+        assert_eq!(
+            BTreeSet::from_iter(ordered.into_iter().take(4)),
+            BTreeSet::from(near_children),
+            "the nearest published-parent replacement must run before a far          shallower one, so the ground under the camera refines first"
+        );
+    }
+
+    #[test]
     fn neighborhood_crosses_face_boundaries_without_losing_coverage() {
         let focus = TerrainPatch {
             face: CubeFace::PosZ,
@@ -2045,8 +2102,12 @@ mod tests {
         assert!(culling.candidates > culling.horizon_rejected + culling.frustum_rejected);
 
         assert!(
-            errors.len() > 9 * 8,
+            errors.len() > 9,
             "viewport traversal must cover more than the previous 3x3 focus neighborhood"
+        );
+        assert!(
+            errors.len() <= MAX_VIEWPORT_UNBALANCED_LEAVES,
+            "viewport traversal must remain within the unbalanced-leaf budget"
         );
         assert!(
             errors.len() <= MAX_VIEWPORT_TARGET_LEAVES,

@@ -295,7 +295,7 @@ pub(crate) enum BoosterAttachmentState {
 
 #[derive(Debug, Clone)]
 pub(crate) struct AttachedBoosterInventory {
-    propellant_remaining_kg: Vec<f32>,
+    propellant_remaining_kg: Vec<f64>,
 }
 
 impl BoosterAttachmentState {
@@ -306,7 +306,7 @@ impl BoosterAttachmentState {
             .map_or(Self::Detached, |boosters| {
                 Self::Attached(AttachedBoosterInventory {
                     propellant_remaining_kg: vec![
-                        boosters.stage.propellant_mass_kg;
+                        f64::from(boosters.stage.propellant_mass_kg);
                         boosters.count()
                     ],
                 })
@@ -317,14 +317,14 @@ impl BoosterAttachmentState {
         matches!(self, Self::Attached(_))
     }
 
-    pub(crate) fn remaining_kg(&self) -> Option<&[f32]> {
+    pub(crate) fn remaining_kg(&self) -> Option<&[f64]> {
         match self {
             Self::Detached => None,
             Self::Attached(inventory) => Some(&inventory.propellant_remaining_kg),
         }
     }
 
-    pub(crate) fn remaining_kg_mut(&mut self) -> Option<&mut [f32]> {
+    pub(crate) fn remaining_kg_mut(&mut self) -> Option<&mut [f64]> {
         match self {
             Self::Detached => None,
             Self::Attached(inventory) => Some(&mut inventory.propellant_remaining_kg),
@@ -348,7 +348,7 @@ impl BoosterAttachmentState {
 pub struct RocketPropulsion {
     pub vehicle: Rocket,
     pub active_stage: usize,
-    pub propellant_remaining_kg: Vec<f32>,
+    pub propellant_remaining_kg: Vec<f64>,
     pub(crate) booster_attachment: BoosterAttachmentState,
     pub throttle: f32,
     pub gimbal_pitch_rad: f32,
@@ -375,7 +375,7 @@ pub struct RocketPropulsion {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ActiveCoreStage<'a> {
     stage: &'a RocketStage,
-    remaining_propellant_kg: f32,
+    remaining_propellant_kg: f64,
 }
 
 impl ActiveCoreStage<'_> {
@@ -383,11 +383,11 @@ impl ActiveCoreStage<'_> {
         self.stage
     }
 
-    pub(crate) fn recovery_reserve_kg(&self) -> f32 {
-        self.stage.recovery_propellant_reserve_kg.unwrap_or(0.0)
+    pub(crate) fn recovery_reserve_kg(&self) -> f64 {
+        f64::from(self.stage.recovery_propellant_reserve_kg.unwrap_or(0.0))
     }
 
-    pub(crate) fn burnable_propellant_kg(&self) -> f32 {
+    pub(crate) fn burnable_propellant_kg(&self) -> f64 {
         (self.remaining_propellant_kg - self.recovery_reserve_kg()).max(0.0)
     }
 
@@ -437,7 +437,7 @@ impl RocketPropulsion {
             .vehicle
             .stages
             .iter()
-            .map(|stage| stage.propellant_mass_kg)
+            .map(|stage| f64::from(stage.propellant_mass_kg))
             .collect();
         self.booster_attachment = BoosterAttachmentState::fresh_for(&self.vehicle);
         self.active_stage = 0;
@@ -453,15 +453,15 @@ impl RocketPropulsion {
         self.booster_attachment.is_attached()
     }
 
-    pub(crate) fn attached_booster_inventory(&self) -> Option<&[f32]> {
+    pub(crate) fn attached_booster_inventory(&self) -> Option<&[f64]> {
         self.booster_attachment.remaining_kg()
     }
 
-    pub(crate) fn attached_booster_inventory_mut(&mut self) -> Option<&mut [f32]> {
+    pub(crate) fn attached_booster_inventory_mut(&mut self) -> Option<&mut [f64]> {
         self.booster_attachment.remaining_kg_mut()
     }
 
-    pub(crate) fn attached_boosters(&self) -> Option<(&ParallelBoosters, &[f32])> {
+    pub(crate) fn attached_boosters(&self) -> Option<(&ParallelBoosters, &[f64])> {
         Some((
             self.vehicle.parallel_boosters.as_ref()?,
             self.attached_booster_inventory()?,
@@ -538,7 +538,7 @@ impl RocketPropulsion {
     /// recovery reserve. Only propulsion consumption is allowed to call this.
     pub(crate) fn set_active_core_burnable_propellant_kg(
         &mut self,
-        burnable_propellant_kg: f32,
+        burnable_propellant_kg: f64,
     ) -> bool {
         let Some(recovery_reserve_kg) = self
             .active_core_stage()
@@ -558,7 +558,7 @@ impl RocketPropulsion {
     /// RCS cluster draws from this tank because the catalogue has no separate
     /// RCS inventory.
     pub(crate) fn final_stage_propellant_kg(&self) -> f64 {
-        self.propellant_remaining_kg.last().copied().unwrap_or(0.0) as f64
+        self.propellant_remaining_kg.last().copied().unwrap_or(0.0)
     }
 
     /// Drain the final serial stage's tank by the RCS mass flow. Returns the
@@ -568,8 +568,8 @@ impl RocketPropulsion {
             return 0.0;
         };
         let before_kg = *remaining_kg;
-        *remaining_kg = (*remaining_kg - requested_kg.max(0.0) as f32).max(0.0);
-        f64::from(before_kg - *remaining_kg)
+        *remaining_kg = (*remaining_kg - requested_kg.max(0.0)).max(0.0);
+        before_kg - *remaining_kg
     }
 
     /// Derive mass, inertia, and center of mass from the one authoritative
@@ -773,6 +773,15 @@ pub struct SpecificForceAcceleration {
     pub value: DVec3,
 }
 
+/// Velocity immediately after force integration and before the ground-contact
+/// constraint. The post-contact specific force uses the difference between
+/// this and the constrained velocity, so a resting pad reads 1 g and a
+/// touchdown impact is visible instead of being lost as a velocity change.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct PreContactVelocity {
+    pub value: DVec3,
+}
+
 /// Cached fixed-tick atmosphere sample and atmosphere-relative motion.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct RocketFlightConditions(FlightConditions);
@@ -942,7 +951,17 @@ impl std::ops::Deref for ParachuteState {
 /// Cached terrain collision state.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct TerrainCollisionState {
+    /// Bottom-point altitude above the collidable surface (terrain on land,
+    /// sea-level datum over water), meters.
     pub radar_altitude_m: f64,
+    /// Center-of-mass altitude above the same collidable surface, meters.
+    /// The difference from `radar_altitude_m` is the vehicle's lower extent
+    /// projected onto the local surface normal.
+    pub com_altitude_agl_m: f64,
+    /// Orthometric elevation of the surface directly below the vehicle, meters
+    /// above the local sea-level datum. Zero over water. This is the offset
+    /// between AGL and MSL, so `MSL = AGL + surface_elevation_msl_m`.
+    pub surface_elevation_msl_m: f64,
     pub slope_deg: f64,
     pub ground_contact: crate::domain::services::terrain_collision::GroundContact,
     /// True when the surface below is water. Authority: the body's explicit
@@ -1140,15 +1159,29 @@ pub struct OrbitalElements {
 pub struct RocketTelemetry {
     /// Named gravity-model selection and its declared active terms.
     pub force_model: ForceModelReport,
-    /// Altitude above ground level (AGL) in meters.
+    /// Center-of-mass altitude above ground level (AGL) in meters.
     pub altitude_agl_m: f64,
-    /// Altitude above mean sea level (MSL) in meters.
+    /// Center-of-mass altitude above the local sea-level datum (MSL) in
+    /// meters. Includes the local geoid undulation, so it is not the same as
+    /// height above the catalog mean-radius sphere.
     pub altitude_msl_m: f64,
-    /// Total velocity magnitude in m/s.
+    /// Signed height above the launch-pad plane in meters, measured along the
+    /// pad normal. Meaningful during ascent and terminal return; it is a
+    /// tangent-plane quantity, not an orbital altitude.
+    pub altitude_launch_site_m: f64,
+    /// Inertial speed `|v|` in the planet-centered inertial frame, m/s.
+    pub inertial_speed_mps: f64,
+    /// Speed relative to the rotating body surface (no wind), m/s.
+    pub ground_speed_mps: f64,
+    /// Speed relative to the co-rotating atmosphere, m/s. With no wind model
+    /// this equals [`Self::ground_speed_mps`].
+    pub airspeed_mps: f64,
+    /// Ground/air-relative total velocity magnitude in m/s. Retained for
+    /// compatibility; new consumers should read the explicit speed fields.
     pub velocity_total_mps: f64,
-    /// Vertical velocity component (positive up) in m/s.
+    /// Ground-relative vertical velocity component (positive up) in m/s.
     pub velocity_vertical_mps: f64,
-    /// Horizontal velocity magnitude in m/s.
+    /// Ground-relative horizontal velocity magnitude in m/s.
     pub velocity_horizontal_mps: f64,
     /// Mach number (velocity / local speed of sound).
     pub mach_number: f64,
@@ -1219,8 +1252,11 @@ pub struct RocketTelemetry {
     pub pitch_rate_dps: f64,
     /// Yaw rate in deg/s.
     pub yaw_rate_dps: f64,
-    /// Throttle setting (0.0-1.0).
+    /// Actual actuated throttle after slew and envelope limits (0.0-1.0).
     pub throttle: f32,
+    /// Throttle commanded by guidance or the player (0.0-1.0), before the
+    /// actuator slew and engine envelope.
+    pub throttle_commanded: f32,
     /// Gimbal pitch deflection in degrees.
     pub gimbal_pitch_deg: f32,
     /// Gimbal yaw deflection in degrees.
@@ -1346,7 +1382,7 @@ mod propulsion_tests {
             .stages
             .iter()
             .zip(&propulsion.propellant_remaining_kg)
-            .all(|(stage, remaining)| *remaining == stage.propellant_mass_kg));
+            .all(|(stage, remaining)| *remaining == f64::from(stage.propellant_mass_kg)));
         assert_eq!(
             propulsion.attached_booster_inventory(),
             Some(&[411_000.0][..])
@@ -1416,10 +1452,10 @@ mod propulsion_tests {
         let active_stage = propulsion
             .active_core_stage()
             .expect("fresh flight has synchronized active inventory");
-        assert_eq!(active_stage.recovery_reserve_kg(), reserve_kg);
+        assert_eq!(active_stage.recovery_reserve_kg(), f64::from(reserve_kg));
         assert_eq!(
             active_stage.burnable_propellant_kg() + active_stage.recovery_reserve_kg(),
-            propulsion.vehicle.stages[0].propellant_mass_kg
+            f64::from(propulsion.vehicle.stages[0].propellant_mass_kg)
         );
         assert!(active_stage.has_burnable_propellant());
 

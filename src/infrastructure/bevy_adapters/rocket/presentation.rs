@@ -3,12 +3,113 @@
 use super::components::{
     GroundRest, RocketMissionState, RocketPhysicsState, RocketRenderState, TipOverState,
 };
-use crate::domain::math::DVec3;
+use super::planet::RocketBoundPlanet;
+use crate::domain::math::{DQuat, DVec3};
+use crate::domain::services::body_orientation::BodyOrientation;
+use crate::domain::services::reference_frames::{
+    body_fixed_to_planet_inertial_rotation, body_fixed_to_planet_inertial_rotation_at,
+};
 use crate::domain::services::rocket_dynamics::RocketDynamicsState;
+use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 use crate::infrastructure::bevy_adapters::physical_scale::PhysicalScale;
+use crate::infrastructure::bevy_adapters::rocket::components::PrimaryVehicle;
 use crate::infrastructure::bevy_adapters::terrain::render::RenderOrigin;
-use bevy::prelude::{Query, Res, Time, Transform};
+use bevy::prelude::{Query, Res, ResMut, Resource, Time, Transform};
 use bevy::time::Fixed;
+
+/// One presentation timestamp shared by the planet, terrain, clouds and the
+/// interpolated vehicle.
+///
+/// The authoritative ephemeris snapshot is evaluated once per fixed tick. The
+/// vehicle is rendered between ticks, so applying the snapshot orientation
+/// directly to a rotating surface makes the ground advance in whole-tick steps
+/// while the rocket moves continuously. `body_to_inertial` rotates that snapshot
+/// back to the same presentation time the vehicle uses; `None` means no bound
+/// planet is active and consumers should fall back to the snapshot itself.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct PresentationBodyRotation(pub Option<DQuat>);
+
+impl PresentationBodyRotation {
+    /// Resolve the shared presentation rotation, falling back to the snapshot
+    /// orientation when the rocket presentation has not initialized yet.
+    pub fn resolve(&self, orientation: &BodyOrientation) -> DQuat {
+        self.0
+            .unwrap_or_else(|| body_fixed_to_planet_inertial_rotation(orientation))
+    }
+}
+
+/// Resolve an optional presentation resource for systems that are also built in
+/// isolation (tests, headless capture, or before the rocket presentation first
+/// runs). The snapshot orientation is the correct fallback: it is what the
+/// simulation itself evaluated.
+pub fn resolve_presentation_rotation(
+    presentation: Option<&PresentationBodyRotation>,
+    orientation: &BodyOrientation,
+) -> DQuat {
+    presentation
+        .map(|presentation| presentation.resolve(orientation))
+        .unwrap_or_else(|| body_fixed_to_planet_inertial_rotation(orientation))
+}
+
+/// Evaluate the shared presentation rotation at the vehicle's render timestamp.
+///
+/// Surface-constrained states (`Landing`, `Landed`, `Crashed`, or a grounded
+/// rest) intentionally freeze render interpolation in `capture_render_state`, so
+/// their effective alpha is one: terrain and vehicle must stay on the newest
+/// fixed pose rather than drifting one tick apart.
+#[expect(
+    clippy::type_complexity,
+    reason = "The query reads the cohesive state that decides whether render interpolation is frozen for a surface-constrained vehicle."
+)]
+pub fn update_presentation_body_rotation(
+    fixed_time: Res<Time<Fixed>>,
+    snapshot: Res<EphemerisSnapshot>,
+    bound_planet: Res<RocketBoundPlanet>,
+    rocket_query: Query<
+        (
+            &RocketPhysicsState,
+            Option<&RocketMissionState>,
+            Option<&GroundRest>,
+            Option<&TipOverState>,
+        ),
+        PrimaryVehicle,
+    >,
+    mut presentation: ResMut<PresentationBodyRotation>,
+) {
+    let Some(bound_id) = bound_planet.0.as_ref() else {
+        presentation.0 = None;
+        return;
+    };
+    let Some(orientation) = snapshot.orientation_for_catalog_body(bound_id.as_str()) else {
+        presentation.0 = None;
+        return;
+    };
+    let surface_constrained =
+        rocket_query
+            .iter()
+            .next()
+            .is_some_and(|(_rocket, mission, ground_rest, tip_over)| {
+                !tip_over.is_some_and(TipOverState::is_toppling)
+                    && (mission.is_some_and(|mission| {
+                        matches!(
+                            *mission,
+                            RocketMissionState::Landing
+                                | RocketMissionState::Landed
+                                | RocketMissionState::Crashed
+                        )
+                    }) || ground_rest.is_some_and(|rest| rest.active))
+            });
+    let alpha = if surface_constrained {
+        1.0
+    } else {
+        fixed_time.overstep_fraction() as f64
+    };
+    let offset_s = -(1.0 - alpha) * fixed_time.timestep().as_secs_f64();
+    presentation.0 = Some(body_fixed_to_planet_inertial_rotation_at(
+        orientation,
+        offset_s,
+    ));
+}
 
 /// Snapshot fixed-step simulation state for subsequent render interpolation.
 #[expect(
@@ -111,6 +212,25 @@ mod tests {
     use crate::domain::math::{DMat3, DQuat};
     use bevy::math::Vec3;
     use bevy::prelude::{App, Update};
+
+    #[test]
+    fn absent_presentation_rotation_falls_back_to_the_snapshot() {
+        use crate::domain::services::body_orientation::BodyOrientation;
+        use crate::domain::services::ephemeris::{NaifBodyId, TdbEpoch};
+        let orientation = BodyOrientation::from_kernel(
+            NaifBodyId::EARTH,
+            TdbEpoch::j2000(),
+            "test".to_string(),
+            DQuat::IDENTITY,
+            DVec3::Z * 1.0e-4,
+        );
+        let fallback = resolve_presentation_rotation(None, &orientation);
+        let direct = body_fixed_to_planet_inertial_rotation(&orientation);
+        assert!((fallback - direct).length() < 1e-12);
+        assert!(
+            (PresentationBodyRotation::default().resolve(&orientation) - direct).length() < 1e-12
+        );
+    }
 
     #[test]
     fn render_transform_rebases_before_f32_conversion() {

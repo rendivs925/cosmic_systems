@@ -15,6 +15,9 @@ use bevy::prelude::*;
 /// Rocket shadow cascades are sized to the near-flight scale: sharp vehicle and
 /// pad shadows out to a few hundred meters, useful terrain shadows out to the
 /// visible horizon range, well inside the flight camera's far plane.
+#[cfg(target_os = "android")]
+const ROCKET_SHADOW_CASCADES: usize = 2;
+#[cfg(not(target_os = "android"))]
 const ROCKET_SHADOW_CASCADES: usize = 4;
 const ROCKET_SHADOW_MIN_DISTANCE_M: f32 = 1.0;
 const ROCKET_SHADOW_FIRST_CASCADE_FAR_M: f32 = 250.0;

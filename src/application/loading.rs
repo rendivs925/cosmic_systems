@@ -202,6 +202,7 @@ fn begin_loading(
         });
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_loading(
     mut commands: Commands,
     asset_server: Res<AssetServer>,

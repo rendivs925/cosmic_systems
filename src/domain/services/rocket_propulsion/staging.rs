@@ -53,7 +53,7 @@ pub struct StageSeparationDynamics {
 pub fn separate_parallel_boosters_dynamics(
     pre_separation: crate::domain::services::rocket_dynamics::RocketDynamicsState,
     boosters: &ParallelBoosters,
-    booster_propellant_remaining_kg: &[f32],
+    booster_propellant_remaining_kg: &[f64],
     separation_dv_mps: f64,
 ) -> Vec<crate::domain::services::rocket_dynamics::RocketDynamicsState> {
     let angular_velocity_world_radps =
@@ -157,7 +157,7 @@ pub fn separate_stage_dynamics(
 /// mass. Returns `None` when there is no stage left to shed.
 pub fn shed_stage(
     stages: &[RocketStage],
-    propellant_remaining_kg: &[f32],
+    propellant_remaining_kg: &[f64],
     active_stage: usize,
 ) -> Option<(usize, f64)> {
     let next = active_stage + 1;
@@ -168,6 +168,6 @@ pub fn shed_stage(
         + propellant_remaining_kg
             .get(active_stage)
             .copied()
-            .unwrap_or(0.0) as f64;
+            .unwrap_or(0.0);
     Some((next, shed))
 }

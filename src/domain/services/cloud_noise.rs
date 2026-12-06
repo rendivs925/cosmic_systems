@@ -97,16 +97,26 @@ pub fn weather_map(seed: u64) -> Vec<u8> {
             let u = x as f64 / res as f64;
             let v = y as f64 / res as f64;
             let index = y * res + x;
-            coverage[index] = fbm2(seed ^ WEATHER_COVERAGE_SALT, u, v, 4, 3.0);
+            let bands = climate_bands(v);
+            // Anisotropic octaves: fewer cells in longitude than latitude make
+            // systems elongate east-west, the way fronts and trade-wind streets
+            // actually do. A synoptic envelope clusters them into large systems
+            // instead of leaving evenly spread speckle.
+            let synoptic = fbm2_aniso(seed ^ WEATHER_SYNOPTIC_SALT, u, v, 2, 1.0, 2.0);
+            coverage[index] = 0.55 * fbm2_aniso(seed ^ WEATHER_COVERAGE_SALT, u, v, 4, 2.0, 3.0)
+                + 0.45 * synoptic
+                + bands.coverage;
             // The morph and convection fields are mesoscale, not synoptic: a
             // deck changes between open cells, closed sheets and towers over
             // tens to a couple of hundred kilometres, so a single low-altitude
             // view can span more than one regime. One weather tile spans the
-            // equatorial circumference / `WEATHER_TILE`, so a base frequency of
-            // five puts the largest morph feature near 170 km and eight puts
-            // convective cells near 100 km.
-            convection[index] = fbm2(seed ^ WEATHER_PRECIP_SALT, u, v, 3, 8.0);
-            cloud_type[index] = fbm2(seed ^ WEATHER_TYPE_SALT, u, v, 3, 8.0);
+            // equatorial circumference / `WEATHER_TILE`, so five longitudinal
+            // cells put the largest morph feature near 170 km and eight
+            // latitudinal cells put convective cells near 100 km.
+            convection[index] =
+                fbm2_aniso(seed ^ WEATHER_PRECIP_SALT, u, v, 3, 5.0, 8.0) + bands.convection;
+            cloud_type[index] =
+                fbm2_aniso(seed ^ WEATHER_TYPE_SALT, u, v, 3, 4.0, 7.0) + bands.cloud_type;
             data[index * 4 + 3] = to_u8(fbm2(seed ^ WEATHER_WIND_SALT, u, v, 2, 1.5));
         }
     }
@@ -114,6 +124,45 @@ pub fn weather_map(seed: u64) -> Vec<u8> {
     write_rank(&convection, 1, &mut data);
     write_rank(&cloud_type, 2, &mut data);
     data
+}
+
+/// Latitude structure of the general circulation, as additive biases before
+/// the channels are equalised to ranks.
+///
+/// A rank distribution is uniform over the whole map, so a threshold still
+/// selects exactly the measured share of the sky. The bias only decides *where*
+/// that share sits: a wet equatorial trough, clear subtropical highs, a cloudy
+/// mid-latitude storm track, and thinner polar cover. It is presentation
+/// geography, not a climate model, and every term is a smooth function of
+/// latitude so no band edge can become a visible seam.
+struct ClimateBands {
+    coverage: f64,
+    convection: f64,
+    /// Positive is more cumuliform, negative more stratiform.
+    cloud_type: f64,
+}
+
+fn climate_bands(v: f64) -> ClimateBands {
+    let latitude_rad = (v - 0.5) * std::f64::consts::PI;
+    let absolute = latitude_rad.abs();
+    let gaussian = |centre: f64, width: f64| {
+        let x = (absolute - centre) / width;
+        (-x * x).exp()
+    };
+    let itcz = gaussian(0.0, 0.16);
+    let subtropics = gaussian(0.45, 0.16);
+    let storm_track = gaussian(0.85, 0.22);
+    let polar = smoothstep(1.02, 1.45, absolute);
+    ClimateBands {
+        coverage: 0.55 * itcz - 0.62 * subtropics + 0.42 * storm_track - 0.18 * polar,
+        convection: 0.70 * itcz - 0.55 * subtropics + 0.28 * storm_track - 0.40 * polar,
+        cloud_type: 0.55 * itcz - 0.28 * subtropics - 0.20 * storm_track - 0.35 * polar,
+    }
+}
+
+fn smoothstep(edge0: f64, edge1: f64, value: f64) -> f64 {
+    let t = ((value - edge0) / (edge1 - edge0).max(f64::EPSILON)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Replace channel `channel` with the rank of `values`, uniform over `[0, 1]`.
@@ -147,6 +196,7 @@ const WEATHER_COVERAGE_SALT: u64 = 0x1000_0000_0000_0001;
 const WEATHER_PRECIP_SALT: u64 = 0x2000_0000_0000_0002;
 const WEATHER_TYPE_SALT: u64 = 0x3000_0000_0000_0003;
 const WEATHER_WIND_SALT: u64 = 0x4000_0000_0000_0004;
+const WEATHER_SYNOPTIC_SALT: u64 = 0x5000_0000_0000_0005;
 
 /// Map a texel index to a periodic noise coordinate. Texel `res` maps back onto
 /// texel `0`, so the volume tiles seamlessly.
@@ -293,49 +343,60 @@ fn worley3(seed: u64, period: i64, p: (f64, f64, f64)) -> f64 {
 
 /// Periodic 2D fBm in `[0, 1]` over a unit domain, used by the weather map.
 fn fbm2(seed: u64, u: f64, v: f64, octaves: u32, frequency: f64) -> f64 {
+    fbm2_aniso(seed, u, v, octaves, frequency, frequency)
+}
+
+/// Periodic 2D fBm with independent longitudinal and latitudinal cell counts.
+///
+/// East-west elongation is a property of the field, not a display stretch: the
+/// synoptic and mesoscale structures need more cells poleward than around a
+/// latitude circle so fronts and trade-wind streets do not read as isotropic
+/// blobs. Both periods stay integer multiples, so each octave still wraps at the
+/// antimeridian and at both poles.
+fn fbm2_aniso(seed: u64, u: f64, v: f64, octaves: u32, cells_u: f64, cells_v: f64) -> f64 {
     let mut sum = 0.0;
     let mut amp = 1.0;
-    let mut freq = frequency;
+    let mut freq_u = cells_u;
+    let mut freq_v = cells_v;
     let mut norm = 0.0;
     for octave in 0..octaves {
-        // The map samples `u * freq` over `u` in [0, 1], so the cell period must
-        // equal the frequency for the field to wrap at the antimeridian. A
-        // larger period leaves a hard seam there, which becomes a repeated
-        // stripe once the renderer tiles the map.
-        let period = freq.round() as i64;
+        // The map samples `u * freq` over `u` in [0, 1], so each cell period must
+        // equal its frequency for the field to wrap. Neighbouring octaves double
+        // both axes, preserving that invariant.
         sum += amp
-            * value_noise2(
+            * value_noise2_aniso(
                 seed.wrapping_add(octave as u64 * 0x9E37_79B9),
-                u * freq,
-                v * freq,
-                period,
+                u * freq_u,
+                v * freq_v,
+                freq_u.round() as i64,
+                freq_v.round() as i64,
             );
         norm += amp;
         amp *= 0.5;
-        freq *= 2.0;
+        freq_u *= 2.0;
+        freq_v *= 2.0;
     }
     (sum / norm).clamp(0.0, 1.0)
 }
 
-/// Periodic 2D value noise in `[0, 1]` (bilinear interpolation of hashed cells).
-fn value_noise2(seed: u64, x: f64, y: f64, period: i64) -> f64 {
+/// Periodic 2D value noise in `[0, 1]` with independent axis periods.
+fn value_noise2_aniso(seed: u64, x: f64, y: f64, period_x: i64, period_y: i64) -> f64 {
     let xi = x.floor() as i64;
     let yi = y.floor() as i64;
     let fx = fade(x - xi as f64);
     let fy = fade(y - yi as f64);
-    let cell = |dx: i64, dy: i64| {
-        hash01(
-            seed,
-            (xi + dx).rem_euclid(period),
-            (yi + dy).rem_euclid(period),
-            0,
-        )
+    let corner = |dx: i64, dy: i64| {
+        let hx = (xi + dx).rem_euclid(period_x.max(1));
+        let hy = (yi + dy).rem_euclid(period_y.max(1));
+        hash01(seed, hx, hy, 0)
     };
-    let a = cell(0, 0);
-    let b = cell(1, 0);
-    let c = cell(0, 1);
-    let d = cell(1, 1);
-    lerp(lerp(a, b, fx), lerp(c, d, fx), fy)
+    let x00 = corner(0, 0);
+    let x10 = corner(1, 0);
+    let x01 = corner(0, 1);
+    let x11 = corner(1, 1);
+    let top = x00 + (x10 - x00) * fx;
+    let bottom = x01 + (x11 - x01) * fx;
+    top + (bottom - top) * fy
 }
 
 #[cfg(test)]
@@ -452,6 +513,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Latitude bands must organise the same global coverage share: the
+    /// subtropical highs stay clearer than the mid-latitude storm track, and the
+    /// equatorial trough carries the most convective vigour.
+    #[test]
+    fn weather_climate_bands_organise_coverage_and_convection() {
+        let data = weather_map(0x5EED_C10D);
+        let res = WEATHER_MAP_RES;
+        let row_range = |latitude_low: f64, latitude_high: f64| {
+            let to_row = |latitude: f64| (((latitude / 180.0) + 0.5) * res as f64).round() as usize;
+            to_row(latitude_low)..to_row(latitude_high)
+        };
+        let share_above = |rows: std::ops::Range<usize>, channel: usize, threshold: u8| {
+            let mut total = 0usize;
+            let mut above = 0usize;
+            for y in rows.clone() {
+                for x in 0..res {
+                    let value = data[(y * res + x) * 4 + channel];
+                    total += 1;
+                    if value >= threshold {
+                        above += 1;
+                    }
+                }
+            }
+            above as f64 / total.max(1) as f64
+        };
+
+        let subtropics = row_range(20.0, 35.0);
+        let midlatitudes = row_range(45.0, 65.0);
+        let clear_share = |rows| share_above(rows, 0, 128);
+        let subtropical_cover = clear_share(subtropics.clone());
+        let midlatitude_cover = clear_share(midlatitudes.clone());
+        assert!(
+            midlatitude_cover > subtropical_cover + 0.04,
+            "storm track cover {midlatitude_cover:.3} must exceed subtropical {subtropical_cover:.3}"
+        );
+
+        let tropics = row_range(-8.0, 8.0);
+        let tropical_convection = share_above(tropics, 1, 128);
+        let subtropical_convection = share_above(subtropics, 1, 128);
+        assert!(
+            tropical_convection > subtropical_convection + 0.04,
+            "ITCZ convection {tropical_convection:.3} must exceed subtropical {subtropical_convection:.3}"
+        );
     }
 
     /// The type rank has to reach both ends of the morph, or a deck can never

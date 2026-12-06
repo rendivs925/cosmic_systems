@@ -95,6 +95,38 @@ pub fn angle_of_sideslip(body_velocity: DVec3) -> f64 {
     }
 }
 
+/// Total angle between the longitudinal `+Y` axis and the air-relative
+/// velocity, radians in `[0, π]`.
+///
+/// This is the physical angle of attack reported to the pilot. The force model
+/// deliberately resolves the flow into per-axis planes
+/// ([`angle_of_attack`]/[`angle_of_sideslip`]); those are coefficient inputs,
+/// not the total flow angle. Returns `None` when the air-relative velocity is
+/// undefined (zero airspeed), rather than inventing zero.
+pub fn total_angle_of_attack(body_velocity: DVec3) -> Option<f64> {
+    let speed = body_velocity.length();
+    if speed < 1e-9 {
+        None
+    } else {
+        Some((body_velocity.y / speed).clamp(-1.0, 1.0).acos())
+    }
+}
+
+/// Sideslip angle of the air-relative velocity in the longitudinal plane,
+/// radians. Positive when the velocity has a `+X` lateral component.
+///
+/// `+X` and `+Z` are the two lateral body axes (the airframe is axisymmetric),
+/// so the convention is documented rather than physical. Returns `None` for
+/// zero airspeed.
+pub fn total_sideslip(body_velocity: DVec3) -> Option<f64> {
+    let speed = body_velocity.length();
+    if speed < 1e-9 {
+        None
+    } else {
+        Some(body_velocity.x.atan2(body_velocity.y))
+    }
+}
+
 /// Common lateral normal-force slope, per radian. The airframe is
 /// axisymmetric, so both lateral planes must use this one value; the sign is
 /// carried by each plane's coefficient definition below.
@@ -433,6 +465,35 @@ mod tests {
     fn mach_is_speed_over_speed_of_sound() {
         assert!((mach_number(680.6, 340.3) - 2.0).abs() < 1e-9);
         assert_eq!(mach_number(100.0, 0.0), 0.0); // vacuum
+    }
+
+    #[test]
+    fn total_flow_angles_use_the_longitudinal_axis() {
+        // Axial flow: zero total AoA and zero sideslip.
+        assert_eq!(total_angle_of_attack(DVec3::Y * 100.0), Some(0.0));
+        assert_eq!(total_sideslip(DVec3::Y * 100.0), Some(0.0));
+
+        // 10 degrees of pitch about +X puts the velocity toward -Z; the total
+        // angle is 10 degrees regardless of which lateral plane carries it.
+        let alpha = 10.0_f64.to_radians();
+        let pitched = DVec3::new(0.0, 100.0 * alpha.cos(), -100.0 * alpha.sin());
+        assert!((total_angle_of_attack(pitched).unwrap() - alpha).abs() < 1e-9);
+
+        // 10 degrees of yaw about +Y puts the velocity toward +X; sideslip is
+        // +10 degrees and the total AoA is also 10 degrees.
+        let beta = 10.0_f64.to_radians();
+        let yawed = DVec3::new(100.0 * beta.sin(), 100.0 * beta.cos(), 0.0);
+        assert!((total_sideslip(yawed).unwrap() - beta).abs() < 1e-9);
+        assert!((total_angle_of_attack(yawed).unwrap() - beta).abs() < 1e-9);
+
+        // Retrograde axial flow is 180 degrees, not 0.
+        assert!(
+            (total_angle_of_attack(-DVec3::Y * 100.0).unwrap() - std::f64::consts::PI).abs() < 1e-9
+        );
+
+        // Zero airspeed is undefined, not a fabricated zero.
+        assert_eq!(total_angle_of_attack(DVec3::ZERO), None);
+        assert_eq!(total_sideslip(DVec3::ZERO), None);
     }
 
     #[test]

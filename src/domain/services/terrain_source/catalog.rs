@@ -45,6 +45,14 @@ use std::sync::Arc;
 #[cfg(feature = "dem")]
 pub const DEFAULT_EARTH_DEM_PATH: &str =
     "assets/large_files/terrain/earth_etopo2022_30s_ice_surface_cs2048_v3.csdem";
+/// Verified fallback measured Earth package shipped with this checkout.
+///
+/// ETOPO1 is 1 arc-minute rather than 30 arc-second, but it is real measured
+/// relief at the same cube-sphere resolution. A missing preferred package must
+/// not drop the whole planet to procedural terrain when this one exists.
+#[cfg(feature = "dem")]
+pub const FALLBACK_EARTH_DEM_PATH: &str =
+    "assets/large_files/terrain/earth_etopo1_ice_surface_cs2048_v2.csdem";
 /// EGM2008 geoid undulation grid used to convert Earth's ellipsoidal terrain
 /// heights back to sea-level-relative values for classification and water.
 #[cfg(feature = "dem")]
@@ -137,7 +145,75 @@ const EARTH_DETAIL_SEA_GUARD_FULL_M: f64 = 60.0;
 /// sampling overlay, so their load order must never enter the bake identity.
 #[cfg(feature = "dem")]
 pub fn earth_erosion_namespace() -> String {
-    format!("{DEFAULT_EARTH_DEM_PATH}#bake-base=global-measured-v1")
+    let selection = select_earth_dem(|path| shipped_paths::resolve(path).is_file());
+    format!(
+        "{}#geoid={}#bake-base=global-measured-v1",
+        selection.path.display(),
+        selection.geoid.is_some()
+    )
+}
+
+/// The measured Earth DEM the runtime will actually load.
+#[cfg(feature = "dem")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EarthDemSelection {
+    /// Resolved CSDEM path.
+    pub path: PathBuf,
+    /// EGM2008 geoid grid when the DEM stores ellipsoidal heights. `None`
+    /// means the DEM already stores orthometric heights, so zero is sea level.
+    pub geoid: Option<PathBuf>,
+    /// True when the DEM's heights are orthometric and need no geoid shift.
+    pub orthometric: bool,
+}
+
+/// Resolve the measured Earth DEM to the best verified package that exists.
+///
+/// Order:
+/// 1. ETOPO 2022 CSDEM **and** its geoid grid: the authored scientific pair.
+/// 2. ETOPO1 v2 CSDEM: verified, orthometric, same cube-sphere resolution.
+/// 3. ETOPO 2022 CSDEM alone: measured relief without the sea-level shift.
+///
+/// Falling through to procedural terrain is reserved for a checkout that ships
+/// no measured Earth package at all.
+#[cfg(feature = "dem")]
+pub fn resolved_earth_dem() -> EarthDemSelection {
+    let mut selection = select_earth_dem(|path| shipped_paths::resolve(path).is_file());
+    selection.path = shipped_paths::resolve(selection.path);
+    selection.geoid = selection.geoid.map(shipped_paths::resolve);
+    selection
+}
+
+#[cfg(feature = "dem")]
+fn select_earth_dem(exists: impl Fn(&str) -> bool) -> EarthDemSelection {
+    let preferred = PathBuf::from(DEFAULT_EARTH_DEM_PATH);
+    let fallback = PathBuf::from(FALLBACK_EARTH_DEM_PATH);
+    let geoid = PathBuf::from(DEFAULT_EARTH_GEOID_PATH);
+    if exists(DEFAULT_EARTH_DEM_PATH) && exists(DEFAULT_EARTH_GEOID_PATH) {
+        return EarthDemSelection {
+            path: preferred,
+            geoid: Some(geoid),
+            orthometric: false,
+        };
+    }
+    if exists(FALLBACK_EARTH_DEM_PATH) {
+        return EarthDemSelection {
+            path: fallback,
+            geoid: None,
+            orthometric: true,
+        };
+    }
+    if exists(DEFAULT_EARTH_DEM_PATH) {
+        return EarthDemSelection {
+            path: preferred,
+            geoid: None,
+            orthometric: false,
+        };
+    }
+    EarthDemSelection {
+        path: preferred,
+        geoid: None,
+        orthometric: false,
+    }
 }
 
 /// Default ceiling for the on-disk erosion tile cache. The cache is a
@@ -410,11 +486,15 @@ impl EarthTerrainSource {
             // Android installs have no guaranteed on-device copy of the measured
             // package (it is gitignored and staged only when packaged), so the
             // mobile build degrades to procedural terrain instead of aborting.
-            let measured = DemTerrainSource::from_path_with_geoid(
-                shipped_paths::resolve(DEFAULT_EARTH_DEM_PATH),
-                shipped_paths::resolve(DEFAULT_EARTH_GEOID_PATH),
-                GlobalRasterSpec::egm2008_geoid_0p5deg(),
-            );
+            let selection = resolved_earth_dem();
+            let measured = match selection.geoid.as_deref() {
+                Some(geoid) => DemTerrainSource::from_path_with_geoid(
+                    &selection.path,
+                    geoid,
+                    GlobalRasterSpec::egm2008_geoid_0p5deg(),
+                ),
+                None => DemTerrainSource::from_path(&selection.path),
+            };
             let measured: Arc<dyn TerrainSource> = match measured {
                 Ok(source) => Arc::new(source),
                 Err(error) => {
@@ -898,6 +978,29 @@ mod tests {
             EarthTerrainSource::new().height_m(latitude_deg, longitude_deg),
             "cutting the mesh must not change the authoritative surface"
         );
+    }
+
+    /// The runtime must use a verified measured package, not procedural terrain,
+    /// whenever one is shipped. The authored ETOPO 2022 pair wins; the verified
+    /// ETOPO1 CSDEM is the fallback and is loaded without a geoid because its
+    /// heights are already orthometric.
+    #[test]
+    fn measured_earth_dem_selection_prefers_real_packages() {
+        let preferred = [DEFAULT_EARTH_DEM_PATH, DEFAULT_EARTH_GEOID_PATH];
+        let pair =
+            select_earth_dem(|path| preferred.contains(&path) || path == FALLBACK_EARTH_DEM_PATH);
+        assert_eq!(pair.path, PathBuf::from(DEFAULT_EARTH_DEM_PATH));
+        assert!(pair.geoid.is_some());
+        assert!(!pair.orthometric);
+
+        let fallback = select_earth_dem(|path| path == FALLBACK_EARTH_DEM_PATH);
+        assert_eq!(fallback.path, PathBuf::from(FALLBACK_EARTH_DEM_PATH));
+        assert!(fallback.geoid.is_none());
+        assert!(fallback.orthometric);
+
+        let none = select_earth_dem(|_| false);
+        assert_eq!(none.path, PathBuf::from(DEFAULT_EARTH_DEM_PATH));
+        assert!(none.geoid.is_none());
     }
 
     /// TM-02: the coarse relief band is part of the rendered mesh at the LODs

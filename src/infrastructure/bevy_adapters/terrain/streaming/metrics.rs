@@ -167,5 +167,25 @@ impl TerrainStreamingMetrics {
             imagery_evicted_tiles = self.imagery.evicted_tiles,
             "Terrain streaming metrics"
         );
+        // Bevy's `info!` goes to logcat, which this checkout cannot read. Mirror
+        // one compact line into the startup log so a device run can tell
+        // "patches are streaming but not drawn" from "no patches at all".
+        #[cfg(target_os = "android")]
+        crate::android::diagnostics::log(&format!(
+            "terrain: target={} visible={} blocked={} resident={} backlog={} mib={:.1}/{:.1} inflight={} focus_lod={} elev={} fallback={:.2} pkgs={} lods={:?}",
+            self.target_tiles,
+            self.visible_tiles,
+            self.blocked_target_tiles,
+            self.resident_tiles,
+            self.upload_backlog_tiles,
+            self.estimated_resident_mib,
+            self.budget_mib,
+            self.inflight_tiles,
+            self.focus_max_lod,
+            self.elevation_resident_tiles,
+            self.elevation_fallback_rate,
+            self.elevation_packages,
+            self.visible_lods.0,
+        ));
     }
 }

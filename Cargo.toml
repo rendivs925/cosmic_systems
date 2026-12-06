@@ -2,7 +2,7 @@
 
 [package]
 name = "cosmic_systems"
-version = "0.3.27"
+version = "0.3.42"
 edition = "2021"
 default-run = "cosmic_systems"
 

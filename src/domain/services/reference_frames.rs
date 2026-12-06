@@ -320,6 +320,39 @@ pub fn body_fixed_to_planet_inertial_rotation(orientation: &BodyOrientation) -> 
     DQuat::from_mat3(&DMat3::from_cols(x_axis, y_axis, z_axis))
 }
 
+/// Planetary angular velocity in project planet-centered inertial axes, rad/s.
+///
+/// The reflected solar mapping turns the IAU angular-velocity pseudovector into
+/// its negative, the same mapping [`surface_velocity_in_planet_inertial`] uses.
+pub fn planet_inertial_angular_velocity(orientation: &BodyOrientation) -> DVec3 {
+    -icrf_j2000_to_solar_inertial(orientation.angular_velocity_inertial_rad_s)
+}
+
+/// Body-fixed to planet-inertial rotation at a presentation time `offset_s`
+/// from the snapshot epoch.
+///
+/// Fixed-step presentation snaps a rotating planet once per physics tick while
+/// the vehicle and camera are interpolated between ticks. That mismatch makes a
+/// stationary surface slide under the camera at low frame rates. Rotating the
+/// snapshot orientation by the body's own angular velocity at render time
+/// restores one shared timestamp without evaluating a second ephemeris.
+///
+/// `offset_s` is negative to evaluate a time before the snapshot; positive is
+/// after it. The rotation is rigid about the body's inertial angular velocity,
+/// so it preserves the body-fixed frame's own geometry and texture phase.
+pub fn body_fixed_to_planet_inertial_rotation_at(
+    orientation: &BodyOrientation,
+    offset_s: f64,
+) -> DQuat {
+    let current = body_fixed_to_planet_inertial_rotation(orientation);
+    let angular_velocity = planet_inertial_angular_velocity(orientation);
+    let speed = angular_velocity.length();
+    if !speed.is_finite() || speed <= f64::EPSILON || !offset_s.is_finite() {
+        return current;
+    }
+    DQuat::from_axis_angle(angular_velocity / speed, speed * offset_s) * current
+}
+
 /// Velocity of a point fixed to the rotating planetary surface, expressed in
 /// project planet-centered inertial axes. The reflected solar mapping requires
 /// negating the transformed ICRF angular-velocity pseudovector.
@@ -814,6 +847,41 @@ mod tests {
             * (ksc().latitude_deg as f64).to_radians().cos();
         assert!((velocity.length() - expected).abs() < 1.0);
         assert!(velocity.dot(pos_pci).abs() < 1e-5 * pos_pci.length());
+    }
+
+    /// Presentation orientation is the fixed-step snapshot rotated about the
+    /// body's own angular velocity. It must agree exactly at the snapshot and
+    /// compose back to the identity when the offset is undone.
+    #[test]
+    fn presentation_rotation_offset_is_a_rigid_time_shift() {
+        let orientation = test_orientation();
+        let current = body_fixed_to_planet_inertial_rotation(&orientation);
+        assert!(
+            (body_fixed_to_planet_inertial_rotation_at(&orientation, 0.0) - current).length()
+                < 1e-12
+        );
+
+        let speed = planet_inertial_angular_velocity(&orientation).length();
+        let period_s = std::f64::consts::TAU / speed;
+        let offset_s = -period_s * 0.25;
+        let at = body_fixed_to_planet_inertial_rotation_at(&orientation, offset_s);
+        let expected = DQuat::from_axis_angle(
+            planet_inertial_angular_velocity(&orientation) / speed,
+            speed * offset_s,
+        ) * current;
+        assert!(
+            (at - expected).length() < 1e-12,
+            "presentation rotation must be a rotation about the body's angular velocity"
+        );
+
+        let restore = DQuat::from_axis_angle(
+            planet_inertial_angular_velocity(&orientation) / speed,
+            -speed * offset_s,
+        ) * at;
+        assert!(
+            (restore - current).length() < 1e-10,
+            "the opposite time shift must restore the snapshot orientation"
+        );
     }
 
     #[test]

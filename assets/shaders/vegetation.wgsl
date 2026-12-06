@@ -31,12 +31,22 @@ struct VegetationParams {
     /// Horizontal wind direction in the patch-local body-fixed frame.
     wind_direction: vec3<f32>,
     /// Planet centre in the rebased inertial metre frame (the negated render
-    /// origin). Subtracting it recovers an origin-invariant body position so the
-    /// sway phase stays pinned to the planet when the render origin recentres.
+    /// origin). Subtracting it recovers an origin-invariant planet-relative
+    /// position so the sway phase survives a render-origin recentre.
     planet_center: vec3<f32>,
+    /// Inertial render frame -> body-fixed frame (`xyzw`). The wind phase is a
+    /// body-fixed travelling wave; the position must be rotated into that frame
+    /// before the dot product, or Earth's rotation would sweep the phase.
+    inertial_to_body: vec4<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> vegetation: VegetationParams;
+
+/// Rotate `v` by the unit quaternion `q` (xyz = axis*sin, w = cos).
+fn rotate_by_quat(q: vec4<f32>, v: vec3<f32>) -> vec3<f32> {
+    let t = 2.0 * cross(q.xyz, v);
+    return v + q.w * t + cross(q.xyz, t);
+}
 
 @vertex
 fn vertex(vertex: Vertex) -> VertexOutput {
@@ -53,7 +63,13 @@ fn vertex(vertex: Vertex) -> VertexOutput {
         world_from_local,
         vec4<f32>(vertex.position, 1.0),
     );
-    let body_position = base_world.xyz - vegetation.planet_center;
+    // The wind direction and the spatial phase both live in the body-fixed
+    // frame. Rotating the planet-relative position into that frame keeps the
+    // phase pinned to the ground; dotting the inertial position directly made
+    // the phase advance at `omega * radius * wind_spatial_frequency` (~37 rad/s
+    // at Earth's surface) purely from planetary rotation.
+    let planet_relative = base_world.xyz - vegetation.planet_center;
+    let body_position = rotate_by_quat(vegetation.inertial_to_body, planet_relative);
     let phase = vegetation.time_s * vegetation.sway_frequency
         + dot(body_position, vegetation.wind_direction) * vegetation.wind_spatial_frequency;
     // Quadratic bend keeps the base planted and lets the canopy travel.

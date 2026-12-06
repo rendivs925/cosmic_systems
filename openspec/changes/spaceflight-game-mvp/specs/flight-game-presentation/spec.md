@@ -31,3 +31,32 @@ The system SHALL pause or conclude terminal vehicle failure with a concise expla
 #### Scenario: Terrain impact
 - **WHEN** the active mission vehicle crashes on terrain
 - **THEN** the game presents the crash result, relevant flight metrics, and a retry action
+
+### Requirement: Flight telemetry has explicit physical frames and datums
+The system SHALL label and compute every displayed flight quantity against a stated reference frame or datum, and SHALL show an undefined value as unavailable rather than as zero.
+
+#### Scenario: Atmospheric and orbital speed
+- **WHEN** the vehicle is in the atmosphere or in orbit
+- **THEN** the HUD distinguishes inertial speed, ground-relative speed, and air-relative speed, and does not report the ground-relative value as the total velocity
+
+#### Scenario: Altitude datum
+- **WHEN** the HUD displays altitude
+- **THEN** altitude above terrain, altitude above the local sea-level datum (including geoid undulation), radar altitude, and height above the launch-pad plane are separately identified
+
+#### Scenario: Undefined flow angle
+- **WHEN** the air-relative velocity is zero
+- **THEN** angle of attack and sideslip read as unavailable, not zero
+
+### Requirement: Ground scatter and foliage are temporally stable
+The system SHALL evaluate the foliage wind phase in the body-fixed frame, SHALL sample the alpha-cut foliage atlas through a complete mip chain whose transparent texels carry a non-black colour, and SHALL NOT let planetary rotation by itself produce apparent foliage motion.
+
+#### Scenario: Stationary vehicle on a rotating planet
+- **WHEN** the vehicle is stationary with an unchanged measured wind
+- **THEN** vegetation sways only with the intended wind clock, and distant alpha-tested foliage does not break into dark specks or detach from the ground
+
+### Requirement: Remaining delta-v is staged and thrust-to-weight is physical
+The system SHALL compute remaining delta-v as the sum of per-stage ideal rocket-equation terms using the live propellant inventory, and SHALL compute thrust-to-weight from delivered thrust and local gravitational acceleration.
+
+#### Scenario: Multi-stage vehicle on the pad
+- **WHEN** a two-stage vehicle is fully fuelled on the pad
+- **THEN** the remaining delta-v includes both stages and the current velocity remains a separate quantity

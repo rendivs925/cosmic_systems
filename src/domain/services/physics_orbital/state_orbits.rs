@@ -305,17 +305,21 @@ pub fn orbital_elements_from_state_in_reference_frame(
         f64::INFINITY
     };
 
-    // Apoapsis and periapsis
-    let apoapsis = if semi_major_axis.is_finite() && semi_major_axis > 0.0 {
-        semi_major_axis * (1.0 + eccentricity)
+    // Apoapsis and periapsis for any conic. The semi-latus rectum
+    // `p = h²/μ` gives the periapsis `r_p = p/(1+e)` for elliptic,
+    // parabolic and hyperbolic states; using the current radius for an open
+    // orbit would report a false periapsis that changes every tick.
+    let (apoapsis, periapsis) = if mu.is_finite() && mu > 0.0 && h_mag > 0.0 {
+        let semi_latus_rectum_m = h_mag * h_mag / mu;
+        let periapsis_m = semi_latus_rectum_m / (1.0 + eccentricity);
+        let apoapsis_m = if eccentricity < 1.0 && semi_major_axis.is_finite() {
+            semi_major_axis * (1.0 + eccentricity)
+        } else {
+            f64::INFINITY
+        };
+        (apoapsis_m, periapsis_m.max(0.0))
     } else {
-        f64::INFINITY
-    };
-
-    let periapsis = if semi_major_axis.is_finite() && semi_major_axis > 0.0 {
-        (semi_major_axis * (1.0 - eccentricity)).max(0.0)
-    } else {
-        r_mag
+        (f64::INFINITY, r_mag)
     };
 
     StateVectorOrbitalElements {
@@ -378,4 +382,76 @@ pub fn hohmann_transfer_dv(r1: f64, r2: f64, mu: f64) -> (f64, f64) {
 /// Plane change delta-v given current velocity and desired inclination change.
 pub fn plane_change_dv(velocity_mps: f64, inclination_change_rad: f64) -> f64 {
     2.0 * velocity_mps * (inclination_change_rad / 2.0).sin()
+}
+
+#[cfg(test)]
+mod conic_tests {
+    use super::*;
+
+    const EARTH_MU: f64 = 3.986_004_418e14;
+
+    /// Position and velocity on a conic at true anomaly `nu`, in the perifocal
+    /// plane. The state is not at an apsis, so the test exercises the general
+    /// `r_p = p/(1+e)` path rather than trivially returning the current radius.
+    fn conic_state(
+        mu: f64,
+        periapsis_m: f64,
+        eccentricity: f64,
+        true_anomaly_rad: f64,
+    ) -> (DVec3, DVec3) {
+        let semi_latus_rectum_m = periapsis_m * (1.0 + eccentricity);
+        let radius_m = semi_latus_rectum_m / (1.0 + eccentricity * true_anomaly_rad.cos());
+        let scale = (mu / semi_latus_rectum_m).sqrt();
+        let radial_mps = scale * eccentricity * true_anomaly_rad.sin();
+        let tangential_mps = scale * (1.0 + eccentricity * true_anomaly_rad.cos());
+        let position = DVec3::new(
+            radius_m * true_anomaly_rad.cos(),
+            radius_m * true_anomaly_rad.sin(),
+            0.0,
+        );
+        let velocity = DVec3::new(
+            radial_mps * true_anomaly_rad.cos() - tangential_mps * true_anomaly_rad.sin(),
+            radial_mps * true_anomaly_rad.sin() + tangential_mps * true_anomaly_rad.cos(),
+            0.0,
+        );
+        (position, velocity)
+    }
+
+    #[test]
+    fn hyperbolic_periapsis_uses_the_conic_not_the_current_radius() {
+        let periapsis_m = 6_671_000.0;
+        let (position, velocity) = conic_state(EARTH_MU, periapsis_m, 2.0, 60.0_f64.to_radians());
+        assert!(
+            position.length() > periapsis_m * 1.4,
+            "test state must not sit at the periapsis"
+        );
+        let elements = orbital_elements_from_state(position, velocity, EARTH_MU);
+
+        assert!(elements.eccentricity > 1.0);
+        assert!(elements.apoapsis_m.is_infinite());
+        assert!(
+            (elements.periapsis_m - periapsis_m).abs() < 1.0,
+            "hyperbolic periapsis {} should be {periapsis_m}",
+            elements.periapsis_m
+        );
+    }
+
+    #[test]
+    fn parabolic_periapsis_uses_the_conic_not_the_current_radius() {
+        let periapsis_m = 6_671_000.0;
+        let (position, velocity) = conic_state(EARTH_MU, periapsis_m, 1.0, 60.0_f64.to_radians());
+        assert!(
+            position.length() > periapsis_m * 1.2,
+            "test state must not sit at the periapsis"
+        );
+        let elements = orbital_elements_from_state(position, velocity, EARTH_MU);
+
+        assert!((elements.eccentricity - 1.0).abs() < 1e-9);
+        assert!(elements.apoapsis_m.is_infinite());
+        assert!(
+            (elements.periapsis_m - periapsis_m).abs() < 1.0,
+            "parabolic periapsis {} should be {periapsis_m}",
+            elements.periapsis_m
+        );
+    }
 }

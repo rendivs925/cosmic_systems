@@ -7,13 +7,13 @@ use crate::domain::services::rocket_dynamics::rocket_inertia_tensor_with_mass_ad
 /// Total mass of the vehicle considering only the active and future stages.
 pub fn active_vehicle_mass(
     stages: &[RocketStage],
-    propellant_remaining_kg: &[f32],
+    propellant_remaining_kg: &[f64],
     active_stage: usize,
 ) -> f64 {
     let mut mass = 0.0;
     for (i, stage) in stages.iter().enumerate().skip(active_stage) {
         mass += stage.dry_mass_kg as f64;
-        mass += propellant_remaining_kg.get(i).copied().unwrap_or(0.0) as f64;
+        mass += propellant_remaining_kg.get(i).copied().unwrap_or(0.0);
     }
     mass
 }
@@ -23,7 +23,7 @@ pub fn active_vehicle_mass(
 /// the vehicle currently weighs.
 pub fn active_vehicle_mass_with_payload(
     stages: &[RocketStage],
-    propellant_remaining_kg: &[f32],
+    propellant_remaining_kg: &[f64],
     active_stage: usize,
     attached_payload_kg: f32,
 ) -> f64 {
@@ -34,11 +34,11 @@ pub fn active_vehicle_mass_with_payload(
 /// `None` retains the serial-only result exactly.
 pub fn active_vehicle_mass_with_payload_and_boosters(
     stages: &[RocketStage],
-    propellant_remaining_kg: &[f32],
+    propellant_remaining_kg: &[f64],
     active_stage: usize,
     attached_payload_kg: f32,
     boosters: Option<&ParallelBoosters>,
-    booster_propellant_remaining_kg: &[f32],
+    booster_propellant_remaining_kg: &[f64],
 ) -> f64 {
     active_vehicle_mass_with_payload(
         stages,
@@ -49,9 +49,7 @@ pub fn active_vehicle_mass_with_payload_and_boosters(
         booster_propellant_remaining_kg
             .iter()
             .take(boosters.count())
-            .map(|propellant_kg| {
-                boosters.stage.dry_mass_kg as f64 + (*propellant_kg).max(0.0) as f64
-            })
+            .map(|propellant_kg| boosters.stage.dry_mass_kg as f64 + (*propellant_kg).max(0.0))
             .sum::<f64>()
     })
 }
@@ -61,7 +59,7 @@ pub fn active_vehicle_mass_with_payload_and_boosters(
 /// ablation mass loss. Updates as the attached mass inventory changes.
 pub fn active_vehicle_inertia(
     stages: &[RocketStage],
-    propellant_remaining_kg: &[f32],
+    propellant_remaining_kg: &[f64],
     active_stage: usize,
     attached_payload_kg: f32,
     ablation_mass_loss_kg: f64,
@@ -76,7 +74,7 @@ pub fn active_vehicle_inertia(
     let propellant: f64 = propellant_remaining_kg
         .iter()
         .skip(active_stage)
-        .map(|p| *p as f64)
+        .copied()
         .sum();
     rocket_inertia_tensor_with_mass_adjustments(
         dry,
@@ -93,14 +91,14 @@ pub fn active_vehicle_inertia(
 /// one assembly so its mass, inertia, and center of mass cannot diverge.
 pub struct ActiveVehicleMassPropertiesInput<'a> {
     pub stages: &'a [RocketStage],
-    pub propellant_remaining_kg: &'a [f32],
+    pub propellant_remaining_kg: &'a [f64],
     pub active_stage: usize,
     pub attached_payload_kg: f32,
     pub ablation_mass_loss_kg: f64,
     pub radius_m: f64,
     pub height_m: f64,
     pub boosters: Option<&'a ParallelBoosters>,
-    pub booster_propellant_remaining_kg: &'a [f32],
+    pub booster_propellant_remaining_kg: &'a [f64],
 }
 
 /// Rigid-body properties derived from one attached vehicle inventory.
@@ -205,12 +203,12 @@ pub struct StageMassProperties {
 /// propellant, attached payload, and ablated mass.
 pub fn stage_mass_properties(
     stage: &RocketStage,
-    propellant_remaining_kg: f32,
+    propellant_remaining_kg: f64,
     attached_payload_kg: f32,
     ablation_mass_loss_kg: f64,
 ) -> StageMassProperties {
     let dry_mass_kg = (stage.dry_mass_kg as f64 - ablation_mass_loss_kg.max(0.0)).max(0.0);
-    let propellant_mass_kg = propellant_remaining_kg.max(0.0) as f64;
+    let propellant_mass_kg = propellant_remaining_kg.max(0.0);
     let attached_payload_kg = attached_payload_kg.max(0.0) as f64;
     let radius_m = stage.diameter_m as f64 * 0.5;
     let height_m = stage.height_m as f64;

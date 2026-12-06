@@ -17,7 +17,7 @@ use crate::android::diagnostics;
 use crate::android::theme::*;
 use crate::application::modes::Mode;
 use crate::infrastructure::bevy_adapters::input_systems::handle_mouse_planet_selection;
-use crate::infrastructure::bevy_adapters::ui_components::TapSelectionRequest;
+use crate::infrastructure::bevy_adapters::ui_components::{CameraTouchGuard, TapSelectionRequest};
 
 /// Height of the on-screen panel in logical pixels, measured after layout so
 /// camera drags can be excluded precisely instead of using a fixed fraction.
@@ -47,7 +47,12 @@ pub fn install(app: &mut App, mode: Mode) {
         .insert_resource(HeldKeys::default())
         .insert_resource(ControlPanelExtent::default())
         .add_systems(Startup, spawn_panel)
-        .add_systems(Update, (sync_keys, tint_buttons, measure_panel).chain())
+        // UI interaction is refreshed in `PreUpdate` by `UiSystems::Focus`,
+        // which itself runs after Bevy's keyboard system. Pressing the
+        // synthesized key here leaves `just_pressed` true for the whole Update
+        // frame, so Restart, launch and camera-mode handlers cannot miss a tap.
+        .add_systems(PreUpdate, sync_keys.after(bevy::ui::UiSystems::Focus))
+        .add_systems(Update, (tint_buttons, measure_panel).chain())
         // Taps must be seen by the planet-selection raycast in the same frame.
         .add_systems(Update, tap_select.before(handle_mouse_planet_selection));
 }
@@ -217,6 +222,7 @@ fn sync_keys(
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn tint_buttons(
     mut buttons: Query<
         (&Interaction, &mut BackgroundColor, Option<&PrimaryAction>),
@@ -241,9 +247,12 @@ fn tint_buttons(
 fn measure_panel(
     panel: Query<&ComputedNode, With<ControlsPanel>>,
     mut extent: ResMut<ControlPanelExtent>,
+    mut touch_guard: ResMut<CameraTouchGuard>,
 ) {
     if let Ok(node) = panel.single() {
-        extent.0 = node.size().y * node.inverse_scale_factor();
+        let height = node.size().y * node.inverse_scale_factor();
+        extent.0 = height;
+        touch_guard.bottom_px = height;
     }
 }
 
