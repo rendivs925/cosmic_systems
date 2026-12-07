@@ -55,7 +55,8 @@ range/NaN validated before the actuator pipeline. A new arbitration set now runs
 between guidance and control, defaulting to autopilot so existing flights are
 unchanged while player/assist proposals can override owned axes. Desktop flight
 input now drives throttle/attitude proposals and cycles flight mode with
-rebindable keys. Twenty-two unit tests cover the policy, arbitration and input. See
+rebindable keys. Twenty-seven unit tests cover the policy, arbitration, input
+and assist proposals. See
 [`2026-12-06-command-authority.md`](2026-12-06-command-authority.md).
 
 ## Where the project is

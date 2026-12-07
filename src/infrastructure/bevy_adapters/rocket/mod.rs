@@ -1,3 +1,4 @@
+pub mod assist;
 pub mod atmospheric_effects;
 pub mod audio;
 pub mod camera;

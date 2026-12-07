@@ -31,6 +31,7 @@ use crate::domain::value_objects::launch_site_coordinates::{
 use crate::infrastructure::bevy_adapters::entity_components::Selectable;
 use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 use crate::infrastructure::bevy_adapters::physical_scale::PhysicalScale;
+use crate::infrastructure::bevy_adapters::rocket::assist::FlightAssistConfig;
 use crate::infrastructure::bevy_adapters::rocket::components::*;
 use crate::infrastructure::bevy_adapters::rocket::presentation::{
     resolve_presentation_rotation, PresentationBodyRotation,
@@ -262,6 +263,7 @@ fn spawn_rocket_core(commands: &mut Commands, setup: &LaunchSetup) -> Entity {
         FlightCommandInput::default(),
         ResolvedFlightCommands::default(),
         PlayerFlightState::default(),
+        FlightAssistConfig::default(),
     ));
     commands.entity(entity).insert(RocketRcs::representative(
         setup.autopilot.actuation.max_rcs_torque_nm,

@@ -144,3 +144,24 @@ hardcoded time-warp handler. Camera slot keys `1`-`5` stay direct.
 Remaining in task 2.3: RCS translation still has no physical consumer; manual
 staging, fairing, gear and parachute actions do not exist; the rebinding UI and
 persistence belong to task 7.3.
+
+## Task 2.4 — assist proposals (partial, same day)
+
+`rocket/assist.rs` adds `FlightAssistConfig` (stability, ascent, landing; all
+on by default) and `flight_assist_system`. The system runs in the Arbitration
+set before arbitration and publishes only `FlightCommandInput.assist_target_attitude`:
+
+- Launch/Ascent with the ascent assist on → the current guidance attitude.
+- PoweredDescent/UnpoweredDescent/Landing with the landing assist on → the
+  current terminal guidance attitude.
+- Otherwise with stability on → the current body attitude, which damps rates.
+- Direct and autopilot modes clear the proposal; a disabled phase assist falls
+  back to stability.
+
+Because it is a proposal, assisted mode keeps the player's throttle and RCS
+translation (the 2.1 policy) and every actuator limit still runs in
+`services::actuation`. The maneuver assist is not implemented: there is no
+maneuver-node guidance law until task 6.
+
+Five tests cover ascent, landing, stability, direct/autopilot clearing, and the
+disabled-assist fallback. Relaunch resets the assist configuration.

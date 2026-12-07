@@ -75,6 +75,7 @@ use crate::infrastructure::bevy_adapters::planet_systems::{
 use crate::infrastructure::bevy_adapters::rendering::atmosphere::AtmosphereShellPlugin;
 use crate::infrastructure::bevy_adapters::rendering::cloud_assets::setup_cloud_noise_assets;
 use crate::infrastructure::bevy_adapters::rendering::sky::SkyPresentation;
+use crate::infrastructure::bevy_adapters::rocket::assist::flight_assist_system;
 use crate::infrastructure::bevy_adapters::rocket::atmospheric_effects::{
     update_rocket_atmospheric_effects, RocketAtmosphericEffectAssets,
 };
@@ -605,6 +606,13 @@ impl Plugin for RocketFixedSimulationPlugin {
                 deploy_landing_legs.in_set(RocketSet::EntryPhysics),
             )
                 .chain(),
+        );
+        // Assists publish proposals; arbitration remains the single selector.
+        app.add_systems(
+            FixedUpdate,
+            flight_assist_system
+                .in_set(RocketSet::Arbitration)
+                .before(command_arbitration_system),
         );
         app.add_systems(
             FixedUpdate,

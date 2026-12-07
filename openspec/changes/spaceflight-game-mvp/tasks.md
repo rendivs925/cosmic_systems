@@ -89,6 +89,19 @@
   yet; manual staging, fairing, gear and parachute actions do not exist; the
   rebinding UI and persistence belong to task 7.3.
 - [ ] 2.4 Add stability, maneuver, ascent, and landing assists that use the command-arbitration boundary rather than writing physical state.
+
+  Partial: added `rocket/assist.rs` with per-rocket `FlightAssistConfig`
+  (stability/ascent/landing flags, all on by default) and
+  `flight_assist_system`, which runs in the Arbitration set before the
+  arbitration system. In assisted flight it publishes an assist target
+  attitude: the current ascent target during Launch/Ascent, the active terminal
+  target during PoweredDescent/UnpoweredDescent/Landing, and the current body
+  attitude for stability elsewhere. Direct and autopilot clear the proposal; a
+  disabled phase assist falls back to stability. It writes only a proposal, so
+  throttle/RCS remain player-owned and actuator limits stay authoritative. Five
+  tests cover the ascent, landing and stability targets plus direct/autopilot
+  clearing and the disabled-assist fallback. The maneuver assist remains blocked
+  on maneuver nodes (task 6); no separate maneuver guidance law exists yet.
 - [ ] 2.5 Add focused tests proving direct commands survive guidance, assists preserve player-owned axes, unavailable actions are rejected, and actuator limits still apply.
 
 ## 3. Flight Presentation And Game Flow
