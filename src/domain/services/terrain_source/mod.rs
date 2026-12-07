@@ -1163,6 +1163,32 @@ mod tests {
         assert_eq!(surface_appearance(-100.0, 0.5, 0.5, 0.0).metallic, 0.0);
     }
 
+    /// A humid lowland must stay vegetated. The old elevation-only shoreline
+    /// ramp painted every 0–4 m coastal plain sand, so measured marsh and
+    /// rainforest read as a beige strip below the treeline.
+    #[test]
+    fn humid_lowland_is_not_a_planet_wide_beach() {
+        let wet_lowland = surface_appearance(1.0, 0.85, 0.5, 2.0);
+        let dry_lowland = surface_appearance(1.0, 0.12, 0.5, 2.0);
+        assert!(
+            wet_lowland.albedo[1] > wet_lowland.albedo[0] * 1.3,
+            "wet lowland should be vegetation, got {:?}",
+            wet_lowland.albedo
+        );
+        assert!(
+            dry_lowland.albedo[0] > dry_lowland.albedo[1],
+            "dry lowland should trend toward sand/desert, got {:?}",
+            dry_lowland.albedo
+        );
+        // A genuine beach is still sand: dry, low and nearly flat.
+        let beach = surface_appearance(0.15, 0.2, 0.5, 1.0);
+        assert!(
+            beach.albedo[0] > beach.albedo[1] && beach.albedo[1] > beach.albedo[2],
+            "a dry beach should still be sand, got {:?}",
+            beach.albedo
+        );
+    }
+
     /// The renderer evaluates `surface_roughness` per vertex, while the material
     /// scalar still comes from `surface_appearance`. They must never disagree:
     /// a drift here would put a step between the per-vertex field and the

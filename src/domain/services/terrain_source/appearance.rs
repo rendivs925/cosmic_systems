@@ -62,9 +62,15 @@ pub fn surface_appearance(
         };
     }
 
-    // Shoreline → sand.
-    let sand_t = 1.0 - ss(0.0, 4.0, elevation_m.min(4.0));
-    let mut albedo = lerp3(SAND, GRASS, 1.0 - sand_t);
+    // Start from grassland. A beach is a narrow dry, gentle strip, not every
+    // low-lying metre of a humid coastal plain: the old 0–4 m elevation ramp
+    // painted whole marsh and rainforest lowlands beige, which read as a hard
+    // artificial sand band along measured coasts.
+    let mut albedo = GRASS;
+    let beach = (1.0 - ss(0.0, 1.5, elevation_m.min(1.5)))
+        * (1.0 - ss(0.30, 0.60, moisture))
+        * (1.0 - ss(20.0, 40.0, slope_deg));
+    albedo = lerp3(albedo, SAND, beach);
 
     // Moisture drives grass → forest (wet) / savanna → desert (dry).
     if moisture < 0.4 {

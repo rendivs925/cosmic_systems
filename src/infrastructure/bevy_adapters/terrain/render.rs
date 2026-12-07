@@ -46,7 +46,7 @@ use crate::infrastructure::bevy_adapters::terrain::diagnostics::{
     TerrainDiagnosticMode, TerrainDiagnosticsPlugin,
 };
 use crate::infrastructure::bevy_adapters::terrain::imagery::{
-    apply_terrain_imagery, load_earth_imagery_package, stream_terrain_imagery,
+    add_mip_chain_once, apply_terrain_imagery, load_earth_imagery_package, stream_terrain_imagery,
     TerrainImageryConfig, TerrainImageryResource,
 };
 use crate::infrastructure::bevy_adapters::terrain::performance::TerrainPerformanceTelemetry;
@@ -55,8 +55,8 @@ use crate::infrastructure::bevy_adapters::terrain::streaming::{
 };
 use crate::infrastructure::bevy_adapters::terrain::surface::{
     layer_texture_set, local_detail_weight, terrain_detail_texture, vegetation_atlas,
-    LAYER_HEIGHT_CONTRAST, LAYER_NORMAL_STRENGTH, LAYER_TILING_SCALE, NEAR_DETAIL_SCALE,
-    NEAR_DETAIL_STRENGTH,
+    COARSE_ALBEDO_WEIGHT, LAYER_HEIGHT_CONTRAST, LAYER_NORMAL_STRENGTH, LAYER_TILING_SCALE,
+    NEAR_DETAIL_SCALE, NEAR_DETAIL_STRENGTH,
 };
 use crate::infrastructure::bevy_adapters::terrain::vegetation_material::{
     sway_frequency_for_surface_wind, sway_strength_for_surface_wind, VegetationExtension,
@@ -293,6 +293,12 @@ pub(crate) struct TerrainSurfaceExtension {
     /// planet centre. Used only by the height and land/sea views.
     #[uniform(104)]
     pub(crate) diagnostic_datum_radius_m: f32,
+    /// Weight of the source-derived albedo map over the global overview. The
+    /// close map uses the same value as `local_detail_weight`; the coarse,
+    /// colour-only tier can tint mid-distance ground while its normal and
+    /// roughness weight stays zero.
+    #[uniform(104)]
+    local_albedo_weight: f32,
 }
 
 impl MaterialExtension for TerrainSurfaceExtension {
@@ -445,6 +451,7 @@ pub(crate) fn build_terrain_material(
     local_albedo: Handle<Image>,
     local_normal: Handle<Image>,
     local_detail_weight: f32,
+    local_albedo_weight: f32,
     global_albedo: Handle<Image>,
     imagery_albedo: Handle<Image>,
     imagery_blend: ImageryBlend,
@@ -483,6 +490,7 @@ pub(crate) fn build_terrain_material(
             local_albedo,
             local_normal,
             local_detail_weight,
+            local_albedo_weight,
             global_albedo,
             imagery_albedo,
             imagery_weight: imagery_blend.weight,
@@ -602,6 +610,11 @@ pub struct TerrainPatchRenderState {
     pub(crate) local_albedo: Handle<Image>,
     pub(crate) local_normal: Handle<Image>,
     pub(crate) local_detail_weight: f32,
+    /// Colour-only albedo weight, separate from the normal/roughness weight so
+    /// the coarse tier can tint distance without applying neutral map normals.
+    pub(crate) local_albedo_weight: f32,
+    /// Coarse albedo image owned by this patch, released on eviction.
+    pub(crate) coarse_albedo_handle: Option<Handle<Image>>,
     pub(crate) global_albedo: Handle<Image>,
     /// The imagery tile currently bound, or a neutral placeholder.
     pub(crate) imagery_albedo: Handle<Image>,
@@ -982,6 +995,7 @@ impl Plugin for TerrainRenderPlugin {
                         .after(update_rocket_clouds)
                         .after(update_rocket_sky),
                     bind_cloud_noise_to_ground_materials.before(stream_terrain_patches),
+                    ensure_global_albedo_mips,
                 ),
             )
             // Streaming owns the authoritative terrain mesh lifecycle. It must
@@ -1023,6 +1037,24 @@ impl Plugin for TerrainRenderPlugin {
             );
         #[cfg(target_os = "android")]
         app.add_systems(Update, log_render_child_census);
+    }
+}
+
+/// Give the globe-wide albedo the same complete mip chain the runtime-created
+/// terrain maps already carry. The asset loader supplies one level, so a
+/// minified overview aliased into moiré and moving pixel noise at altitude and
+/// during camera motion. This is a one-time bounded CPU cost per loaded body;
+/// after the chain exists the system is a lookup.
+fn ensure_global_albedo_mips(
+    render_assets: Res<TerrainRenderAssets>,
+    imagery: Res<TerrainImageryResource>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    for handle in render_assets.global_albedo.values() {
+        let _ = add_mip_chain_once(&mut images, handle);
+    }
+    if let Some(handle) = imagery.global_overview() {
+        let _ = add_mip_chain_once(&mut images, handle);
     }
 }
 
@@ -1663,24 +1695,41 @@ fn spawn_patch_mesh_system(
         let mesh_handle = meshes.add(mesh);
         let image_asset_creation_started = instrumentation_enabled.then(Instant::now);
         let has_local_surfaces = surface.local_surfaces.is_some();
-        let local_image_asset_count = usize::from(has_local_surfaces) * 2;
+        let has_coarse_albedo = surface.coarse_albedo.is_some();
+        let local_image_asset_count =
+            usize::from(has_local_surfaces) * 2 + usize::from(has_coarse_albedo);
 
-        let (local_albedo, local_normal, local_surface_handles, local_detail_weight) =
-            if let Some((albedo, normal)) = surface.local_surfaces {
-                let albedo = images.add(albedo);
-                let normal = images.add(normal);
-                let weight = local_detail_weight(patch.level);
-                (
-                    albedo.clone(),
-                    normal.clone(),
-                    Some((albedo, normal)),
-                    weight,
-                )
-            } else {
-                let (albedo, normal) =
-                    ensure_neutral_local_surface_maps(&mut render_assets, &mut images);
-                (albedo, normal, None, 0.0)
-            };
+        let mut coarse_albedo_handle = None;
+        let (
+            local_albedo,
+            local_normal,
+            local_surface_handles,
+            local_detail_weight,
+            local_albedo_weight,
+        ) = if let Some((albedo, normal)) = surface.local_surfaces {
+            let albedo = images.add(albedo);
+            let normal = images.add(normal);
+            let weight = local_detail_weight(patch.level);
+            (
+                albedo.clone(),
+                normal.clone(),
+                Some((albedo, normal)),
+                weight,
+                weight,
+            )
+        } else if let Some(albedo) = surface.coarse_albedo {
+            // Colour-only mid-distance tier. Bind the coarse map as the local
+            // albedo but keep the neutral normal and a zero detail weight, so
+            // rough rock normals are not invented at 5–50 km.
+            let albedo = images.add(albedo);
+            coarse_albedo_handle = Some(albedo.clone());
+            let (_, normal) = ensure_neutral_local_surface_maps(&mut render_assets, &mut images);
+            (albedo, normal, None, 0.0, COARSE_ALBEDO_WEIGHT)
+        } else {
+            let (albedo, normal) =
+                ensure_neutral_local_surface_maps(&mut render_assets, &mut images);
+            (albedo, normal, None, 0.0, 0.0)
+        };
         if let (Some(started), Some(record)) = (
             image_asset_creation_started,
             terrain_performance.current_mut(instrumentation_enabled),
@@ -1804,6 +1853,7 @@ fn spawn_patch_mesh_system(
             local_albedo.clone(),
             local_normal.clone(),
             local_detail_weight,
+            local_albedo_weight,
             global_albedo.clone(),
             initial_imagery_albedo.clone(),
             imagery_blend,
@@ -1986,6 +2036,8 @@ fn spawn_patch_mesh_system(
                     local_albedo: local_albedo.clone(),
                     local_normal: local_normal.clone(),
                     local_detail_weight,
+                    local_albedo_weight,
+                    coarse_albedo_handle,
                     global_albedo: global_albedo.clone(),
                     imagery_albedo: initial_imagery_albedo.clone(),
                     imagery_blend,
@@ -2525,6 +2577,9 @@ fn release_patch_render_assets(
         images.remove(albedo.id());
         images.remove(normal.id());
     }
+    if let Some(coarse_albedo) = &state.coarse_albedo_handle {
+        images.remove(coarse_albedo.id());
+    }
     if state.layer.weights_owned {
         images.remove(state.layer.weights.id());
     }
@@ -2694,8 +2749,14 @@ fn water_mesh_for_patch(
 
     let mut positions = Vec::with_capacity(core);
     let mut normals = Vec::with_capacity(core);
+    let mut uv0 = geometry.uvs[..core].to_vec();
+    let mut uv1 = geometry.local_uvs[..core].to_vec();
     let mut depths = Vec::with_capacity(core);
-    let mut has_water = Vec::with_capacity(core);
+    let mut radials = Vec::with_capacity(core);
+    let mut sea_radii = Vec::with_capacity(core);
+    let mut ocean_signed_m = Vec::with_capacity(core);
+    let mut lake_wet = Vec::with_capacity(core);
+
     for index in 0..core {
         let position = DVec3::from_array(geometry.positions[index]);
         let radius = position.length();
@@ -2720,7 +2781,10 @@ fn water_mesh_for_patch(
         // the datum); only the surface radius carries the offset.
         let sea_level_datum_radius_m = planet_radius_m + sea_level_m;
         let sea_level_radius_m = sea_level_datum_radius_m + WATER_SURFACE_OFFSET_M;
-        let ocean_depth = if has_ocean && radius <= sea_level_datum_radius_m {
+        // A vertex exactly on the datum is water. The epsilon only absorbs
+        // floating-point noise in the radial norm, never a real land height.
+        let ocean_wet = has_ocean && radius <= sea_level_datum_radius_m + 1e-6;
+        let ocean_depth = if ocean_wet {
             (sea_level_radius_m - radius).max(0.0)
         } else {
             0.0
@@ -2735,14 +2799,8 @@ fn water_mesh_for_patch(
         // shore, and those wedges were what the eye read as polygonal coastlines
         // and pale shoreline bands: seen at a grazing angle the ramp faced the
         // sky and lit up, and along the waterline it z-fought the bed. The cap
-        // now stays on the datum for every vertex; the opaque terrain in front
-        // of it cuts the visible water at the true waterline, so the coastline
-        // is resolved per pixel rather than per triangle. Inland lakes keep
-        // their own surface, which is not at the datum and must still follow the
-        // local bed.
-        // A lake surface only exists where the source reports a lake, so an
-        // ordinary dry vertex contributes nothing to the max and the ocean cap
-        // stays on the datum.
+        // now stays on the datum for every vertex. Inland lakes keep their own
+        // surface, which is not at the datum and must still follow the local bed.
         let lake_surface_radius_m = if lake_depth > 0.0 {
             radius + lake_depth
         } else {
@@ -2751,25 +2809,74 @@ fn water_mesh_for_patch(
         let water_radius = if has_ocean {
             sea_level_radius_m.max(lake_surface_radius_m)
         } else {
-            radius + lake_depth
+            radius + lake_depth.max(0.0)
         };
         let water_position = body_to_inertial * (radial * water_radius) - *render_origin;
         positions.push(water_position.as_vec3().to_array());
         normals.push((body_to_inertial * radial).as_vec3().to_array());
         depths.push((depth * inverse_max_depth).min(1.0) as f32);
-        // Only triangles that reach water are emitted, so the cap extends at most
-        // one triangle past the shore before the depth test trims it.
-        has_water.push(depth > 0.0);
+        radials.push(radial);
+        sea_radii.push(sea_level_radius_m);
+        // Positive inside the sea. For a body without an ocean this is forced
+        // negative so no ocean triangle can be emitted at all.
+        ocean_signed_m.push(if ocean_wet {
+            (sea_level_datum_radius_m - radius).max(0.0)
+        } else if has_ocean {
+            (sea_level_datum_radius_m - radius).min(-1e-6)
+        } else {
+            -1.0
+        });
+        lake_wet.push(lake_depth > 0.0);
     }
 
     // Reuse the terrain's outward winding, diagonal, and collapsed stitch edges.
     // A different diagonal intersects the bed even when all vertex heights agree.
     // Exclude the downward skirt; it is not part of the water surface.
+    //
+    // A triangle that straddles the shore is clipped against the sea-level
+    // surface. Emitting it whole was the angular-sea defect: at coarse LOD one
+    // triangle can be kilometres wide, so any triangle with a single wet corner
+    // painted an entire water/foam wedge onto measured land.
+    // The clip reads the source attributes while appending new vertices to the
+    // same arrays. Keep the original core attribute slices separate so the
+    // borrow checker can prove the source side is not mutated.
+    let source_uv0 = uv0.clone();
+    let source_uv1 = uv1.clone();
+    let source_depths = depths.clone();
     let mut indices: Vec<u32> = Vec::new();
     for triangle in geometry.indices.as_chunks::<3>().0 {
-        if triangle.iter().all(|index| (*index as usize) < core)
-            && triangle.iter().any(|index| has_water[*index as usize])
-        {
+        if !triangle.iter().all(|index| (*index as usize) < core) {
+            continue;
+        }
+        let wet_count = triangle
+            .iter()
+            .filter(|index| ocean_signed_m[**index as usize] >= 0.0)
+            .count();
+        if wet_count == 3 {
+            indices.extend_from_slice(triangle);
+        } else if wet_count > 0 {
+            let clipped = clip_water_triangle(
+                *triangle,
+                &ocean_signed_m,
+                &radials,
+                &sea_radii,
+                &source_uv0,
+                &source_uv1,
+                &source_depths,
+                body_to_inertial,
+                *render_origin,
+                &mut positions,
+                &mut normals,
+                &mut uv0,
+                &mut uv1,
+                &mut depths,
+            );
+            indices.extend(clipped);
+        } else if triangle.iter().all(|index| lake_wet[*index as usize]) {
+            // Lakes are small and already classified by the authoritative
+            // source. Keep a lake triangle only when every corner is lake; a
+            // mixed corner is a shoreline that must not extrude lake water over
+            // dry ground.
             indices.extend_from_slice(triangle);
         }
     }
@@ -2783,10 +2890,10 @@ fn water_mesh_for_patch(
     );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, geometry.uvs[..core].to_vec());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv0);
     // Patch-local UV1 lets the water shader sample the patch's baked terrain
     // occlusion map, so landscape shadow reaches the sea beyond the cascades.
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, geometry.local_uvs[..core].to_vec());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, uv1);
     mesh.insert_attribute(
         Mesh::ATTRIBUTE_COLOR,
         depths
@@ -2796,6 +2903,121 @@ fn water_mesh_for_patch(
     );
     mesh.insert_indices(Indices::U32(indices));
     Some(meshes.add(mesh))
+}
+
+/// Clip one ocean triangle against the sea-level surface.
+///
+/// The signed value is metres above the local datum (negative on land). A
+/// Sutherland-Hodgman pass keeps the wet half-plane and appends new water
+/// vertices on the exact sea-level surface, so the emitted water polygon stops
+/// at the shoreline instead of extending across the whole source triangle.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "The clip reads the terrain topology and writes the shared water attributes."
+)]
+fn clip_water_triangle(
+    triangle: [u32; 3],
+    signed_m: &[f64],
+    radials: &[DVec3],
+    sea_radii: &[f64],
+    uv0: &[[f32; 2]],
+    uv1: &[[f32; 2]],
+    depths: &[f32],
+    body_to_inertial: DQuat,
+    render_origin: DVec3,
+    positions: &mut Vec<[f32; 3]>,
+    normals: &mut Vec<[f32; 3]>,
+    out_uv0: &mut Vec<[f32; 2]>,
+    out_uv1: &mut Vec<[f32; 2]>,
+    out_depths: &mut Vec<f32>,
+) -> Vec<u32> {
+    let mut polygon: Vec<u32> = triangle.to_vec();
+    let mut clipped: Vec<u32> = Vec::with_capacity(4);
+    for edge in 0..polygon.len() {
+        let a = polygon[edge];
+        let b = polygon[(edge + 1) % polygon.len()];
+        let sa = signed_m[a as usize];
+        let sb = signed_m[b as usize];
+        let a_wet = sa >= 0.0;
+        let b_wet = sb >= 0.0;
+        if a_wet {
+            clipped.push(a);
+        }
+        if a_wet != b_wet {
+            let denominator = sa - sb;
+            if denominator.abs() > f64::EPSILON {
+                let t = (sa / denominator).clamp(0.0, 1.0);
+                clipped.push(push_clipped_water_vertex(
+                    a as usize,
+                    b as usize,
+                    t,
+                    radials,
+                    sea_radii,
+                    uv0,
+                    uv1,
+                    depths,
+                    body_to_inertial,
+                    render_origin,
+                    positions,
+                    normals,
+                    out_uv0,
+                    out_uv1,
+                    out_depths,
+                ));
+            }
+        }
+    }
+    if clipped.len() < 3 {
+        return Vec::new();
+    }
+    polygon = clipped;
+    let mut indices = Vec::with_capacity((polygon.len() - 2) * 3);
+    for fan in 1..polygon.len() - 1 {
+        indices.extend_from_slice(&[polygon[0], polygon[fan], polygon[fan + 1]]);
+    }
+    indices
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "A clipped vertex interpolates every per-vertex water attribute."
+)]
+fn push_clipped_water_vertex(
+    a: usize,
+    b: usize,
+    t: f64,
+    radials: &[DVec3],
+    sea_radii: &[f64],
+    uv0: &[[f32; 2]],
+    uv1: &[[f32; 2]],
+    depths: &[f32],
+    body_to_inertial: DQuat,
+    render_origin: DVec3,
+    positions: &mut Vec<[f32; 3]>,
+    normals: &mut Vec<[f32; 3]>,
+    out_uv0: &mut Vec<[f32; 2]>,
+    out_uv1: &mut Vec<[f32; 2]>,
+    out_depths: &mut Vec<f32>,
+) -> u32 {
+    let radial = (radials[a] * (1.0 - t) + radials[b] * t).normalize_or_zero();
+    let radial = if radial.length_squared() > 0.5 {
+        radial
+    } else {
+        radials[a]
+    };
+    let sea_radius = sea_radii[a] * (1.0 - t) + sea_radii[b] * t;
+    let position = body_to_inertial * (radial * sea_radius) - render_origin;
+    let index = positions.len() as u32;
+    positions.push(position.as_vec3().to_array());
+    normals.push((body_to_inertial * radial).as_vec3().to_array());
+    out_uv0.push(lerp_uv(uv0[a], uv0[b], t as f32));
+    out_uv1.push(lerp_uv(uv1[a], uv1[b], t as f32));
+    out_depths.push(depths[a] * (1.0 - t as f32) + depths[b] * t as f32);
+    index
+}
+
+fn lerp_uv(a: [f32; 2], b: [f32; 2], t: f32) -> [f32; 2] {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 }
 
 /// Shift only presentation coordinates when the rocket has moved far enough
@@ -3706,8 +3928,9 @@ mod tests {
         // material contrast that makes rock and forest differ up close.
         assert!(shader.contains("const LOCAL_ALBEDO_MEAN_LOD: f32 = 7.0;"));
         assert!(shader.contains("textureSampleLevel("));
-        assert!(shader
-            .contains("let detail_albedo = mix(base_albedo, local_tinted, 0.4 * detail_weight);"));
+        assert!(shader.contains(
+            "let detail_albedo = mix(base_albedo, local_tinted, 0.4 * terrain_surface.local_albedo_weight);"
+        ));
         assert!(
             !shader.contains("mix(base_albedo, local_albedo.rgb"),
             "mixing the map's own albedo is the defect: it measured 4x the overview"
@@ -3716,6 +3939,23 @@ mod tests {
         // weights would let the local and layered tints drift apart.
         assert_eq!(shader.matches("0.2126, 0.7152, 0.0722").count(), 1);
         assert!(shader.contains("let layered_luma = max(dot(layered_albedo, LUMA_REC709), 0.02);"));
+    }
+
+    /// The global overview must be sampled from the body-fixed direction, not
+    /// from interpolated per-vertex UVs. A triangle that crosses the
+    /// antimeridian otherwise interpolates a full texture width and produces a
+    /// long colour band that looks like a terrain defect.
+    #[test]
+    fn global_albedo_is_sampled_from_the_body_direction() {
+        let shader = include_str!("../../../../assets/shaders/terrain_surface.wgsl");
+        assert!(shader.contains("fn equirect_uv(direction: vec3<f32>) -> vec2<f32>"));
+        assert!(shader.contains("equirect_uv(body_position),\n    );"));
+        assert!(
+            !shader.contains(
+                "terrain_global_albedo,\n        terrain_global_albedo_sampler,\n        in.uv,"
+            ),
+            "the global overview must not come from interpolated UV0"
+        );
     }
 
     /// The mean mip is only the patch mean while the map's resolution and the
@@ -3898,6 +4138,7 @@ mod tests {
             StandardMaterial::default(),
             Handle::default(),
             Handle::default(),
+            0.0,
             0.0,
             Handle::default(),
             Handle::default(),
@@ -4790,6 +5031,8 @@ mod tests {
             local_albedo: Handle::default(),
             local_normal: Handle::default(),
             local_detail_weight: 0.0,
+            local_albedo_weight: 0.0,
+            coarse_albedo_handle: None,
             global_albedo: Handle::default(),
             imagery_albedo: Handle::default(),
             imagery_blend: ImageryBlend::default(),
@@ -5031,6 +5274,10 @@ mod tests {
         else {
             panic!("positions");
         };
+        assert!(
+            positions.len() > res as usize * res as usize,
+            "a triangle that straddles the shore must be clipped at the waterline,              not emitted whole"
+        );
         let datum_radius_m = planet_radius_m + WATER_SURFACE_OFFSET_M;
         let mut saw_wet = false;
         let mut saw_dry = false;
@@ -5578,6 +5825,8 @@ mod tests {
                     local_albedo: Handle::default(),
                     local_normal: Handle::default(),
                     local_detail_weight: 0.0,
+                    local_albedo_weight: 0.0,
+                    coarse_albedo_handle: None,
                     global_albedo: Handle::default(),
                     imagery_albedo: Handle::default(),
                     imagery_blend: ImageryBlend::default(),
@@ -5626,6 +5875,8 @@ mod tests {
                     local_albedo: Handle::default(),
                     local_normal: Handle::default(),
                     local_detail_weight: 0.0,
+                    local_albedo_weight: 0.0,
+                    coarse_albedo_handle: None,
                     global_albedo: Handle::default(),
                     imagery_albedo: Handle::default(),
                     imagery_blend: ImageryBlend::default(),
@@ -6019,6 +6270,8 @@ mod tests {
             local_albedo: Handle::default(),
             local_normal: Handle::default(),
             local_detail_weight: 0.0,
+            local_albedo_weight: 0.0,
+            coarse_albedo_handle: None,
             global_albedo: Handle::default(),
             imagery_albedo: Handle::default(),
             imagery_blend: ImageryBlend::default(),

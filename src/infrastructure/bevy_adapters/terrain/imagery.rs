@@ -403,6 +403,7 @@ pub(crate) fn apply_terrain_imagery(
             state.local_albedo.clone(),
             state.local_normal.clone(),
             state.local_detail_weight,
+            state.local_albedo_weight,
             state.global_albedo.clone(),
             state.imagery_albedo.clone(),
             state.imagery_blend,
@@ -461,7 +462,7 @@ fn within_budget(resident_bytes: u64, pending: usize, budget_bytes: u64) -> bool
 
 /// Add a full mip chain to a runtime-loaded image, once. The immutable lookup
 /// avoids emitting a modified event for images that already have a chain.
-fn add_mip_chain_once(images: &mut Assets<Image>, handle: &Handle<Image>) -> bool {
+pub(crate) fn add_mip_chain_once(images: &mut Assets<Image>, handle: &Handle<Image>) -> bool {
     let needs_chain = images
         .get(handle.id())
         .is_some_and(|image| image.texture_descriptor.mip_level_count == 1 && image.data.is_some());
@@ -710,6 +711,8 @@ mod tests {
                 local_albedo: Handle::default(),
                 local_normal: Handle::default(),
                 local_detail_weight: 0.0,
+                local_albedo_weight: 0.0,
+                coarse_albedo_handle: None,
                 global_albedo: Handle::default(),
                 imagery_albedo: Handle::default(),
                 imagery_blend: ImageryBlend::default(),

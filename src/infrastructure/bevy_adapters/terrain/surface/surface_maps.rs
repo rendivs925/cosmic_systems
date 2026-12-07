@@ -72,6 +72,52 @@ pub(super) fn micro_noise(x: f64, y: f64, z: f64) -> f64 {
     s - s.floor()
 }
 
+/// The one continuous material law used by both the close-range surface map and
+/// the cheaper coarse albedo map. Keeping this in one place is what stops the
+/// far and near materials from drifting apart at the LOD where they swap.
+#[allow(clippy::too_many_arguments)]
+fn sample_patch_material(
+    source: &dyn TerrainSource,
+    latitude_deg: f64,
+    longitude_deg: f64,
+    elevation_m: f64,
+    moisture: f64,
+    zone_lat: f64,
+    slope_deg: f64,
+    land_cover: Option<&dyn LandCoverLookup>,
+    soil: Option<&dyn SoilLookup>,
+    fields: Option<&dyn SurfaceFieldsLookup>,
+) -> ([f32; 3], f32) {
+    let appearance = with_river_appearance(
+        surface_appearance(elevation_m, moisture, zone_lat, slope_deg),
+        source.river_strength(latitude_deg, longitude_deg),
+    );
+    let profile = papua_tropical_profile(
+        latitude_deg,
+        longitude_deg,
+        elevation_m,
+        moisture,
+        slope_deg,
+    );
+    let [r, g, b, _] = terrain_albedo(appearance, profile);
+    let class = land_cover.and_then(|cover| cover.sample_class(latitude_deg, longitude_deg));
+    let (mut material, mut roughness) = match class {
+        Some(class) => apply_land_cover_material([r, g, b], appearance.roughness, class),
+        None => ([r, g, b], appearance.roughness),
+    };
+    if let Some(texture) = soil.and_then(|soil| soil.sample_texture(latitude_deg, longitude_deg)) {
+        let weight = soil_material_weight(class, elevation_m, moisture);
+        (material, roughness) = apply_soil_material(material, roughness, texture, weight);
+    }
+    if let Some(sample) =
+        fields.and_then(|fields| fields.sample_fields(latitude_deg, longitude_deg))
+    {
+        (material, roughness) =
+            apply_water_occurrence_material(material, roughness, sample.water_occurrence());
+    }
+    (material, roughness)
+}
+
 /// Build the per-patch albedo + residual tangent-space normal map from the
 /// shared source. The normal map represents source detail missing from the
 /// existing patch mesh rather than applying the complete terrain slope twice.
@@ -137,26 +183,18 @@ pub fn build_patch_surfaces(
                 .clamp(-1.0, 1.0)
                 .acos()
                 .to_degrees();
-            let appearance = with_river_appearance(
-                surface_appearance(elevation_m, moisture, zone, source_slope_deg),
-                source.river_strength(la, lo),
+            let (material, roughness) = sample_patch_material(
+                source,
+                la,
+                lo,
+                elevation_m,
+                moisture,
+                zone,
+                source_slope_deg,
+                land_cover,
+                soil,
+                fields,
             );
-
-            let profile = papua_tropical_profile(la, lo, elevation_m, moisture, source_slope_deg);
-            let [r, g, b, _] = terrain_albedo(appearance, profile);
-            let class = land_cover.and_then(|cover| cover.sample_class(la, lo));
-            let (mut material, mut roughness) = match class {
-                Some(class) => apply_land_cover_material([r, g, b], appearance.roughness, class),
-                None => ([r, g, b], appearance.roughness),
-            };
-            if let Some(texture) = soil.and_then(|soil| soil.sample_texture(la, lo)) {
-                let weight = soil_material_weight(class, elevation_m, moisture);
-                (material, roughness) = apply_soil_material(material, roughness, texture, weight);
-            }
-            if let Some(sample) = fields.and_then(|fields| fields.sample_fields(la, lo)) {
-                (material, roughness) =
-                    apply_water_occurrence_material(material, roughness, sample.water_occurrence());
-            }
             albedo.extend_from_slice(&[
                 (material[0] * 255.0) as u8,
                 (material[1] * 255.0) as u8,
@@ -427,9 +465,122 @@ pub(super) fn mesh_surface_frame(
     (tangent_u, tangent_v, outward_normal(mesh_normal, position))
 }
 
+/// Readable coarse-albedo map resolution. This map is a presentation tint over
+/// the global imagery at LODs below the close-range surface-map gate, so a few
+/// kilometres per texel is enough to break a flat wash without inflating the
+/// patch budget or worker time.
+pub(super) const COARSE_ALBEDO_TEX_RES: u32 = 32;
+
+/// Build a low-resolution source-derived albedo map for the mid-distance band.
+///
+/// The close-range map is intentionally reserved for LOD 11+ because it carries
+/// normals and a full 128² material sample. At 5–50 km the same geography still
+/// needs material variation, but only colour; this 32² map is that bounded,
+/// cached tier. It is a tint over the global imagery, never a replacement.
+pub fn build_patch_coarse_albedo(
+    source: &dyn TerrainSource,
+    patch: &TerrainPatch,
+    land_cover: Option<&dyn LandCoverLookup>,
+    soil: Option<&dyn SoilLookup>,
+    fields: Option<&dyn SurfaceFieldsLookup>,
+) -> Image {
+    let res = COARSE_ALBEDO_TEX_RES as usize;
+    let (u0, v0, u1, v1) = patch.uv_bounds();
+    let mut albedo = Vec::with_capacity(res * res * 4);
+    for j in 0..res {
+        for i in 0..res {
+            let u = u0 + (u1 - u0) * i as f64 / (res - 1) as f64;
+            let v = v0 + (v1 - v0) * j as f64 / (res - 1) as f64;
+            let direction = face_uv_to_direction(patch.face, u, v);
+            let (latitude_deg, longitude_deg) = direction_to_lat_lon(direction);
+            // Coarse colour must describe the same scale the mesh shows. The
+            // full-detail height field is intentionally not sampled here: its
+            // 250 m octaves alias in a 32² map and would put colour detail on
+            // ground whose geometry has faded it out. Overview height/slope are
+            // the stable mid-distance field.
+            let height_m = source.overview_height_m(latitude_deg, longitude_deg);
+            let elevation_m = height_m - source.sea_level_height_m(latitude_deg, longitude_deg);
+            let slope_deg = source.overview_slope_deg(latitude_deg, longitude_deg);
+            let (material, _) = sample_patch_material(
+                source,
+                latitude_deg,
+                longitude_deg,
+                elevation_m,
+                source.overview_moisture(latitude_deg, longitude_deg),
+                source.zone_lat(latitude_deg),
+                slope_deg,
+                land_cover,
+                soil,
+                fields,
+            );
+            albedo.extend_from_slice(&[
+                (material[0] * 255.0) as u8,
+                (material[1] * 255.0) as u8,
+                (material[2] * 255.0) as u8,
+                255,
+            ]);
+        }
+    }
+    let (data, levels) = mip_chain_rgba8(
+        COARSE_ALBEDO_TEX_RES,
+        COARSE_ALBEDO_TEX_RES,
+        &albedo,
+        MipFilter::Color,
+    );
+    let mut image = Image::new_uninit(
+        Extent3d {
+            width: COARSE_ALBEDO_TEX_RES,
+            height: COARSE_ALBEDO_TEX_RES,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.data = Some(data);
+    image.texture_descriptor.mip_level_count = levels;
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 8,
+        address_mode_u: bevy::image::ImageAddressMode::ClampToEdge,
+        address_mode_v: bevy::image::ImageAddressMode::ClampToEdge,
+        ..Default::default()
+    });
+    image
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::services::terrain_source::ProceduralTerrainSource;
+
+    #[test]
+    fn coarse_albedo_is_bounded_and_ships_a_mip_chain() {
+        let source = ProceduralTerrainSource::new(7, 1_200.0, 400.0, 0);
+        let patch = TerrainPatch::for_direction(DVec3::new(0.3, 0.4, 1.0).normalize(), 6);
+        let image = build_patch_coarse_albedo(&source, &patch, None, None, None);
+        assert_eq!(image.texture_descriptor.size.width, COARSE_ALBEDO_TEX_RES);
+        assert_eq!(image.texture_descriptor.size.height, COARSE_ALBEDO_TEX_RES);
+        assert!(
+            image.texture_descriptor.mip_level_count > 1,
+            "the coarse map must not alias when minified"
+        );
+        let data = image.data.as_ref().expect("coarse albedo data");
+        let mut expected_bytes = 0u64;
+        let mut side = COARSE_ALBEDO_TEX_RES;
+        for _ in 0..image.texture_descriptor.mip_level_count {
+            expected_bytes += u64::from(side) * u64::from(side) * 4;
+            side = (side / 2).max(1);
+        }
+        assert_eq!(data.len() as u64, expected_bytes);
+        let first = &data[..4];
+        assert!(
+            data.chunks_exact(4).any(|pixel| pixel != first),
+            "a flat map would not add the variation this tier exists for"
+        );
+    }
 
     #[test]
     fn measured_land_cover_tints_are_bounded_and_class_specific() {

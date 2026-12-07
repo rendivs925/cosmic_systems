@@ -71,6 +71,24 @@ The system SHALL manage terrain patches through a lifecycle (requested, generati
 - **WHEN** the simulation runs
 - **THEN** it does not generate the entire planet at maximum resolution
 
+### Requirement: Vegetation memory is reserved only where it can exist
+
+The streaming budget SHALL NOT charge a patch's vegetation mesh reservation when
+every sample of that patch is below the source's sea-level datum. Geometry,
+material maps, and all other patch costs SHALL remain charged. The land test
+SHALL be conservative across the patch footprint.
+
+#### Scenario: Open-ocean patch
+
+- **WHEN** a visible patch is entirely ocean according to the authoritative source
+- **THEN** its vegetation reservation is zero while its geometry and material
+  budgets are unchanged
+
+#### Scenario: Coastal patch
+
+- **WHEN** any part of a patch is land
+- **THEN** the full conservative vegetation reservation is retained
+
 ### Requirement: Generation is deterministic
 
 Procedural terrain patches SHALL be generated deterministically from seed and patch coordinates, independent of runtime conditions.

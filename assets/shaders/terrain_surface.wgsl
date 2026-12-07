@@ -157,6 +157,18 @@ fn value_noise(p: vec3<f32>) -> f32 {
     return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z);
 }
 
+// Equirectangular geographic UV from a body-fixed direction. Sampling the
+// global overview through the direction, instead of interpolating per-vertex
+// UVs, keeps cube-face and antimeridian seams from smearing a whole texture
+// width across one triangle at high altitude.
+fn equirect_uv(direction: vec3<f32>) -> vec2<f32> {
+    let d = normalize(direction);
+    return vec2<f32>(
+        atan2(d.z, d.x) * (0.5 / PI) + 0.5,
+        0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI,
+    );
+}
+
 struct TerrainSurfaceExtension {
     local_detail_weight: f32,
     // 0 while only the global overview is available, 1 when a produced local
@@ -232,6 +244,11 @@ struct TerrainSurfaceExtension {
     // Radius of the sea-level datum at the patch centre, in metres from the
     // planet centre. Used by the height and land/sea views only.
     diagnostic_datum_radius_m: f32,
+    // Weight of the source-derived albedo map over the global overview. The
+    // close map uses the same value as `local_detail_weight`; the coarse
+    // colour-only tier can tint mid-distance ground while its normal and
+    // roughness weight stays zero.
+    local_albedo_weight: f32,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var terrain_local_albedo: texture_2d<f32>;
@@ -924,7 +941,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let global_albedo = textureSample(
         terrain_global_albedo,
         terrain_global_albedo_sampler,
-        in.uv,
+        equirect_uv(body_position),
     );
     // Detailed local imagery is a produced cube-sphere tile sampled with the
     // patch-local UV1. It replaces the global overview only once it is ready;
@@ -1103,7 +1120,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // A saturated tint over a bright base can exceed one in a single channel;
     // clamping is the only departure from matching the mean luminance.
     let local_tinted = min(local_albedo.rgb * (base_luma / local_mean_luma), vec3<f32>(1.0));
-    let detail_albedo = mix(base_albedo, local_tinted, 0.4 * detail_weight);
+    let detail_albedo = mix(base_albedo, local_tinted, 0.4 * terrain_surface.local_albedo_weight);
     // The layered material is a unit-luminance tint over the continuous
     // geographic base, not a replacement. A patch that lacks layer maps (coarse
     // LOD, or before its weight map is ready) therefore cannot show a

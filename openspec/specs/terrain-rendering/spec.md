@@ -168,6 +168,25 @@ banks, replacing the flat river ribbon.
 - **WHEN** a ready terrain patch has no authoritative drainage signal
 - **THEN** no river channel geometry is allocated for that patch
 
+### Requirement: Ocean shoreline is clipped, not triangle-quantized
+
+The ocean cap SHALL clip every triangle that straddles the sea-level surface at
+the waterline. A triangle with one or two wet vertices SHALL contribute only its
+wet polygon; it SHALL NOT be emitted whole. Lakes SHALL be emitted only when all
+three corners carry source lake depth. This keeps a coarse patch from painting a
+kilometre-scale water/foam wedge across measured land.
+
+#### Scenario: Mixed triangle at coarse LOD
+
+- **WHEN** a terrain triangle has one wet corner and two dry corners
+- **THEN** the water mesh contains only the clipped wet polygon at the datum, not
+  the full source triangle
+
+#### Scenario: Lake shoreline
+
+- **WHEN** a triangle has a lake corner and a dry corner
+- **THEN** no lake surface is extruded over the dry corner
+
 ### Requirement: Water presentation consumes authoritative terrain data only
 
 Terrain water geometry SHALL derive its ocean depth, drainage alignment, and

@@ -25,7 +25,7 @@ mod surface_maps;
 
 pub use scatter::{build_river_mesh, build_vegetation_mesh, build_vegetation_mesh_with_land_cover};
 pub use surface_maps::build_patch_surfaces;
-use surface_maps::SURFACE_TEX_RES;
+use surface_maps::{COARSE_ALBEDO_TEX_RES, SURFACE_TEX_RES};
 
 /// Texels per side of the per-patch local surface maps. Exposed to the shader
 /// parity test so the mean-mip level stays the single-texel level.
@@ -38,6 +38,7 @@ pub(crate) use layers::{
     build_layer_weight_map, layer_texture_set, LAYER_HEIGHT_CONTRAST, LAYER_NORMAL_STRENGTH,
     LAYER_TILING_SCALE, NEAR_DETAIL_SCALE, NEAR_DETAIL_STRENGTH,
 };
+use surface_maps::build_patch_coarse_albedo;
 
 use super::mips::{mip_chain_rgba8, MipFilter};
 use crate::domain::services::cube_sphere::{
@@ -175,6 +176,25 @@ pub(crate) const VEGETATION_GROUND_COVER_MIN_PATCH_LEVEL: u32 = 12;
 /// detail then fades in over three LOD rings instead of appearing on a single
 /// hard boundary, which otherwise reads as one detailed block beside flat ones.
 pub(crate) const LOCAL_SURFACE_MIN_PATCH_LEVEL: u32 = 11;
+
+/// Coarse source-derived albedo tier. The close-range map only arrives at
+/// LOD 11, leaving 5–50 km ground with the global 5 km/texel overview alone.
+/// This tier supplies a bounded colour-only map for that band so terrain does
+/// not read as one flat green sheet at ascent altitude.
+pub(crate) const COARSE_ALBEDO_MIN_PATCH_LEVEL: u32 = 5;
+/// Last LOD owned by the coarse tier. From LOD 11 the full albedo/normal map is
+/// used instead, so the two tiers never bind at the same patch.
+pub(crate) const COARSE_ALBEDO_MAX_PATCH_LEVEL: u32 = 10;
+/// Weight of the coarse albedo tint over the global overview.
+pub(crate) const COARSE_ALBEDO_WEIGHT: f32 = 0.5;
+/// Stored bytes for one 32² RGBA8 coarse albedo map including its mip chain.
+pub(crate) const COARSE_ALBEDO_MAP_BYTES: u64 =
+    COARSE_ALBEDO_TEX_RES as u64 * COARSE_ALBEDO_TEX_RES as u64 * 4 * 4 / 3;
+
+/// Whether a patch uses the coarse, colour-only material tier.
+pub(crate) fn supports_coarse_albedo(patch_level: u32) -> bool {
+    (COARSE_ALBEDO_MIN_PATCH_LEVEL..=COARSE_ALBEDO_MAX_PATCH_LEVEL).contains(&patch_level)
+}
 
 /// Whether the layered ground material is selected for this build. Native
 /// `dem` builds use the layered splat path; browser / no-`dem` builds keep the
@@ -674,6 +694,9 @@ pub(crate) struct PreparedPatchSurface {
     pub roughness: f32,
     pub metallic: f32,
     pub local_surfaces: Option<(Image, Image)>,
+    /// Colour-only source-derived albedo for the mid-distance band. `None` for
+    /// close patches (the full map owns them) and planet-scale patches.
+    pub coarse_albedo: Option<Image>,
     /// Per-patch layer-weight map ([grass, soil, rock, sand]); snow is derived
     /// in the shader. Presentation-only; never read by collision or physics.
     pub layer_weights: Option<Image>,
@@ -754,6 +777,8 @@ pub(crate) fn prepare_patch_surface(
         .collect();
     let local_surfaces = supports_local_surfaces(patch.level)
         .then(|| build_patch_surfaces(source, patch, geometry, radius_m, land_cover, soil, fields));
+    let coarse_albedo = supports_coarse_albedo(patch.level)
+        .then(|| build_patch_coarse_albedo(source, patch, land_cover, soil, fields));
     // The layered material is selected at runtime from build capability. Browser
     // / no-`dem` builds keep the single-layer surface appearance path unchanged.
     let layer_weights = (LAYERED_MATERIAL_SUPPORTED && supports_local_surfaces(patch.level))
@@ -784,6 +809,7 @@ pub(crate) fn prepare_patch_surface(
         roughness: appearance.roughness,
         metallic: appearance.metallic,
         local_surfaces,
+        coarse_albedo,
         layer_weights,
         vegetation,
         river,
@@ -1899,6 +1925,19 @@ mod tests {
         // The coarse cap is at most the coarse lattice's candidate count.
         assert!(COARSE_TREE_BUDGET_CAP <= coarse_side * coarse_side);
         assert_eq!(full_side * full_side, FULL_TREE_BUDGET_CAP);
+    }
+
+    #[test]
+    fn coarse_albedo_tier_is_bounded_and_hands_off_to_the_close_maps() {
+        assert!(!supports_coarse_albedo(COARSE_ALBEDO_MIN_PATCH_LEVEL - 1));
+        assert!(supports_coarse_albedo(COARSE_ALBEDO_MIN_PATCH_LEVEL));
+        assert!(supports_coarse_albedo(COARSE_ALBEDO_MAX_PATCH_LEVEL));
+        assert!(!supports_coarse_albedo(COARSE_ALBEDO_MAX_PATCH_LEVEL + 1));
+        assert_eq!(
+            COARSE_ALBEDO_MAX_PATCH_LEVEL + 1,
+            LOCAL_SURFACE_MIN_PATCH_LEVEL,
+            "the coarse tier must hand off exactly where the full map begins"
+        );
     }
 
     #[test]

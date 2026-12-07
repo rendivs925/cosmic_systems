@@ -49,6 +49,22 @@ coincident point samples.
 - **THEN** the resulting layer weights are identical and independent of frame rate,
   spawn order, and cache history
 
+### Requirement: Humid lowlands are not classified as beaches
+
+The continuous appearance law SHALL treat a beach as a narrow, dry, gentle
+low-elevation strip. Moisture SHALL suppress the sand term on humid lowlands, so
+measured marsh and rainforest coastlines do not become a planet-wide beige band.
+
+#### Scenario: Wet coastal plain
+
+- **WHEN** a low-elevation point has high moisture and low slope
+- **THEN** its albedo follows grass/forest rather than sand
+
+#### Scenario: Dry beach
+
+- **WHEN** a low, dry, nearly flat point sits just above the datum
+- **THEN** its albedo still trends toward sand
+
 ### Requirement: Terrain layers use PBR texture sets
 
 The system SHALL provide each ground layer with an albedo, tangent-space normal,

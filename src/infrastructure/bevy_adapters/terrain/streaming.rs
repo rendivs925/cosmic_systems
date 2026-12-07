@@ -12,9 +12,10 @@
 //! in [`metrics`].
 
 use crate::domain::services::cube_sphere::{
-    build_patch_geometry_with_cutouts, direction_to_lat_lon, patch_world_size_m,
-    select_quadtree_leaves, visible_leaves_for_cover, CameraProjection, PatchEdge, PatchGeometry,
-    QuadtreePatchState, QuadtreeSelectionConfig, TerrainMeshCutout, TerrainPatch,
+    build_patch_geometry_with_cutouts, direction_to_lat_lon, face_uv_to_direction,
+    patch_world_size_m, select_quadtree_leaves, visible_leaves_for_cover, CameraProjection,
+    PatchEdge, PatchGeometry, QuadtreePatchState, QuadtreeSelectionConfig, TerrainMeshCutout,
+    TerrainPatch,
 };
 use crate::domain::services::elevation_pyramid::{
     ElevationPyramidError, ElevationTile, TileElevationSource,
@@ -50,8 +51,9 @@ use crate::infrastructure::bevy_adapters::terrain::render::{
     VolumetricGeologySettings,
 };
 use crate::infrastructure::bevy_adapters::terrain::surface::{
-    max_river_mesh_bytes, prepare_patch_surface, supports_local_surfaces, PreparedPatchSurface,
-    LOCAL_SURFACE_MAP_BYTES, MAX_COARSE_VEGETATION_MESH_BYTES, MAX_IMPOSTOR_VEGETATION_MESH_BYTES,
+    max_river_mesh_bytes, prepare_patch_surface, supports_coarse_albedo, supports_local_surfaces,
+    PreparedPatchSurface, COARSE_ALBEDO_MAP_BYTES, LOCAL_SURFACE_MAP_BYTES,
+    MAX_COARSE_VEGETATION_MESH_BYTES, MAX_IMPOSTOR_VEGETATION_MESH_BYTES,
     MAX_VEGETATION_MESH_BYTES, VEGETATION_GROUND_COVER_MIN_PATCH_LEVEL,
     VEGETATION_IMPOSTOR_MIN_PATCH_LEVEL, VEGETATION_MIN_PATCH_LEVEL,
 };
@@ -855,7 +857,13 @@ pub(crate) fn stream_terrain_patches(
             max_target_leaves: MAX_VIEWPORT_TARGET_LEAVES,
             max_requested_bytes: streaming.budget_bytes,
         },
-        |patch| estimated_patch_bytes(*patch, config.patch_resolution_for(*patch)),
+        |patch| {
+            estimated_patch_bytes_for(
+                *patch,
+                config.patch_resolution_for(*patch),
+                planet_terrain.source.as_ref(),
+            )
+        },
     );
 
     // Geometry caches include the stitch index pattern. Never destroy a
@@ -955,7 +963,11 @@ pub(crate) fn stream_terrain_patches(
         if streaming.manager.state_of(patch) == Some(PatchState::Requested) {
             duplicate_requests += 1;
         }
-        let size_bytes = estimated_patch_bytes(*patch, config.patch_resolution_for(*patch));
+        let size_bytes = estimated_patch_bytes_for(
+            *patch,
+            config.patch_resolution_for(*patch),
+            planet_terrain.source.as_ref(),
+        );
         streaming.manager.request(*patch, size_bytes);
     }
 
@@ -1590,20 +1602,70 @@ fn estimated_patch_bytes(patch: TerrainPatch, resolution: u32) -> u64 {
         + indices * 2 * BYTES_PER_INDEX;
     if supports_local_surfaces(patch.level) {
         terrain_bytes += LOCAL_SURFACE_MAP_BYTES + max_river_mesh_bytes(resolution as u32);
+    } else if supports_coarse_albedo(patch.level) {
+        terrain_bytes += COARSE_ALBEDO_MAP_BYTES;
     }
+    terrain_bytes + vegetation_reservation_bytes(patch.level)
+}
+
+/// Conservative vegetation reservation for one LOD tier. Kept separate so the
+/// water-aware estimator can subtract exactly the tier that cannot be built.
+fn vegetation_reservation_bytes(patch_level: u32) -> u64 {
     // Full-density scatter (trees, ground cover, and rocks) is reserved on close
     // patches. Coarser patches between the tree and ground-cover gates build a
     // tree-only mesh; far-field patches below the full-tree gate build a small
     // impostor mesh. Each tier's capped cost is reserved so no generated
     // vegetation resides outside the accounted patch budget.
-    if patch.level >= VEGETATION_GROUND_COVER_MIN_PATCH_LEVEL {
-        terrain_bytes += MAX_VEGETATION_MESH_BYTES;
-    } else if patch.level >= VEGETATION_MIN_PATCH_LEVEL {
-        terrain_bytes += MAX_COARSE_VEGETATION_MESH_BYTES;
-    } else if patch.level >= VEGETATION_IMPOSTOR_MIN_PATCH_LEVEL {
-        terrain_bytes += MAX_IMPOSTOR_VEGETATION_MESH_BYTES;
+    if patch_level >= VEGETATION_GROUND_COVER_MIN_PATCH_LEVEL {
+        MAX_VEGETATION_MESH_BYTES
+    } else if patch_level >= VEGETATION_MIN_PATCH_LEVEL {
+        MAX_COARSE_VEGETATION_MESH_BYTES
+    } else if patch_level >= VEGETATION_IMPOSTOR_MIN_PATCH_LEVEL {
+        MAX_IMPOSTOR_VEGETATION_MESH_BYTES
+    } else {
+        0
     }
-    terrain_bytes
+}
+
+/// Patch budget for a real terrain source. Open-ocean patches build no trees,
+/// grass or rocks, so reserving the full vegetation mesh there wasted most of
+/// the Android budget: the device log showed `water=155` of 221 visible patches
+/// while near-field refinement stopped at LOD 12 for lack of bytes. The check
+/// is conservative (25 samples across the patch) and only removes the
+/// vegetation reserve; geometry and material maps are still charged.
+fn estimated_patch_bytes_for(
+    patch: TerrainPatch,
+    resolution: u32,
+    source: &dyn TerrainSource,
+) -> u64 {
+    let full = estimated_patch_bytes(patch, resolution);
+    if patch_has_land(patch, source) {
+        full
+    } else {
+        full - vegetation_reservation_bytes(patch.level)
+    }
+}
+
+/// Whether any part of a patch is land according to the authoritative source.
+/// A 5x5 footprint is deliberately dense enough that a small island is not
+/// silently denied its vegetation budget; the cost is a few dozen cheap
+/// height samples per reconciliation, not per frame.
+fn patch_has_land(patch: TerrainPatch, source: &dyn TerrainSource) -> bool {
+    let (u0, v0, u1, v1) = patch.uv_bounds();
+    for j in 0..5 {
+        for i in 0..5 {
+            let u = u0 + (u1 - u0) * i as f64 / 4.0;
+            let v = v0 + (v1 - v0) * j as f64 / 4.0;
+            let direction = face_uv_to_direction(patch.face, u, v);
+            let (latitude_deg, longitude_deg) = direction_to_lat_lon(direction);
+            if source.surface_class(latitude_deg, longitude_deg)
+                == crate::domain::services::terrain_source::SurfaceClass::Land
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn patch_neighborhood(focus: TerrainPatch) -> BTreeSet<TerrainPatch> {
@@ -2265,9 +2327,10 @@ mod tests {
                 max_requested_bytes: DEFAULT_BUDGET_BYTES,
             },
             |patch| {
-                estimated_patch_bytes(
+                estimated_patch_bytes_for(
                     *patch,
                     TerrainRenderConfig::default().patch_resolution_for(*patch),
+                    &source,
                 )
             },
         );
@@ -2287,9 +2350,10 @@ mod tests {
         let requested_bytes: u64 = requested
             .iter()
             .map(|patch| {
-                estimated_patch_bytes(
+                estimated_patch_bytes_for(
                     *patch,
                     TerrainRenderConfig::default().patch_resolution_for(*patch),
+                    &source,
                 )
             })
             .sum();
@@ -2632,6 +2696,44 @@ mod tests {
         );
     }
 
+    #[derive(Debug)]
+    struct FlatOcean;
+    impl TerrainSource for FlatOcean {
+        fn height_m(&self, _: f64, _: f64) -> f64 {
+            -100.0
+        }
+        fn elevation_bounds_m(&self) -> ElevationBounds {
+            ElevationBounds::new(-100.0, -100.0)
+        }
+    }
+
+    #[derive(Debug)]
+    struct FlatLand;
+    impl TerrainSource for FlatLand {
+        fn height_m(&self, _: f64, _: f64) -> f64 {
+            100.0
+        }
+        fn elevation_bounds_m(&self) -> ElevationBounds {
+            ElevationBounds::new(100.0, 100.0)
+        }
+    }
+
+    #[test]
+    fn ocean_patches_do_not_reserve_an_unbuildable_vegetation_mesh() {
+        let patch = TerrainPatch::for_direction(DVec3::Z, VEGETATION_GROUND_COVER_MIN_PATCH_LEVEL);
+        let full = estimated_patch_bytes(patch, 33);
+        assert_eq!(
+            estimated_patch_bytes_for(patch, 33, &FlatOcean),
+            full - MAX_VEGETATION_MESH_BYTES,
+            "open ocean builds no scatter and must not reserve its mesh"
+        );
+        assert_eq!(
+            estimated_patch_bytes_for(patch, 33, &FlatLand),
+            full,
+            "land must keep the full conservative vegetation reservation"
+        );
+    }
+
     #[test]
     fn vegetation_budget_applies_only_to_close_range_patches() {
         let coarse = TerrainPatch::root(CubeFace::PosZ);
@@ -2643,13 +2745,15 @@ mod tests {
 
         assert_eq!(
             estimated_patch_bytes(plain, 33),
-            estimated_patch_bytes(coarse, 33),
-            "only close patches reserve local material maps and scatter"
+            estimated_patch_bytes(coarse, 33) + COARSE_ALBEDO_MAP_BYTES,
+            "mid-distance patches reserve only the coarse colour map"
         );
         assert_eq!(
             estimated_patch_bytes(impostor, 33),
-            estimated_patch_bytes(coarse, 33) + MAX_IMPOSTOR_VEGETATION_MESH_BYTES,
-            "far-field patches reserve the impostor vegetation mesh"
+            estimated_patch_bytes(coarse, 33)
+                + COARSE_ALBEDO_MAP_BYTES
+                + MAX_IMPOSTOR_VEGETATION_MESH_BYTES,
+            "far-field patches reserve the coarse map and impostor vegetation mesh"
         );
         assert_eq!(
             estimated_patch_bytes(local_only, 33),

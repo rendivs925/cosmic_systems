@@ -67,6 +67,15 @@ A regression test proves planet rotation moves the offset and touchdown
 attitude does not. See
 [`2026-12-07-camera-inertial-lag.md`](2026-12-07-camera-inertial-lag.md).
 
+**2026-12-07 terrain ground and shoreline overhaul:** the ocean cap now clips
+mixed triangles at the waterline instead of painting whole coarse water wedges
+across land; humid lowlands no longer become a planet-wide sand band; a bounded
+32² source-derived albedo tier covers LOD 5–10; the globe albedo samples from
+the body direction and ships a mip chain; and open-ocean patches no longer
+reserve an unbuildable vegetation mesh. The 7 remaining test failures are the
+same dataset/budget failures as before. See
+[`2026-12-07-terrain-ground-rendering-overhaul.md`](2026-12-07-terrain-ground-rendering-overhaul.md).
+
 **2026-12-06 player command authority:** the MVP change gained its pure
 command-ownership layer: direct, assisted and autopilot modes each resolve one
 owner per axis (throttle, pitch, yaw, roll, RCS X/Y/Z), non-owner proposals are

@@ -31,6 +31,28 @@ The system SHALL blend global imagery with tile-local procedural material detail
 - **WHEN** a tile's layer maps or imagery become ready after the tile was first drawn, or are missing next to a neighbour that has them
 - **THEN** the geographic base color is unchanged and only the added detail varies
 
+### Requirement: Mid-distance terrain keeps source-derived material variation
+
+The system SHALL provide a bounded, cached, colour-only source-derived albedo
+tier for patches between the global-overview scale and the close-range surface
+map gate. The tier SHALL be a tint over the global imagery, SHALL use the same
+continuous material law as the close map, and SHALL NOT generate normals,
+roughness maps, collision data or extra geometry.
+
+#### Scenario: 5–50 km ground
+
+- **WHEN** a visible patch is too coarse for the close surface map but fine enough
+  that its footprint is a few kilometres per screen region
+- **THEN** it binds a low-resolution source-derived albedo map and does not render
+  as one flat global-overview colour
+
+#### Scenario: Handoff to the close map
+
+- **WHEN** the same ground refines from the coarse tier into the close surface
+  map gate
+- **THEN** the close map replaces the coarse tint without changing terrain
+  geometry, collision, or streaming authority
+
 ### Requirement: Body-fixed texture phase is invariant under reference-frame changes
 
 The system SHALL sample body-fixed ground detail so that the texture phase at a fixed point on the ground is unchanged when the render origin is rebased or the planet rotates. The per-axis fractional anchors that restore f64 precision MUST combine with the render-relative body coordinate such that the integer part of the absolute scaled coordinate cancels under texture wrapping.
