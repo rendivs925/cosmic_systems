@@ -20,6 +20,7 @@ pub mod ground_presentation;
 pub mod guidance;
 pub mod hud;
 pub mod hud_units;
+pub mod input;
 pub mod lifecycle;
 pub mod lifecycle_effects;
 pub mod orbit;

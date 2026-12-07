@@ -5,6 +5,7 @@
 //! application layer compile and adapt them into authoritative configuration.
 
 pub mod command_authority;
+pub mod flight_bindings;
 pub mod mission;
 pub mod parts;
 pub mod profile;

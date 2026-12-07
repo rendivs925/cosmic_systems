@@ -679,6 +679,15 @@ impl Default for ResolvedFlightCommands {
     }
 }
 
+/// Held-key throttle and target-attitude accumulator for one rocket. It is a
+/// command target, never physical state.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct PlayerFlightState {
+    pub throttle: f32,
+    pub target_attitude: DQuat,
+    pub(crate) initialized: bool,
+}
+
 /// Autopilot configuration: guidance targets, PID gains, actuator limits, and mode.
 #[derive(Component, Debug, Clone, Default)]
 pub struct RocketAutopilot {

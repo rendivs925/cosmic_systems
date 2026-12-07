@@ -131,6 +131,7 @@ pub fn apply_relaunch_requests(
         Option<&mut RocketCommandAuthority>,
         Option<&mut ResolvedFlightCommands>,
         Option<&mut FlightCommandInput>,
+        Option<&mut PlayerFlightState>,
     )>,
 ) {
     for rocket_entity in std::mem::take(&mut relaunch_queue.0) {
@@ -265,7 +266,7 @@ pub fn apply_relaunch_requests(
             continue;
         };
         *rocket_commands = RocketCommands::default();
-        if let Ok((authority, resolved, input)) = command_reset_query.get_mut(entity) {
+        if let Ok((authority, resolved, input, player)) = command_reset_query.get_mut(entity) {
             if let Some(mut authority) = authority {
                 *authority = RocketCommandAuthority::default();
             }
@@ -274,6 +275,9 @@ pub fn apply_relaunch_requests(
             }
             if let Some(mut input) = input {
                 *input = FlightCommandInput::default();
+            }
+            if let Some(mut player) = player {
+                *player = PlayerFlightState::default();
             }
         }
         autopilot.integral = DVec3::ZERO;

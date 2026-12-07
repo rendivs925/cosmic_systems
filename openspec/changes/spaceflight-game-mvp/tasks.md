@@ -73,6 +73,20 @@
   discarded non-finite throttle; the full suite's ascent/entry/determinism
   regressions still pass.
 - [ ] 2.3 Implement desktop input bindings and rebinding/settings for throttle, attitude, RCS, staging, deployables, pause, cameras, and safe time warp.
+
+  Partial: added `domain/game/flight_bindings.rs` (`FlightAction` vocabulary and
+  stable ids) and `rocket/input.rs` (`FlightBindings` resource with default
+  keys, duplicate-key-rejecting `rebind`, and `reset_defaults`;
+  `desktop_flight_input_system` turns held keys into player throttle and
+  target-attitude proposals and cycles direct/assisted/autopilot with `M`).
+  Per-rocket `PlayerFlightState` seeds from the resolved command when control
+  changes hands, so direct flight does not snap to a stale identity target.
+  Six input tests cover defaults, rebinding conflicts/reset, direct proposals,
+  autopilot ignoring keys, assisted throttle-only ownership, and the mode cycle.
+  Still open: RCS translation has no physical consumer yet; manual staging,
+  fairing, gear and parachute actions do not exist; pause, camera and time-warp
+  keys keep their existing direct bindings until the settings/rebinding work in
+  task 7.3.
 - [ ] 2.4 Add stability, maneuver, ascent, and landing assists that use the command-arbitration boundary rather than writing physical state.
 - [ ] 2.5 Add focused tests proving direct commands survive guidance, assists preserve player-owned axes, unavailable actions are rejected, and actuator limits still apply.
 

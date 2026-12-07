@@ -261,6 +261,7 @@ fn spawn_rocket_core(commands: &mut Commands, setup: &LaunchSetup) -> Entity {
         RocketCommandAuthority::default(),
         FlightCommandInput::default(),
         ResolvedFlightCommands::default(),
+        PlayerFlightState::default(),
     ));
     commands.entity(entity).insert(RocketRcs::representative(
         setup.autopilot.actuation.max_rcs_torque_nm,

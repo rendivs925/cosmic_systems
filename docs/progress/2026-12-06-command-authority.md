@@ -66,8 +66,7 @@ Nine unit tests in the module:
 
 ## Next
 
-Task 2.2 adds the per-rocket component and one FixedUpdate arbitration system
-ahead of `control_system`, converting `ResolvedCommands` into the existing
+Task 2.2 adds the per-rocket component and one FixedUpdate arbitration systemahead of `control_system`, converting `ResolvedCommands` into the existing
 `RocketCommands` fields. No physical quantity changes here.
 
 ## Task 2.2 — FixedUpdate arbitration (same day)
@@ -106,3 +105,38 @@ assisted attitude + player throttle, and a non-finite player throttle discarded
 in favour of the held value. The full library suite still passes every existing
 ascent, entry, landing and determinism regression; only the seven known
 dataset/budget failures remain.
+
+## Task 2.3 — desktop input bindings (partial, same day)
+
+Added `domain/game/flight_bindings.rs`:
+
+- `FlightAction` for the actions that have an authoritative consumer today:
+  throttle up/down, pitch up/down, yaw left/right, roll left/right, and the
+  flight-mode cycle. Each has a stable id and a player-facing label.
+
+Added `infrastructure/bevy_adapters/rocket/input.rs`:
+
+- `FlightBindings` resource: default keys (`W`/`S` throttle, arrows attitude,
+  `Q`/`E` roll, `M` mode), `rebind` that rejects a key already used by another
+  action, `key`, and `reset_defaults`.
+- `desktop_flight_input_system`: held throttle keys change the player's stored
+  throttle at 0.45/s; held attitude keys rotate the player target attitude at
+  1.2 rad/s in body axes; `M` cycles direct → assisted → autopilot. It publishes
+  player proposals only for axes the authority assigns to the player. It runs in
+  `Update` and never writes `RocketCommands` or physics.
+- Per-rocket `PlayerFlightState` (throttle, target attitude, initialized flag).
+  It seeds from the last resolved command when control changes hands, so direct
+  flight does not snap to an identity attitude. Relaunch resets it.
+
+Key choices: `W`/`S` and arrows are free in rocket mode (the rocket camera only
+uses digits and `C`), and `M` has no existing binding. The Android panel is
+unchanged; direct flight is a desktop path for now.
+
+Six tests cover distinct defaults, duplicate-key rejection and reset, direct
+proposals from held keys, autopilot ignoring keys, assisted throttle-only
+ownership, and the mode cycle reseeding from the resolved command.
+
+Remaining in task 2.3: RCS translation still has no physical consumer; manual
+staging, fairing, gear and parachute actions do not exist; pause, camera and
+time-warp keys keep their existing direct bindings until task 7.3 builds the
+settings/rebinding surface.

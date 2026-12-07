@@ -140,6 +140,9 @@ use crate::infrastructure::bevy_adapters::rocket::hud::{
     spawn_rocket_hud_system, toggle_hud_options_system, update_rocket_hud_system,
     HudDisplaySettings, HudOptions,
 };
+use crate::infrastructure::bevy_adapters::rocket::input::{
+    desktop_flight_input_system, FlightBindings,
+};
 use crate::infrastructure::bevy_adapters::rocket::lifecycle::{
     apply_relaunch_requests, constrain_terminal_time_warp, emit_mission_phase_events_system,
     handle_relaunch_input_system, handle_rocket_launch_input, RelaunchCommandQueue,
@@ -900,6 +903,11 @@ impl Plugin for RocketModePlugin {
 
         // Relaunch input (runs in Update; mutation happens in FixedUpdate).
         app.add_systems(Update, handle_relaunch_input_system.run_if(replay_inactive));
+
+        // Desktop flight proposals and the mode cycle. Proposals are consumed by
+        // the fixed-step arbitration system; this never writes physics.
+        app.init_resource::<FlightBindings>();
+        app.add_systems(Update, desktop_flight_input_system.run_if(replay_inactive));
 
         // This must run before the bounded fixed runner consumes a high-warp
         // backlog, not one rendered frame later in Update.

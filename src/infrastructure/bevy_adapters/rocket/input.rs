@@ -1,0 +1,334 @@
+//! Desktop flight bindings and player command proposals.
+//!
+//! The keyboard never writes physics. This system turns held keys into the
+//! player's [`FlightCommandInput`] proposals, and one key cycles the
+//! [`RocketCommandAuthority`] mode. Arbitration in `FixedUpdate` decides whether
+//! those proposals reach `RocketCommands`; actuator limits stay in
+//! `services::actuation`.
+//!
+//! Bindings are a resource so a settings screen can reassign them without
+//! touching the input system. Persistence and the rebinding UI belong to the
+//! settings task; the validation and defaults live here.
+
+use crate::domain::game::command_authority::{CommandAxis, CommandSource, FlightControlMode};
+use crate::domain::game::flight_bindings::FlightAction;
+use crate::infrastructure::bevy_adapters::rocket::components::{
+    FlightCommandInput, PlayerFlightState, ResolvedFlightCommands, RocketCommandAuthority,
+};
+use bevy::input::ButtonInput;
+use bevy::math::DQuat;
+use bevy::prelude::*;
+use bevy::time::Virtual;
+use std::fmt;
+
+/// Throttle change while a throttle key is held, per second.
+const THROTTLE_RATE_PER_S: f32 = 0.45;
+/// Target-attitude rotation while an attitude key is held, rad/s.
+const ATTITUDE_RATE_RADPS: f64 = 1.2;
+
+/// Key currently bound to each [`FlightAction`].
+#[derive(Resource, Debug, Clone, PartialEq, Eq)]
+pub struct FlightBindings {
+    keys: [KeyCode; FlightAction::ALL.len()],
+}
+
+impl Default for FlightBindings {
+    fn default() -> Self {
+        let mut keys = [KeyCode::KeyW; FlightAction::ALL.len()];
+        for (action, key) in default_keys() {
+            keys[action_index(action)] = key;
+        }
+        Self { keys }
+    }
+}
+
+fn action_index(action: FlightAction) -> usize {
+    FlightAction::ALL
+        .iter()
+        .position(|candidate| *candidate == action)
+        .expect("FlightAction::ALL contains every action")
+}
+
+fn default_keys() -> [(FlightAction, KeyCode); FlightAction::ALL.len()] {
+    [
+        (FlightAction::ThrottleUp, KeyCode::KeyW),
+        (FlightAction::ThrottleDown, KeyCode::KeyS),
+        (FlightAction::PitchUp, KeyCode::ArrowUp),
+        (FlightAction::PitchDown, KeyCode::ArrowDown),
+        (FlightAction::YawLeft, KeyCode::ArrowLeft),
+        (FlightAction::YawRight, KeyCode::ArrowRight),
+        (FlightAction::RollLeft, KeyCode::KeyQ),
+        (FlightAction::RollRight, KeyCode::KeyE),
+        (FlightAction::CycleFlightMode, KeyCode::KeyM),
+    ]
+}
+
+/// A binding change that would make one key address more than one action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlightBindingConflict {
+    pub key: KeyCode,
+    pub bound_to: FlightAction,
+}
+
+impl fmt::Display for FlightBindingConflict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "key {:?} is already bound to {}",
+            self.key, self.bound_to
+        )
+    }
+}
+
+impl FlightBindings {
+    pub fn key(&self, action: FlightAction) -> KeyCode {
+        self.keys[action_index(action)]
+    }
+
+    /// Rebind one action. A duplicate key is rejected so two actions can never
+    /// fire from the same press.
+    pub fn rebind(
+        &mut self,
+        action: FlightAction,
+        key: KeyCode,
+    ) -> Result<(), FlightBindingConflict> {
+        if let Some(bound_to) = FlightAction::ALL
+            .into_iter()
+            .find(|candidate| *candidate != action && self.key(*candidate) == key)
+        {
+            return Err(FlightBindingConflict { key, bound_to });
+        }
+        self.keys[action_index(action)] = key;
+        Ok(())
+    }
+
+    pub fn reset_defaults(&mut self) {
+        *self = Self::default();
+    }
+}
+
+impl PlayerFlightState {
+    /// Seed from the currently resolved command so switching from autopilot to
+    /// direct control does not snap the vehicle to a stale identity target.
+    fn initialize(&mut self, resolved: &ResolvedFlightCommands) {
+        if self.initialized {
+            return;
+        }
+        self.throttle = resolved.throttle.clamp(0.0, 1.0);
+        self.target_attitude = resolved.target_attitude;
+        self.initialized = true;
+    }
+}
+
+/// Translate held desktop keys into player proposals and cycle the authority
+/// mode. Proposals are read by the fixed-step arbitration system; this system
+/// does not touch `RocketCommands` or `RocketPhysicsState`.
+pub fn desktop_flight_input_system(
+    time: Res<Time<Virtual>>,
+    keyboard: Res<ButtonInput<KeyCode>>,
+    bindings: Res<FlightBindings>,
+    mut rockets: Query<(
+        &mut RocketCommandAuthority,
+        &mut PlayerFlightState,
+        &mut FlightCommandInput,
+        &ResolvedFlightCommands,
+    )>,
+) {
+    let dt_s = time.delta_secs_f64().clamp(0.0, 0.1);
+    for (mut authority, mut player, mut input, resolved) in &mut rockets {
+        if keyboard.just_pressed(bindings.key(FlightAction::CycleFlightMode)) {
+            let mode = authority.0.mode();
+            authority.0.set_mode(next_mode(mode));
+            player.initialized = false;
+            *input = FlightCommandInput::default();
+        }
+        player.initialize(resolved);
+
+        let throttle_owned = authority.0.axis_owner(CommandAxis::Throttle) == CommandSource::Player;
+        input.player_throttle = throttle_owned.then(|| {
+            let direction = axis_pressed(
+                &keyboard,
+                bindings.key(FlightAction::ThrottleUp),
+                bindings.key(FlightAction::ThrottleDown),
+            );
+            if direction != 0.0 {
+                player.throttle = (player.throttle
+                    + direction as f32 * THROTTLE_RATE_PER_S * dt_s as f32)
+                    .clamp(0.0, 1.0);
+            }
+            player.throttle
+        });
+
+        let attitude_owned = authority.0.axis_owner(CommandAxis::Pitch) == CommandSource::Player;
+        input.player_target_attitude = attitude_owned.then(|| {
+            let pitch = axis_pressed(
+                &keyboard,
+                bindings.key(FlightAction::PitchUp),
+                bindings.key(FlightAction::PitchDown),
+            );
+            let yaw = axis_pressed(
+                &keyboard,
+                bindings.key(FlightAction::YawLeft),
+                bindings.key(FlightAction::YawRight),
+            );
+            let roll = axis_pressed(
+                &keyboard,
+                bindings.key(FlightAction::RollLeft),
+                bindings.key(FlightAction::RollRight),
+            );
+            if pitch != 0.0 || yaw != 0.0 || roll != 0.0 {
+                player.target_attitude = (player.target_attitude
+                    * DQuat::from_rotation_x(pitch * ATTITUDE_RATE_RADPS * dt_s)
+                    * DQuat::from_rotation_y(yaw * ATTITUDE_RATE_RADPS * dt_s)
+                    * DQuat::from_rotation_z(roll * ATTITUDE_RATE_RADPS * dt_s))
+                .normalize();
+            }
+            player.target_attitude
+        });
+    }
+}
+
+fn next_mode(mode: FlightControlMode) -> FlightControlMode {
+    match mode {
+        FlightControlMode::Direct => FlightControlMode::Assisted,
+        FlightControlMode::Assisted => FlightControlMode::Autopilot,
+        FlightControlMode::Autopilot => FlightControlMode::Direct,
+    }
+}
+
+fn axis_pressed(keyboard: &ButtonInput<KeyCode>, positive: KeyCode, negative: KeyCode) -> f64 {
+    f64::from(keyboard.pressed(positive) as i8 - keyboard.pressed(negative) as i8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::game::command_authority::CommandAuthority;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::time::Time;
+
+    fn world_with_rocket(mode: FlightControlMode) -> (World, Entity) {
+        let mut world = World::new();
+        world.insert_resource(FlightBindings::default());
+        world.insert_resource(ButtonInput::<KeyCode>::default());
+        let mut time = Time::<Virtual>::default();
+        time.advance_by(std::time::Duration::from_millis(100));
+        world.insert_resource(time);
+        let entity = world
+            .spawn((
+                RocketCommandAuthority(CommandAuthority::new(mode)),
+                PlayerFlightState::default(),
+                FlightCommandInput::default(),
+                ResolvedFlightCommands {
+                    throttle: 0.4,
+                    target_attitude: DQuat::from_rotation_z(0.3),
+                },
+            ))
+            .id();
+        (world, entity)
+    }
+
+    #[test]
+    fn bindings_default_to_distinct_keys() {
+        let bindings = FlightBindings::default();
+        let mut keys = std::collections::BTreeSet::new();
+        for action in FlightAction::ALL {
+            assert!(
+                keys.insert(bindings.key(action)),
+                "{action} shares a default key"
+            );
+        }
+    }
+
+    #[test]
+    fn rebinding_rejects_a_duplicate_and_reset_restores_defaults() {
+        let mut bindings = FlightBindings::default();
+        let conflict = bindings
+            .rebind(FlightAction::ThrottleUp, KeyCode::KeyS)
+            .expect_err("KeyS already throttles down");
+        assert_eq!(conflict.bound_to, FlightAction::ThrottleDown);
+        assert_eq!(bindings.key(FlightAction::ThrottleUp), KeyCode::KeyW);
+
+        bindings
+            .rebind(FlightAction::ThrottleUp, KeyCode::ArrowUp)
+            .expect_err("ArrowUp already pitches up");
+        bindings
+            .rebind(FlightAction::ThrottleUp, KeyCode::KeyI)
+            .expect("KeyI is free");
+        assert_eq!(bindings.key(FlightAction::ThrottleUp), KeyCode::KeyI);
+        bindings.reset_defaults();
+        assert_eq!(bindings.key(FlightAction::ThrottleUp), KeyCode::KeyW);
+    }
+
+    #[test]
+    fn direct_mode_publishes_held_throttle_and_attitude() {
+        let (mut world, entity) = world_with_rocket(FlightControlMode::Direct);
+        {
+            let mut keyboard = world.resource_mut::<ButtonInput<KeyCode>>();
+            keyboard.press(KeyCode::KeyW);
+            keyboard.press(KeyCode::ArrowUp);
+        }
+        world
+            .run_system_once(desktop_flight_input_system)
+            .expect("input system runs");
+
+        let input = world.get::<FlightCommandInput>(entity).unwrap();
+        assert!(
+            (input.player_throttle.expect("player owns throttle") - 0.445).abs() < 1e-6,
+            "held throttle must advance at the fixed rate"
+        );
+        let attitude = input.player_target_attitude.expect("player owns attitude");
+        assert_ne!(attitude, DQuat::from_rotation_z(0.3));
+    }
+
+    #[test]
+    fn autopilot_mode_publishes_no_player_proposals() {
+        let (mut world, entity) = world_with_rocket(FlightControlMode::Autopilot);
+        {
+            let mut keyboard = world.resource_mut::<ButtonInput<KeyCode>>();
+            keyboard.press(KeyCode::KeyW);
+        }
+        world
+            .run_system_once(desktop_flight_input_system)
+            .expect("input system runs");
+
+        let input = world.get::<FlightCommandInput>(entity).unwrap();
+        assert_eq!(input.player_throttle, None);
+        assert_eq!(input.player_target_attitude, None);
+    }
+
+    #[test]
+    fn assisted_mode_keeps_throttle_but_not_attitude_for_the_player() {
+        let (mut world, entity) = world_with_rocket(FlightControlMode::Assisted);
+        world
+            .run_system_once(desktop_flight_input_system)
+            .expect("input system runs");
+
+        let input = world.get::<FlightCommandInput>(entity).unwrap();
+        assert_eq!(input.player_throttle, Some(0.4));
+        assert_eq!(input.player_target_attitude, None);
+    }
+
+    #[test]
+    fn the_mode_key_cycles_and_reseeds_from_the_resolved_command() {
+        let (mut world, entity) = world_with_rocket(FlightControlMode::Direct);
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyM);
+        world
+            .run_system_once(desktop_flight_input_system)
+            .expect("input system runs");
+
+        assert_eq!(
+            world
+                .get::<RocketCommandAuthority>(entity)
+                .unwrap()
+                .0
+                .mode(),
+            FlightControlMode::Assisted
+        );
+        let state = world.get::<PlayerFlightState>(entity).unwrap();
+        assert_eq!(state.throttle, 0.4);
+        assert_eq!(state.target_attitude, DQuat::from_rotation_z(0.3));
+    }
+}
