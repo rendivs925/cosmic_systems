@@ -37,6 +37,29 @@ const ROCKET_SHADOW_MAX_DISTANCE_M: f32 = 5_000.0;
 /// side. This keeps ambient and direct lighting in one radiometric scale.
 const SKY_AMBIENT_FRACTION: f32 = 0.025;
 
+/// Build the directional-light transform for a Sun direction measured from the
+/// planet toward the Sun. Light travels along local -Z, so the forward axis is
+/// the negated Sun direction.
+///
+/// `Transform::looking_at` with the default world up degenerates when the Sun is
+/// within a fraction of a degree of the zenith: the forward axis becomes
+/// parallel to the up reference and the rotation is numerically undefined. That
+/// showed up as the light (and every cast shadow) flipping or drifting near
+/// local noon. Pick a different up reference there; the required result is only
+/// the direction, so any valid perpendicular is correct.
+fn sun_light_transform(sun_direction: Vec3) -> Transform {
+    let forward = (-sun_direction).normalize_or_zero();
+    if !forward.is_finite() || forward.length_squared() < 1.0e-12 {
+        return Transform::IDENTITY;
+    }
+    let up = if forward.dot(Vec3::Y).abs() > 0.995 {
+        Vec3::Z
+    } else {
+        Vec3::Y
+    };
+    Transform::from_xyz(0.0, 0.0, 0.0).looking_at(forward, up)
+}
+
 /// Spawns a directional sunlight source. The Sun's inertial direction comes
 /// from the shared ephemeris; the rotating planet moves terrain through that
 /// fixed direction to produce the physical day/night cycle.
@@ -56,6 +79,16 @@ pub fn setup_rocket_sun_light(
         return;
     };
     let sun_direction = sun.direction.as_vec3();
+    #[cfg(target_os = "android")]
+    crate::android::diagnostics::log(&format!(
+        "shadows: sun_dir=({:.3},{:.3},{:.3}) cascades={} first={:.0}m max={:.0}m",
+        sun_direction.x,
+        sun_direction.y,
+        sun_direction.z,
+        ROCKET_SHADOW_CASCADES,
+        ROCKET_SHADOW_FIRST_CASCADE_FAR_M,
+        ROCKET_SHADOW_MAX_DISTANCE_M,
+    ));
 
     commands.spawn((
         bevy::light::DirectionalLight {
@@ -69,7 +102,7 @@ pub fn setup_rocket_sun_light(
         },
         // Light travels along local -Z toward the scene; orient it so the Sun
         // appears in its ephemeris direction.
-        Transform::from_xyz(0.0, 0.0, 0.0).looking_at(-sun_direction, Vec3::Y),
+        sun_light_transform(sun_direction),
         bevy::light::CascadeShadowConfig::from(bevy::light::CascadeShadowConfigBuilder {
             num_cascades: ROCKET_SHADOW_CASCADES,
             minimum_distance: ROCKET_SHADOW_MIN_DISTANCE_M,
@@ -402,7 +435,7 @@ pub fn update_sun_day_night_cycle(
     let illuminance = solar_illuminance_lux(sun.distance_m);
 
     for (mut light_transform, mut light) in sun_query.iter_mut() {
-        *light_transform = Transform::from_xyz(0.0, 0.0, 0.0).looking_at(-sun_direction, Vec3::Y);
+        *light_transform = sun_light_transform(sun_direction);
         light.illuminance = illuminance;
     }
 }
@@ -597,6 +630,24 @@ mod tests {
 
         assert!(matches!(fog.falloff, FogFalloff::Exponential { .. }));
         assert_eq!(fog.directional_light_color.to_srgba().alpha, 0.0);
+    }
+
+    #[test]
+    fn sun_light_transform_is_defined_at_the_zenith_and_horizon() {
+        let zenith = sun_light_transform(Vec3::Y);
+        assert!(zenith.rotation.is_finite());
+        assert!(
+            zenith.forward().dot(-Vec3::Y) > 0.9999,
+            "an overhead Sun must still light downward"
+        );
+
+        let horizon = sun_light_transform(Vec3::X);
+        assert!(horizon.rotation.is_finite());
+        assert!(horizon.forward().dot(-Vec3::X) > 0.9999);
+
+        let undefined = sun_light_transform(Vec3::ZERO);
+        assert!(undefined.rotation.is_finite());
+        assert!(undefined.translation.is_finite());
     }
 
     #[test]
