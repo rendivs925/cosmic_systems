@@ -200,3 +200,16 @@ no-op. A stale rejection clears back to the owner text.
 
 Vehicle, warning and event rows already existed. The objective field is not
 fabricated: it needs the mission definitions from task 5.
+
+## Task 3.3 — rebindable camera selection (same day)
+
+Chase, cockpit, orbital, surface and free cameras were already implemented with
+frame-rate-independent transitions and ground-clearance handling
+(`update_rocket_camera_keeps_clearance_through_mode_transitions`). The five slot
+keys were the only hardcoded camera controls left.
+
+They are now `FlightAction::CameraChase`…`CameraFree` with defaults `1`–`5`,
+alongside the bindable `CycleCamera` (`C`) cycle. `handle_rocket_camera_input`
+resolves a direct mode first, then the cycle, so rebinding a slot changes what
+the player presses. `camera_slot_bindings_select_each_mode` covers all five.
+Touch drag/pinch camera input is unchanged.

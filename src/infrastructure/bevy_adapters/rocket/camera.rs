@@ -133,30 +133,31 @@ pub fn handle_rocket_camera_input(
     mut camera_mode: ResMut<RocketCameraMode>,
     mut controller_query: Query<&mut RocketCameraController>,
 ) {
-    let requested_mode =
-    // Cycle camera modes with number keys or C key.
-    if keyboard.just_pressed(KeyCode::Digit1) {
-        Some(RocketCameraMode::Chase)
-    } else if keyboard.just_pressed(KeyCode::Digit2) {
-        Some(RocketCameraMode::Cockpit)
-    } else if keyboard.just_pressed(KeyCode::Digit3) {
-        Some(RocketCameraMode::Orbital)
-    } else if keyboard.just_pressed(KeyCode::Digit4) {
-        Some(RocketCameraMode::Surface)
-    } else if keyboard.just_pressed(KeyCode::Digit5) {
-        Some(RocketCameraMode::Free)
-    } else if keyboard.just_pressed(bindings.key(FlightAction::CycleCamera)) {
-        // Cycle through modes (Free now included).
-        Some(match *camera_mode {
-            RocketCameraMode::Chase => RocketCameraMode::Cockpit,
-            RocketCameraMode::Cockpit => RocketCameraMode::Orbital,
-            RocketCameraMode::Orbital => RocketCameraMode::Surface,
-            RocketCameraMode::Surface => RocketCameraMode::Free,
-            RocketCameraMode::Free => RocketCameraMode::Chase,
-        })
-    } else {
-        None
-    };
+    let direct_mode = [
+        (FlightAction::CameraChase, RocketCameraMode::Chase),
+        (FlightAction::CameraCockpit, RocketCameraMode::Cockpit),
+        (FlightAction::CameraOrbital, RocketCameraMode::Orbital),
+        (FlightAction::CameraSurface, RocketCameraMode::Surface),
+        (FlightAction::CameraFree, RocketCameraMode::Free),
+    ]
+    .into_iter()
+    .find(|(action, _)| keyboard.just_pressed(bindings.key(*action)))
+    .map(|(_, mode)| mode);
+
+    let requested_mode = direct_mode.or_else(|| {
+        if keyboard.just_pressed(bindings.key(FlightAction::CycleCamera)) {
+            // Cycle through modes (Free included).
+            Some(match *camera_mode {
+                RocketCameraMode::Chase => RocketCameraMode::Cockpit,
+                RocketCameraMode::Cockpit => RocketCameraMode::Orbital,
+                RocketCameraMode::Orbital => RocketCameraMode::Surface,
+                RocketCameraMode::Surface => RocketCameraMode::Free,
+                RocketCameraMode::Free => RocketCameraMode::Chase,
+            })
+        } else {
+            None
+        }
+    });
 
     let Some(requested_mode) = requested_mode else {
         return;
@@ -1503,6 +1504,27 @@ mod tests {
                 bevy::math::DMat3::IDENTITY,
                 DVec3::ZERO,
             ),
+        }
+    }
+
+    #[test]
+    fn camera_slot_bindings_select_each_mode() {
+        for (key, expected) in [
+            (KeyCode::Digit1, RocketCameraMode::Chase),
+            (KeyCode::Digit2, RocketCameraMode::Cockpit),
+            (KeyCode::Digit3, RocketCameraMode::Orbital),
+            (KeyCode::Digit4, RocketCameraMode::Surface),
+            (KeyCode::Digit5, RocketCameraMode::Free),
+        ] {
+            let mut world = World::new();
+            world.insert_resource(FlightBindings::default());
+            world.insert_resource(ButtonInput::<KeyCode>::default());
+            world.insert_resource(RocketCameraMode::default());
+            world.resource_mut::<ButtonInput<KeyCode>>().press(key);
+            world
+                .run_system_once(handle_rocket_camera_input)
+                .expect("camera input runs");
+            assert_eq!(*world.resource::<RocketCameraMode>(), expected, "{key:?}");
         }
     }
 }

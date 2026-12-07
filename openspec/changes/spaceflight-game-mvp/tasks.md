@@ -85,7 +85,8 @@
   autopilot ignoring keys, assisted throttle-only ownership, and the mode cycle.
   Pause (`Escape`), camera cycle (`C`) and time-warp up/down/reset
   (`.`/`,`/`0`) now also go through the same rebindable map; camera slot keys
-  `1`-`5` remain direct. Still open: RCS translation has no physical consumer
+  `1`-`5` were later moved into that map with task 3.3. Still open: RCS
+  translation has no physical consumer
   yet; manual staging, fairing, gear and parachute actions do not exist; the
   rebinding UI and persistence belong to task 7.3.
 - [ ] 2.4 Add stability, maneuver, ascent, and landing assists that use the command-arbitration boundary rather than writing physical state.
@@ -128,7 +129,15 @@
   has a visible reason. Vehicle, warning and event rows already existed from the
   telemetry HUD. The objective field waits on mission definitions (task 5); the
   row is intentionally not faked.
-- [ ] 3.3 Integrate existing chase, cockpit, orbital, and free-look cameras into player-selectable game controls and camera transitions.
+- [x] 3.3 Integrate existing chase, cockpit, orbital, and free-look cameras into player-selectable game controls and camera transitions.
+
+  The existing chase, cockpit, orbital, surface and free modes already had
+  frame-rate-independent transitions and clearance handling
+  (`update_rocket_camera_keeps_clearance_through_mode_transitions`). Every mode
+  is now a `FlightAction` (`CameraChase`…`CameraFree`, defaults `1`–`5`) plus
+  `CycleCamera` on `C`, so the slots are rebindable like the rest of the flight
+  controls. New `camera_slot_bindings_select_each_mode` proves each binding
+  requests its mode; touch drag/pinch camera input is unchanged.
 - [ ] 3.4 Add clear staging, deployment, impact, recovery, and invalid-action feedback with a fast mission retry path.
 - [ ] 3.5 Add desktop UI/input smoke coverage for each game-flow transition and verify default/craft modes do not compose game UI.
 
