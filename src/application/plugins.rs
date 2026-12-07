@@ -120,8 +120,8 @@ use crate::infrastructure::bevy_adapters::rocket::environment::{
 };
 use crate::infrastructure::bevy_adapters::rocket::events::{
     CommsBlackoutEvent, CrashEvent, EngineCutoffEvent, EngineIgnitionEvent, FairingSeparatedEvent,
-    LiftoffEvent, MissionPhaseChangedEvent, SplashdownDetectedEvent, StageSeparatedEvent,
-    TouchdownEvent,
+    LandingGearDeployedEvent, LiftoffEvent, MissionPhaseChangedEvent, ParachuteDeployedEvent,
+    SplashdownDetectedEvent, StageSeparatedEvent, TouchdownEvent,
 };
 use crate::infrastructure::bevy_adapters::rocket::flight_conditions::refresh_flight_conditions;
 use crate::infrastructure::bevy_adapters::rocket::game_flow::RocketGameFlowPlugin;
@@ -526,6 +526,8 @@ impl Plugin for RocketFixedSimulationPlugin {
         app.add_message::<SplashdownDetectedEvent>();
         app.add_message::<StageSeparatedEvent>();
         app.add_message::<FairingSeparatedEvent>();
+        app.add_message::<ParachuteDeployedEvent>();
+        app.add_message::<LandingGearDeployedEvent>();
         app.add_message::<EngineIgnitionEvent>();
         app.add_message::<EngineCutoffEvent>();
         app.add_message::<LiftoffEvent>();
@@ -713,6 +715,8 @@ impl Plugin for RocketModePlugin {
         app.add_message::<SplashdownDetectedEvent>();
         app.add_message::<StageSeparatedEvent>();
         app.add_message::<FairingSeparatedEvent>();
+        app.add_message::<ParachuteDeployedEvent>();
+        app.add_message::<LandingGearDeployedEvent>();
         app.init_resource::<RelaunchCommandQueue>();
 
         // Rocket camera resources.

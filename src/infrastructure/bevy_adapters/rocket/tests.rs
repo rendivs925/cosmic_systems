@@ -20,8 +20,8 @@ use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 #[cfg(test)]
 use crate::infrastructure::bevy_adapters::rocket::events::{
     CommsBlackoutEvent, CrashEvent, EngineCutoffEvent, EngineIgnitionEvent, FairingSeparatedEvent,
-    LiftoffEvent, MissionPhaseChangedEvent, SplashdownDetectedEvent, StageSeparatedEvent,
-    TouchdownEvent,
+    LandingGearDeployedEvent, LiftoffEvent, MissionPhaseChangedEvent, ParachuteDeployedEvent,
+    SplashdownDetectedEvent, StageSeparatedEvent, TouchdownEvent,
 };
 #[cfg(test)]
 use crate::infrastructure::bevy_adapters::simulation_time::sync_fixed_timestep;
@@ -40,6 +40,8 @@ fn register_rocket_messages(app: &mut App) {
     app.add_message::<EngineCutoffEvent>();
     app.add_message::<EngineIgnitionEvent>();
     app.add_message::<FairingSeparatedEvent>();
+    app.add_message::<ParachuteDeployedEvent>();
+    app.add_message::<LandingGearDeployedEvent>();
     app.add_message::<LiftoffEvent>();
     app.add_message::<MissionPhaseChangedEvent>();
     app.add_message::<SplashdownDetectedEvent>();

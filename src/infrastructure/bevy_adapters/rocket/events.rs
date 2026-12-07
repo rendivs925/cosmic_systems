@@ -46,6 +46,26 @@ pub struct FairingSeparatedEvent {
     pub fairing_mass_kg: f64,
 }
 
+/// Which parachute canopy deployed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParachuteCanopy {
+    Drogue,
+    Main,
+}
+
+/// A parachute canopy reached its deployed state.
+#[derive(Debug, Clone, Copy, PartialEq, Message)]
+pub struct ParachuteDeployedEvent {
+    pub rocket: Entity,
+    pub canopy: ParachuteCanopy,
+}
+
+/// Deployable landing gear reached its extended state.
+#[derive(Debug, Clone, Copy, PartialEq, Message)]
+pub struct LandingGearDeployedEvent {
+    pub rocket: Entity,
+}
+
 /// The active stage ignited one or more engines this tick.
 #[derive(Debug, Clone, Copy, PartialEq, Message)]
 pub struct EngineIgnitionEvent {

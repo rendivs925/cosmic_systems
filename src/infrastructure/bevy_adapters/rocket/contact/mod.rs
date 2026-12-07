@@ -6,7 +6,9 @@ use super::components::{
     RocketPhysicsState, RocketPlanetBinding, RocketPropulsion, RocketRenderState,
     SpecificForceAcceleration, TerrainCollisionState, TipOverState,
 };
-use super::events::{CrashEvent, LiftoffEvent, SplashdownDetectedEvent, TouchdownEvent};
+use super::events::{
+    CrashEvent, LandingGearDeployedEvent, LiftoffEvent, SplashdownDetectedEvent, TouchdownEvent,
+};
 use crate::domain::services::reference_frames::{
     body_fixed_to_planet_inertial, body_fixed_to_planet_inertial_rotation,
     body_fixed_to_terrain_lat_lon, enu_basis, geodetic_to_body_fixed, geodetic_to_terrain_lat_lon,
@@ -60,14 +62,16 @@ pub struct GroundContactAccess {
 
 /// Advance the one-way gear-deployment latch before terrain-contact resolution.
 pub fn deploy_landing_legs(
+    mut gear_events: MessageWriter<LandingGearDeployedEvent>,
     mut rocket_query: Query<(
+        Entity,
         &TerrainCollisionState,
         &RocketPhysicsState,
         &GroundRest,
         &mut LandingLegs,
     )>,
 ) {
-    for (collision, rocket, ground_rest, mut legs) in rocket_query.iter_mut() {
+    for (entity, collision, rocket, ground_rest, mut legs) in rocket_query.iter_mut() {
         if ground_rest.active || collision.ground_contact == GroundContact::Landed {
             continue;
         }
@@ -87,6 +91,7 @@ pub fn deploy_landing_legs(
                 "Landing legs deployed at {:.0} m AGL",
                 collision.radar_altitude_m
             );
+            gear_events.write(LandingGearDeployedEvent { rocket: entity });
         }
     }
 }

@@ -213,3 +213,21 @@ alongside the bindable `CycleCamera` (`C`) cycle. `handle_rocket_camera_input`
 resolves a direct mode first, then the cycle, so rebinding a slot changes what
 the player presses. `camera_slot_bindings_select_each_mode` covers all five.
 Touch drag/pinch camera input is unchanged.
+
+## Task 3.4 — deployment and recovery feedback (same day)
+
+The HUD event feed already covered staging, fairing jettison, touchdown/crash,
+splashdown, blackout edges, ignition/cutoff and phase changes. Two deployment
+transitions were only in `info!` logs:
+
+- `ParachuteDeployedEvent { rocket, canopy }` is emitted when the drogue or main
+  canopy reaches its deployed state and the feed prints `DROGUE DEPLOYED` /
+  `MAIN PARACHUTE DEPLOYED`.
+- `LandingGearDeployedEvent { rocket }` is emitted when the legs reach their
+  extended state and the feed prints `LANDING GEAR DEPLOYED`.
+
+Both are registered in the fixed and interactive plugin compositions, recorded
+in the per-vehicle flight recorder, and covered by
+`deployment_events_reach_the_hud_feed`. Invalid-action feedback is the 3.2
+control-row `BLOCKED` line; the fast retry path is the existing `R` relaunch
+transaction (`relaunch_restores_fresh_rotating_pad_state`).

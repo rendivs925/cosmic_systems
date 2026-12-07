@@ -138,7 +138,17 @@
   `CycleCamera` on `C`, so the slots are rebindable like the rest of the flight
   controls. New `camera_slot_bindings_select_each_mode` proves each binding
   requests its mode; touch drag/pinch camera input is unchanged.
-- [ ] 3.4 Add clear staging, deployment, impact, recovery, and invalid-action feedback with a fast mission retry path.
+- [x] 3.4 Add clear staging, deployment, impact, recovery, and invalid-action feedback with a fast mission retry path.
+
+  The HUD event feed now covers every flight transition: staging
+  (`STAGE SEPARATED`, ignition/cutoff), deployment (`FAIRING JETTISONED`, plus
+  new `DROGUE DEPLOYED`, `MAIN PARACHUTE DEPLOYED`, `LANDING GEAR DEPLOYED`
+  messages emitted by the entry/contact systems), impact (`TOUCHDOWN`,
+  `CRASH`), recovery (`SPLASHDOWN`), blackout edges and mission-phase changes.
+  Invalid actions show the control-row `BLOCKED` reason from task 3.2. `R`
+  queues the existing relaunch transaction, which refuels, resets state and
+  restores the rotating pad (`relaunch_restores_fresh_rotating_pad_state`).
+  New `deployment_events_reach_the_hud_feed` covers the added messages.
 - [ ] 3.5 Add desktop UI/input smoke coverage for each game-flow transition and verify default/craft modes do not compose game UI.
 
 ## 4. Vehicle Assembly Vertical Slice

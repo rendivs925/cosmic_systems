@@ -3,8 +3,8 @@
 
 use super::super::events::{
     CommsBlackoutEvent, CrashEvent, EngineCutoffEvent, EngineIgnitionEvent, FairingSeparatedEvent,
-    LiftoffEvent, MissionPhaseChangedEvent, SplashdownDetectedEvent, StageSeparatedEvent,
-    TouchdownEvent,
+    LandingGearDeployedEvent, LiftoffEvent, MissionPhaseChangedEvent, ParachuteCanopy,
+    ParachuteDeployedEvent, SplashdownDetectedEvent, StageSeparatedEvent, TouchdownEvent,
 };
 use super::recorder::FlightRecorder;
 use crate::domain::services::simulation_time::SimulationTime;
@@ -59,6 +59,8 @@ pub fn rocket_event_feed_system(
     sim_time: Res<SimulationTime>,
     mut staging_reader: MessageReader<StageSeparatedEvent>,
     mut fairing_reader: MessageReader<FairingSeparatedEvent>,
+    mut parachute_reader: MessageReader<ParachuteDeployedEvent>,
+    mut gear_reader: MessageReader<LandingGearDeployedEvent>,
     mut splashdown_reader: MessageReader<SplashdownDetectedEvent>,
     mut blackout_reader: MessageReader<CommsBlackoutEvent>,
     mut ignition_reader: MessageReader<EngineIgnitionEvent>,
@@ -81,6 +83,24 @@ pub fn rocket_event_feed_system(
     }
     for event in fairing_reader.read() {
         let label = format!("FAIRING JETTISONED (-{:.0} kg)", event.fairing_mass_kg);
+        feed.push_at(now, label.clone());
+        if let Ok(mut recorder) = recorders.get_mut(event.rocket) {
+            recorder.note_event(now, label);
+        }
+    }
+    for event in parachute_reader.read() {
+        let label = match event.canopy {
+            ParachuteCanopy::Drogue => "DROGUE DEPLOYED",
+            ParachuteCanopy::Main => "MAIN PARACHUTE DEPLOYED",
+        }
+        .to_string();
+        feed.push_at(now, label.clone());
+        if let Ok(mut recorder) = recorders.get_mut(event.rocket) {
+            recorder.note_event(now, label);
+        }
+    }
+    for event in gear_reader.read() {
+        let label = "LANDING GEAR DEPLOYED".to_string();
         feed.push_at(now, label.clone());
         if let Ok(mut recorder) = recorders.get_mut(event.rocket) {
             recorder.note_event(now, label);
@@ -148,4 +168,65 @@ pub fn rocket_event_feed_system(
     }
 
     feed.tick(time.delta_secs());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app_with_feed() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(SimulationTime::default());
+        app.init_resource::<RocketEventFeed>();
+        app.add_message::<StageSeparatedEvent>();
+        app.add_message::<FairingSeparatedEvent>();
+        app.add_message::<ParachuteDeployedEvent>();
+        app.add_message::<LandingGearDeployedEvent>();
+        app.add_message::<SplashdownDetectedEvent>();
+        app.add_message::<CommsBlackoutEvent>();
+        app.add_message::<EngineIgnitionEvent>();
+        app.add_message::<EngineCutoffEvent>();
+        app.add_message::<LiftoffEvent>();
+        app.add_message::<TouchdownEvent>();
+        app.add_message::<CrashEvent>();
+        app.add_message::<MissionPhaseChangedEvent>();
+        app.add_systems(Update, rocket_event_feed_system);
+        app.update();
+        app
+    }
+
+    #[test]
+    fn deployment_events_reach_the_hud_feed() {
+        let mut app = app_with_feed();
+        let rocket = app.world_mut().spawn_empty().id();
+
+        app.world_mut().write_message(ParachuteDeployedEvent {
+            rocket,
+            canopy: ParachuteCanopy::Drogue,
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource::<RocketEventFeed>().latest,
+            "DROGUE DEPLOYED"
+        );
+
+        app.world_mut().write_message(ParachuteDeployedEvent {
+            rocket,
+            canopy: ParachuteCanopy::Main,
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource::<RocketEventFeed>().latest,
+            "MAIN PARACHUTE DEPLOYED"
+        );
+
+        app.world_mut()
+            .write_message(LandingGearDeployedEvent { rocket });
+        app.update();
+        assert_eq!(
+            app.world().resource::<RocketEventFeed>().latest,
+            "LANDING GEAR DEPLOYED"
+        );
+    }
 }

@@ -3,7 +3,7 @@ use super::components::{
     RetroPropulsionEffect, RocketFlightConditions, RocketGeometry, RocketMissionState,
     RocketPhysicsState, RocketPropulsion, TerrainCollisionState, ThermalState,
 };
-use super::events::CommsBlackoutEvent;
+use super::events::{CommsBlackoutEvent, ParachuteCanopy, ParachuteDeployedEvent};
 use crate::domain::services::entry_physics::{
     capped_tps_recession_m, comms_blackout_active, convective_heat_flux_w_m2,
     critical_electron_density_m3, electron_density_m3, radiative_heat_flux_w_m2,
@@ -166,7 +166,9 @@ pub fn compute_plasma_blackout(
 pub fn compute_parachute_forces(
     sim_time: Res<SimulationTime>,
     config: Res<EntryPhysicsConfig>,
+    mut parachute_events: MessageWriter<ParachuteDeployedEvent>,
     mut rocket_query: Query<(
+        Entity,
         &RocketPhysicsState,
         &RocketFlightConditions,
         &TerrainCollisionState,
@@ -180,6 +182,7 @@ pub fn compute_parachute_forces(
     let dt = sim_time.fixed_timestep();
     let parachute_config = config.parachute_config();
     for (
+        entity,
         rocket,
         conditions,
         collision,
@@ -240,6 +243,18 @@ pub fn compute_parachute_forces(
                 transitions.main_deployed,
                 transitions.main_inflated,
             );
+        }
+        if transitions.drogue_deployed {
+            parachute_events.write(ParachuteDeployedEvent {
+                rocket: entity,
+                canopy: ParachuteCanopy::Drogue,
+            });
+        }
+        if transitions.main_deployed {
+            parachute_events.write(ParachuteDeployedEvent {
+                rocket: entity,
+                canopy: ParachuteCanopy::Main,
+            });
         }
 
         // Apply combined canopy drag opposite the velocity.
@@ -471,6 +486,7 @@ mod tests {
         let mut app = App::new();
         app.insert_resource(EntryPhysicsConfig::default());
         app.insert_resource(SimulationTime::new(1.0 / 64.0));
+        app.add_message::<ParachuteDeployedEvent>();
         app.add_systems(Update, compute_parachute_forces);
 
         let geared = descending_vehicle(&mut app, true);
