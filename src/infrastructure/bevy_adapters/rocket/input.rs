@@ -12,6 +12,7 @@
 
 use crate::domain::game::command_authority::{CommandAxis, CommandSource, FlightControlMode};
 use crate::domain::game::flight_bindings::FlightAction;
+use crate::domain::services::simulation_time::{stepped_time_acceleration, SimulationTime};
 use crate::infrastructure::bevy_adapters::rocket::components::{
     FlightCommandInput, PlayerFlightState, ResolvedFlightCommands, RocketCommandAuthority,
 };
@@ -60,6 +61,11 @@ fn default_keys() -> [(FlightAction, KeyCode); FlightAction::ALL.len()] {
         (FlightAction::RollLeft, KeyCode::KeyQ),
         (FlightAction::RollRight, KeyCode::KeyE),
         (FlightAction::CycleFlightMode, KeyCode::KeyM),
+        (FlightAction::TogglePause, KeyCode::Escape),
+        (FlightAction::CycleCamera, KeyCode::KeyC),
+        (FlightAction::TimeWarpUp, KeyCode::Period),
+        (FlightAction::TimeWarpDown, KeyCode::Comma),
+        (FlightAction::TimeWarpReset, KeyCode::Digit0),
     ]
 }
 
@@ -186,6 +192,40 @@ pub fn desktop_flight_input_system(
             player.target_attitude
         });
     }
+}
+
+/// Pause and time-warp actions through the same rebindable map. This replaces
+/// the rocket mode's use of the shared comma/period handler, so rebinding these
+/// keys actually changes what the player presses.
+pub fn desktop_flight_actions_system(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    bindings: Res<FlightBindings>,
+    mut sim_time: ResMut<SimulationTime>,
+) {
+    if keyboard.just_pressed(bindings.key(FlightAction::TogglePause)) {
+        sim_time.paused = !sim_time.paused;
+        info!(
+            "Simulation {}",
+            if sim_time.paused { "paused" } else { "running" }
+        );
+    }
+
+    let target = if keyboard.just_pressed(bindings.key(FlightAction::TimeWarpUp)) {
+        Some(stepped_time_acceleration(sim_time.time_acceleration, 1))
+    } else if keyboard.just_pressed(bindings.key(FlightAction::TimeWarpDown)) {
+        Some(stepped_time_acceleration(sim_time.time_acceleration, -1))
+    } else if keyboard.just_pressed(bindings.key(FlightAction::TimeWarpReset)) {
+        Some(SimulationTime::REALTIME)
+    } else {
+        None
+    };
+    let Some(target) = target else {
+        return;
+    };
+    if (target - sim_time.time_acceleration).abs() > f64::EPSILON {
+        info!("Time acceleration set to ×{}", target);
+    }
+    sim_time.set_time_acceleration(target);
 }
 
 fn next_mode(mode: FlightControlMode) -> FlightControlMode {
@@ -330,5 +370,54 @@ mod tests {
         let state = world.get::<PlayerFlightState>(entity).unwrap();
         assert_eq!(state.throttle, 0.4);
         assert_eq!(state.target_attitude, DQuat::from_rotation_z(0.3));
+    }
+
+    #[test]
+    fn pause_and_time_warp_bindings_drive_the_clock() {
+        let mut world = World::new();
+        world.insert_resource(FlightBindings::default());
+        world.insert_resource(ButtonInput::<KeyCode>::default());
+        world.insert_resource(SimulationTime::new(0.02));
+
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        world
+            .run_system_once(desktop_flight_actions_system)
+            .expect("actions system runs");
+        assert!(world.resource::<SimulationTime>().paused);
+
+        world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        world
+            .run_system_once(desktop_flight_actions_system)
+            .expect("actions system runs");
+        assert!(!world.resource::<SimulationTime>().paused);
+
+        world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Period);
+        world
+            .run_system_once(desktop_flight_actions_system)
+            .expect("actions system runs");
+        assert_eq!(
+            world.resource::<SimulationTime>().time_acceleration,
+            stepped_time_acceleration(SimulationTime::REALTIME, 1)
+        );
+
+        world.resource_mut::<ButtonInput<KeyCode>>().reset_all();
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Digit0);
+        world
+            .run_system_once(desktop_flight_actions_system)
+            .expect("actions system runs");
+        assert_eq!(
+            world.resource::<SimulationTime>().time_acceleration,
+            SimulationTime::REALTIME
+        );
     }
 }

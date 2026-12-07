@@ -134,9 +134,13 @@ unchanged; direct flight is a desktop path for now.
 
 Six tests cover distinct defaults, duplicate-key rejection and reset, direct
 proposals from held keys, autopilot ignoring keys, assisted throttle-only
-ownership, and the mode cycle reseeding from the resolved command.
+ownership, and the mode cycle reseeding from the resolved command. A seventh
+test covers pause toggling and time-warp up/reset through the binding map.
+
+Pause (`Escape`), camera cycle (`C`) and time-warp up/down/reset (`.`/`,`/`0`)
+also go through `FlightBindings`; rocket mode no longer registers the shared
+hardcoded time-warp handler. Camera slot keys `1`-`5` stay direct.
 
 Remaining in task 2.3: RCS translation still has no physical consumer; manual
-staging, fairing, gear and parachute actions do not exist; pause, camera and
-time-warp keys keep their existing direct bindings until task 7.3 builds the
-settings/rebinding surface.
+staging, fairing, gear and parachute actions do not exist; the rebinding UI and
+persistence belong to task 7.3.

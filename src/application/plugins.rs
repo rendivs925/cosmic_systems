@@ -141,7 +141,7 @@ use crate::infrastructure::bevy_adapters::rocket::hud::{
     HudDisplaySettings, HudOptions,
 };
 use crate::infrastructure::bevy_adapters::rocket::input::{
-    desktop_flight_input_system, FlightBindings,
+    desktop_flight_actions_system, desktop_flight_input_system, FlightBindings,
 };
 use crate::infrastructure::bevy_adapters::rocket::lifecycle::{
     apply_relaunch_requests, constrain_terminal_time_warp, emit_mission_phase_events_system,
@@ -185,8 +185,8 @@ use crate::infrastructure::bevy_adapters::rocket::telemetry::{
 };
 use crate::infrastructure::bevy_adapters::rocket::terrain_map::RocketTerrainMapPlugin;
 use crate::infrastructure::bevy_adapters::simulation_time::{
-    accrue_time_warp, advance_fixed_simulation_time, handle_time_acceleration_input,
-    run_bounded_fixed_main_schedule, sync_fixed_timestep,
+    accrue_time_warp, advance_fixed_simulation_time, run_bounded_fixed_main_schedule,
+    sync_fixed_timestep,
 };
 use crate::infrastructure::bevy_adapters::terrain::render::{
     recenter_render_origin, TerrainRenderConfig, TerrainRenderPlugin,
@@ -907,18 +907,18 @@ impl Plugin for RocketModePlugin {
         // Desktop flight proposals and the mode cycle. Proposals are consumed by
         // the fixed-step arbitration system; this never writes physics.
         app.init_resource::<FlightBindings>();
-        app.add_systems(Update, desktop_flight_input_system.run_if(replay_inactive));
+        app.add_systems(
+            Update,
+            (desktop_flight_input_system, desktop_flight_actions_system).run_if(replay_inactive),
+        );
 
         // This must run before the bounded fixed runner consumes a high-warp
         // backlog, not one rendered frame later in Update.
         app.add_systems(First, constrain_terminal_time_warp.after(accrue_time_warp));
 
         // Time acceleration changes shared fixed-tick demand while each physics
-        // tick keeps the bounded SimulationTime timestep.
-        app.add_systems(
-            Update,
-            handle_time_acceleration_input.run_if(replay_inactive),
-        );
+        // tick keeps the bounded SimulationTime timestep. Rocket mode routes its
+        // keys through FlightBindings in desktop_flight_actions_system.
 
         // Replay controls are message-driven so a future HUD can issue seeks
         // without coupling playback to the telemetry recorder.

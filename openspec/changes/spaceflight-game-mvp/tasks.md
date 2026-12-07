@@ -83,10 +83,11 @@
   changes hands, so direct flight does not snap to a stale identity target.
   Six input tests cover defaults, rebinding conflicts/reset, direct proposals,
   autopilot ignoring keys, assisted throttle-only ownership, and the mode cycle.
-  Still open: RCS translation has no physical consumer yet; manual staging,
-  fairing, gear and parachute actions do not exist; pause, camera and time-warp
-  keys keep their existing direct bindings until the settings/rebinding work in
-  task 7.3.
+  Pause (`Escape`), camera cycle (`C`) and time-warp up/down/reset
+  (`.`/`,`/`0`) now also go through the same rebindable map; camera slot keys
+  `1`-`5` remain direct. Still open: RCS translation has no physical consumer
+  yet; manual staging, fairing, gear and parachute actions do not exist; the
+  rebinding UI and persistence belong to task 7.3.
 - [ ] 2.4 Add stability, maneuver, ascent, and landing assists that use the command-arbitration boundary rather than writing physical state.
 - [ ] 2.5 Add focused tests proving direct commands survive guidance, assists preserve player-owned axes, unavailable actions are rejected, and actuator limits still apply.
 

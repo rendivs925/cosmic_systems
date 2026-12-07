@@ -2,9 +2,11 @@
 
 use super::components::*;
 use super::presentation::{render_dynamics_state, resolve_presentation_rotation};
+use crate::domain::game::flight_bindings::FlightAction;
 use crate::domain::services::cube_sphere::{PatchGeometry, TerrainPatch};
 use crate::infrastructure::bevy_adapters::entity_components::PlanetComponent;
 use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
+use crate::infrastructure::bevy_adapters::rocket::input::FlightBindings;
 use crate::infrastructure::bevy_adapters::terrain::render::RenderOrigin;
 use crate::infrastructure::bevy_adapters::terrain::streaming::TerrainStreamingResource;
 use crate::infrastructure::bevy_adapters::terrain::surface::surface_radius;
@@ -127,6 +129,7 @@ pub(crate) fn nearest_active_camera_distance_m<F: bevy::ecs::query::QueryFilter>
 /// System to handle rocket camera mode input and transitions.
 pub fn handle_rocket_camera_input(
     keyboard: Res<ButtonInput<KeyCode>>,
+    bindings: Res<FlightBindings>,
     mut camera_mode: ResMut<RocketCameraMode>,
     mut controller_query: Query<&mut RocketCameraController>,
 ) {
@@ -142,7 +145,7 @@ pub fn handle_rocket_camera_input(
         Some(RocketCameraMode::Surface)
     } else if keyboard.just_pressed(KeyCode::Digit5) {
         Some(RocketCameraMode::Free)
-    } else if keyboard.just_pressed(KeyCode::KeyC) {
+    } else if keyboard.just_pressed(bindings.key(FlightAction::CycleCamera)) {
         // Cycle through modes (Free now included).
         Some(match *camera_mode {
             RocketCameraMode::Chase => RocketCameraMode::Cockpit,

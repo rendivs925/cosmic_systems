@@ -24,10 +24,15 @@ pub enum FlightAction {
     RollLeft,
     RollRight,
     CycleFlightMode,
+    TogglePause,
+    CycleCamera,
+    TimeWarpUp,
+    TimeWarpDown,
+    TimeWarpReset,
 }
 
 impl FlightAction {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 14] = [
         Self::ThrottleUp,
         Self::ThrottleDown,
         Self::PitchUp,
@@ -37,6 +42,11 @@ impl FlightAction {
         Self::RollLeft,
         Self::RollRight,
         Self::CycleFlightMode,
+        Self::TogglePause,
+        Self::CycleCamera,
+        Self::TimeWarpUp,
+        Self::TimeWarpDown,
+        Self::TimeWarpReset,
     ];
 
     /// Stable identifier used by settings, help text and tests.
@@ -51,6 +61,11 @@ impl FlightAction {
             Self::RollLeft => "roll_left",
             Self::RollRight => "roll_right",
             Self::CycleFlightMode => "cycle_flight_mode",
+            Self::TogglePause => "toggle_pause",
+            Self::CycleCamera => "cycle_camera",
+            Self::TimeWarpUp => "time_warp_up",
+            Self::TimeWarpDown => "time_warp_down",
+            Self::TimeWarpReset => "time_warp_reset",
         }
     }
 
@@ -66,6 +81,11 @@ impl FlightAction {
             Self::RollLeft => "Roll left",
             Self::RollRight => "Roll right",
             Self::CycleFlightMode => "Flight mode",
+            Self::TogglePause => "Pause",
+            Self::CycleCamera => "Camera",
+            Self::TimeWarpUp => "Warp up",
+            Self::TimeWarpDown => "Warp down",
+            Self::TimeWarpReset => "Warp reset",
         }
     }
 }
