@@ -129,6 +129,36 @@ pub struct FlightControlRejected {
     pub reason: FlightControlRejection,
 }
 
+/// Presentation-latched copy of the last rejected control, so the HUD can show
+/// it briefly without racing the message update cadence.
+#[derive(Resource, Debug, Default)]
+pub struct FlightControlFeedback {
+    pub last: Option<FlightControlRejected>,
+    pub last_at_s: f32,
+}
+
+/// How long a rejection stays visible in the HUD, seconds.
+pub const FLIGHT_CONTROL_FEEDBACK_WINDOW_S: f32 = 2.5;
+
+impl FlightControlFeedback {
+    pub fn fresh(&self, now_s: f32) -> Option<FlightControlRejected> {
+        self.last
+            .filter(|_| now_s - self.last_at_s <= FLIGHT_CONTROL_FEEDBACK_WINDOW_S)
+    }
+}
+
+/// Latch the newest rejection each frame. Runs before the HUD writer.
+pub fn collect_flight_control_feedback_system(
+    time: Res<Time>,
+    mut rejected: MessageReader<FlightControlRejected>,
+    mut feedback: ResMut<FlightControlFeedback>,
+) {
+    if let Some(rejected) = rejected.read().last().copied() {
+        feedback.last = Some(rejected);
+        feedback.last_at_s = time.elapsed_secs();
+    }
+}
+
 impl PlayerFlightState {
     /// Seed from the currently resolved command so switching from autopilot to
     /// direct control does not snap the vehicle to a stale identity target.

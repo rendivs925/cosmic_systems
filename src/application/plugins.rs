@@ -142,8 +142,8 @@ use crate::infrastructure::bevy_adapters::rocket::hud::{
     HudDisplaySettings, HudOptions,
 };
 use crate::infrastructure::bevy_adapters::rocket::input::{
-    desktop_flight_actions_system, desktop_flight_input_system, FlightBindings,
-    FlightControlRejected,
+    collect_flight_control_feedback_system, desktop_flight_actions_system,
+    desktop_flight_input_system, FlightBindings, FlightControlFeedback, FlightControlRejected,
 };
 use crate::infrastructure::bevy_adapters::rocket::lifecycle::{
     apply_relaunch_requests, constrain_terminal_time_warp, emit_mission_phase_events_system,
@@ -859,6 +859,7 @@ impl Plugin for RocketModePlugin {
         // only and are applied before the cadence-limited value writer.
         app.init_resource::<HudOptions>();
         app.init_resource::<HudDisplaySettings>();
+        app.init_resource::<FlightControlFeedback>();
         app.add_systems(Startup, spawn_rocket_hud_system);
         app.add_systems(
             Update,
@@ -867,6 +868,7 @@ impl Plugin for RocketModePlugin {
                 apply_hud_visibility_system,
                 apply_hud_text_scale_system,
                 apply_hud_palette_system,
+                collect_flight_control_feedback_system,
                 update_rocket_hud_system,
             )
                 .chain(),

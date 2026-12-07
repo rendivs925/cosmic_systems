@@ -2,7 +2,9 @@
 
 use super::components::*;
 use super::hud_units::HudUnits;
+use super::input::{FlightControlFeedback, FlightControlRejection};
 use super::telemetry::RocketEventFeed;
+use crate::domain::game::command_authority::{CommandSource, FlightControlMode};
 use crate::domain::services::simulation_time::SimulationTime;
 use crate::infrastructure::bevy_adapters::ui_components::ZenMode;
 use bevy::prelude::*;
@@ -38,6 +40,7 @@ pub enum HudField {
     // Vehicle
     Stage,
     MissionPhase,
+    CommandOwner,
     Mass,
     Thrust,
     PropellantFraction,
@@ -251,6 +254,8 @@ pub(crate) fn update_rocket_hud_system(
     time: Res<Time>,
     sim_time: Res<SimulationTime>,
     event_feed: Res<RocketEventFeed>,
+    authority: Query<&RocketCommandAuthority>,
+    feedback: Res<FlightControlFeedback>,
     mut hud_query: Query<(&RocketHudMarker, &mut Text, &mut TextColor)>,
     mut update_state: Local<HudUpdateState>,
 ) {
@@ -263,18 +268,23 @@ pub(crate) fn update_rocket_hud_system(
     // Presentation-only flash phase for the blackout banner.
     let flash_on = ((time.elapsed_secs() * BLACKOUT_FLASH_HZ) as usize).is_multiple_of(2);
     let colors = HudColors::for_palette(display.palette);
+    let now_s = time.elapsed_secs();
     for (marker, mut text, mut text_color) in hud_query.iter_mut() {
-        let (formatted, color) = FieldFormatters::format_field(
-            marker.field,
-            &telemetry,
-            &camera_mode,
-            flash_on,
-            &event_feed,
-            sim_time.time_acceleration,
-            sim_time.pending_simulation_s(),
-            &colors,
-            display.units,
-        );
+        let (formatted, color) = if marker.field == HudField::CommandOwner {
+            format_command_owner(authority.iter().next(), &feedback, now_s, &colors)
+        } else {
+            FieldFormatters::format_field(
+                marker.field,
+                &telemetry,
+                &camera_mode,
+                flash_on,
+                &event_feed,
+                sim_time.time_acceleration,
+                sim_time.pending_simulation_s(),
+                &colors,
+                display.units,
+            )
+        };
         if text.0 != formatted {
             text.0 = formatted;
         }
@@ -282,6 +292,48 @@ pub(crate) fn update_rocket_hud_system(
             text_color.0 = color;
         }
     }
+}
+
+/// Show who owns flight control and, briefly, why a pressed control could not
+/// act. The rejection replaces the owner text so a narrow HUD row stays
+/// readable instead of growing a second line.
+fn format_command_owner(
+    authority: Option<&RocketCommandAuthority>,
+    feedback: &FlightControlFeedback,
+    now_s: f32,
+    colors: &HudColors,
+) -> (String, Color) {
+    let Some(authority) = authority else {
+        return ("N/A".to_string(), colors.dim);
+    };
+    let mode = authority.0.mode();
+    if let Some(rejected) = feedback.fresh(now_s) {
+        let owner = match rejected.reason {
+            FlightControlRejection::NotPlayerOwned { owner } => owner,
+        };
+        return (
+            format!(
+                "{} · {} BLOCKED ({})",
+                mode.as_str().to_uppercase(),
+                rejected.action.label().to_uppercase(),
+                owner
+            ),
+            colors.warning,
+        );
+    }
+    let owner = match mode {
+        FlightControlMode::Direct => CommandSource::Player,
+        FlightControlMode::Assisted => CommandSource::Assist,
+        FlightControlMode::Autopilot => CommandSource::Autopilot,
+    };
+    (
+        format!(
+            "{} · {}",
+            mode.as_str().to_uppercase(),
+            owner.to_string().to_uppercase()
+        ),
+        colors.bright,
+    )
 }
 
 /// H toggles diagnostics, L the event timeline, Z Zen mode, U metric/imperial
@@ -405,7 +457,35 @@ pub fn spawn_rocket_hud_system(commands: Commands) {
 mod tests {
     use super::format::FieldFormatters;
     use super::*;
+    use crate::domain::game::command_authority::CommandAuthority;
+    use crate::domain::game::flight_bindings::FlightAction;
+    use crate::infrastructure::bevy_adapters::rocket::input::FlightControlRejected;
 
+    #[test]
+    fn control_row_reports_mode_owner_and_a_fresh_rejection() {
+        let colors = HudColors::default();
+        let authority = RocketCommandAuthority(CommandAuthority::new(FlightControlMode::Assisted));
+        let idle = FlightControlFeedback::default();
+        let (text, color) = format_command_owner(Some(&authority), &idle, 1.0, &colors);
+        assert_eq!(text, "ASSISTED · ASSIST");
+        assert_eq!(color, colors.bright);
+
+        let rejected = FlightControlFeedback {
+            last: Some(FlightControlRejected {
+                action: FlightAction::ThrottleUp,
+                reason: FlightControlRejection::NotPlayerOwned {
+                    owner: CommandSource::Autopilot,
+                },
+            }),
+            last_at_s: 1.0,
+        };
+        let (text, color) = format_command_owner(Some(&authority), &rejected, 2.0, &colors);
+        assert!(text.contains("BLOCKED"), "got {text}");
+        assert_eq!(color, colors.warning);
+
+        let (text, _) = format_command_owner(Some(&authority), &rejected, 5.0, &colors);
+        assert_eq!(text, "ASSISTED · ASSIST", "a stale rejection must clear");
+    }
     #[test]
     fn hud_updates_are_cadence_limited() {
         let state = HudUpdateState {

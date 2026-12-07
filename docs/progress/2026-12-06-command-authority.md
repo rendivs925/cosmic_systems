@@ -184,3 +184,19 @@ disabled-assist fallback. Relaunch resets the assist configuration.
 
 Capability gating for deployable actions is deferred because those actions do
 not exist yet; the rejection type is ready for the reason variants they add.
+
+## Task 3.2 — HUD command owner (partial, same day)
+
+The rocket HUD left panel gained a `CONTROL` row (`HudField::CommandOwner`).
+`update_rocket_hud_system` reads the per-rocket `RocketCommandAuthority` and
+renders `MODE · OWNER` (`DIRECT · PLAYER`, `ASSISTED · ASSIST`,
+`AUTOPILOT · AUTOPILOT`).
+
+`collect_flight_control_feedback_system` latches the newest
+`FlightControlRejected` before the HUD writer. For 2.5 s the row becomes
+`MODE · ACTION BLOCKED (owner)` in the warning color, so pressing a control the
+current authority cannot execute produces a visible reason instead of a silent
+no-op. A stale rejection clears back to the owner text.
+
+Vehicle, warning and event rows already existed. The objective field is not
+fabricated: it needs the mission definitions from task 5.

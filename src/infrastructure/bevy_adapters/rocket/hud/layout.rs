@@ -267,6 +267,15 @@ fn spawn_flight_panel(parent: &mut ChildSpawnerCommands, builder: &HudBuilder) {
                 p,
                 builder,
                 HudPanel::Left,
+                "CONTROL",
+                HudField::CommandOwner,
+                normal_style(builder),
+                false,
+            );
+            stat_row(
+                p,
+                builder,
+                HudPanel::Left,
                 "MASS",
                 HudField::Mass,
                 normal_style(builder),

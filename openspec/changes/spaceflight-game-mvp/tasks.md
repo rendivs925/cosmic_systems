@@ -119,6 +119,15 @@
 
 - [ ] 3.1 Build title/profile, vehicle-selection, mission-briefing, pause, failure, and debrief screens within rocket mode.
 - [ ] 3.2 Consolidate existing authoritative telemetry into a responsive flight HUD showing vehicle, objective, command-owner, warning, and event state.
+
+  Partial: the left panel gained a `CONTROL` row that reads the per-rocket
+  `RocketCommandAuthority` and shows the mode and owner (`DIRECT · PLAYER`,
+  `ASSISTED · ASSIST`, `AUTOPILOT · AUTOPILOT`). A fresh
+  `FlightControlRejected` replaces it for 2.5 s with
+  `MODE · ACTION BLOCKED (owner)` in the warning color, so an unavailable press
+  has a visible reason. Vehicle, warning and event rows already existed from the
+  telemetry HUD. The objective field waits on mission definitions (task 5); the
+  row is intentionally not faked.
 - [ ] 3.3 Integrate existing chase, cockpit, orbital, and free-look cameras into player-selectable game controls and camera transitions.
 - [ ] 3.4 Add clear staging, deployment, impact, recovery, and invalid-action feedback with a fast mission retry path.
 - [ ] 3.5 Add desktop UI/input smoke coverage for each game-flow transition and verify default/craft modes do not compose game UI.
