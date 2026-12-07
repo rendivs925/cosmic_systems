@@ -172,7 +172,17 @@
   policy with fail-fast errors. Six tests cover the order/unlocks, invalid
   catalogs, part consistency and the four objective shapes. Evaluation is task
   5.2; runtime wiring is 5.3.
-- [ ] 5.2 Implement pure objective evaluators from authoritative rocket, orbital, payload, terrain-contact, and recovery events.
+- [x] 5.2 Implement pure objective evaluators from authoritative rocket, orbital, payload, terrain-contact, and recovery events.
+
+  `domain/game/mission_evaluation.rs` adds `MissionSnapshot` (highest finite
+  altitude, optional authoritative orbit, payload-deployed flag, first recovery
+  outcome), `evaluate_objective`, and `evaluate_mission`. Every objective is
+  evaluated from measurements the adapters own; the module has no Bevy state or
+  IO. Non-finite altitude, orbit or touchdown values never satisfy an objective.
+  `MissionEvaluation::complete` requires every objective and `remaining` lists
+  the outstanding ones. Six tests cover altitude ratcheting and NaN rejection,
+  inclusive orbit bands and period, payload-with-orbit, signed touchdown speed
+  and tilt limits, and multi-objective completion. ECS/event wiring is task 5.3.
 - [ ] 5.3 Wire mission events to objective updates, rewards, unlocks, HUD state, failure conclusion, and debrief metrics.
 - [ ] 5.4 Add a payload component, deployment action, independent orbital-state handoff, and accepted-orbit evaluation for the satellite mission.
 - [ ] 5.5 Add deterministic success/failure tests for all four missions and an end-to-end headless Earth vertical-slice harness.

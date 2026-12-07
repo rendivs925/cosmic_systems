@@ -51,3 +51,34 @@ Six tests:
 Task 5.2 implements pure evaluators from authoritative rocket/orbital/payload/
 contact state, using these objectives as data. Task 5.3 wires results to HUD,
 rewards and debrief.
+
+## Task 5.2 — pure objective evaluation (same day)
+
+`src/domain/game/mission_evaluation.rs` is the single evaluator for mission
+objectives. It receives a `MissionSnapshot` and returns pass/fail per objective:
+
+| Snapshot field | Fed by (task 5.3 adapters) |
+| --- | --- |
+| `max_altitude_m` | `RocketTelemetry::altitude_msl_m` samples, ratcheted |
+| `orbit` | `OrbitalElements` (`periapsis_m`, `apoapsis_m`, `orbital_period_s`) |
+| `payload_deployed` | payload deployment event/component |
+| `recovery` | `TouchdownEvent`/`SplashdownDetectedEvent` speed and tilt |
+
+Rules:
+
+- `ReachAltitude` compares the highest finite altitude, so descending again does
+  not undo the milestone.
+- `AchieveOrbit` requires the periapsis/apoapsis band and minimum period
+  inclusively.
+- `DeployPayload` requires both the deployment flag and an accepted orbit in
+  the configured band, so a deployment outside the band fails.
+- `RecoverCapsule` compares touchdown speed by magnitude (signed recordings are
+  accepted) and tilt against their maxima.
+- Non-finite altitude, orbit or touchdown inputs never satisfy an objective, so
+  a corrupt integration state cannot complete a mission.
+- `MissionEvaluation::complete` requires a non-empty objective list and every
+  objective satisfied; `remaining` lists the outstanding objectives in
+  definition order.
+
+Six tests cover these cases. ECS components/messages are deliberately not read
+here; task 5.3 maps them into the snapshot and wires rewards, HUD and debrief.

@@ -66,7 +66,10 @@ RON data (`reach_space`, `achieve_orbit`, `deploy_satellite`,
 part allowlists and next-mission unlocks. The domain catalog answers
 `is_unlocked`/`available`; the application loader fails fast on missing or
 invalid data. Six tests pin the order, invalid catalogs, part consistency and
-objective shapes. See
+objective shapes. A pure evaluator (`MissionSnapshot` →
+`evaluate_objective`/`evaluate_mission`) turns authoritative altitude, orbit,
+payload and recovery measurements into pass/fail results, rejecting non-finite
+state; six more tests cover each objective. See
 [`2026-12-07-mission-catalog.md`](2026-12-07-mission-catalog.md).
 
 ## Where the project is
