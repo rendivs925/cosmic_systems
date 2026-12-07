@@ -64,3 +64,28 @@ enabled; the earlier Earth-rotation buzz fix is not reverted.
 - No device frame yet. Verify after installing the rebuilt APK that the ground
   shadow is static while the vehicle and camera are stationary, and that
   foliage no longer sways.
+
+## Follow-up: residual shadow motion (same day)
+
+With wind frozen the device still showed moving ground shadows. Two remaining
+sources were local to the real-time shadow path, not the wind:
+
+1. **Cascade texel footprint.** The second Android cascade covered 20 km with a
+   2048² map, so one shadow texel was ~10 m. The only cascade consumers are the
+   pad, tower, vehicle and debris (terrain uses baked self-shadow), so that
+   horizon-scale coverage bought nothing and stepped the static pad shadow by
+   metres as the camera rotated. The cascades are now 150 m / 5 km on Android
+   (7 cm / 2.4 m texels), with the same bounds on desktop.
+2. **Transparent effect casters.** Engine plumes and lifecycle puffs were
+   ordinary shadow casters. A moving alpha-blended plume therefore painted a
+   hard moving patch on the pad and vehicle. Both spawns now carry
+   `NotShadowCaster`; they still render and still receive light.
+
+`shadow_cascades_stay_local_and_keep_a_small_texel_footprint` pins the 150 m /
+5 km bounds and the ≤3 m coarse texel. Terrain itself remains outside the
+cascade and keeps its baked self-shadow.
+
+Still not device-frame verified. If a shadow edge still crawls when the camera
+rotates, the remaining amount is Bevy's per-cascade texel snapping at the first
+cascade (7 cm grid); it can only be removed by anchoring cascades away from the
+camera, which Bevy 0.17 does not expose.

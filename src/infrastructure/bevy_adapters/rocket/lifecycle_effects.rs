@@ -9,6 +9,7 @@ use super::components::RocketPresentationQuality;
 use super::events::{
     CrashEvent, FairingSeparatedEvent, SplashdownDetectedEvent, StageSeparatedEvent, TouchdownEvent,
 };
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 /// Which transient visual a lifecycle event produces.
@@ -224,6 +225,10 @@ fn spawn_transient(
             Mesh3d(mesh),
             MeshMaterial3d(material),
             Transform::from_scale(Vec3::splat(peak_radius_m * 0.35)),
+            // Dust, vapour and flash puffs are transparent presentation only.
+            // Letting them cast hard shadows makes the pad flicker with moving
+            // shapes that have no physical caster.
+            NotShadowCaster,
             Visibility::Visible,
             Name::new("RocketLifecycleEffect"),
         ));

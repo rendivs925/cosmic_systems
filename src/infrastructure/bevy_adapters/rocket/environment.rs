@@ -15,13 +15,20 @@ use bevy::prelude::*;
 /// Rocket shadow cascades are sized to the near-flight scale: sharp vehicle and
 /// pad shadows out to a few hundred meters, useful terrain shadows out to the
 /// visible horizon range, well inside the flight camera's far plane.
+///
+/// The far bound is deliberately local. Terrain does not sample the cascade (it
+/// uses baked self-shadow), so the only cascade consumers are the pad, tower,
+/// vehicle, spent stages and debris. A 20 km second cascade gave each shadow
+/// texel a 10 m footprint, so the whole static pad shadow stepped by metres as
+/// the camera rotated. Keeping the local coverage inside 5 km makes the coarse
+/// cascade texel ~2.4 m; the 150 m first cascade is ~7 cm.
 #[cfg(target_os = "android")]
 const ROCKET_SHADOW_CASCADES: usize = 2;
 #[cfg(not(target_os = "android"))]
 const ROCKET_SHADOW_CASCADES: usize = 4;
 const ROCKET_SHADOW_MIN_DISTANCE_M: f32 = 1.0;
-const ROCKET_SHADOW_FIRST_CASCADE_FAR_M: f32 = 250.0;
-const ROCKET_SHADOW_MAX_DISTANCE_M: f32 = 20_000.0;
+const ROCKET_SHADOW_FIRST_CASCADE_FAR_M: f32 = 150.0;
+const ROCKET_SHADOW_MAX_DISTANCE_M: f32 = 5_000.0;
 
 /// Ratio of mean sky radiance to direct solar illuminance for a clear Earth
 /// atmosphere. A single-scattering integration of the shared optics gives
@@ -590,5 +597,25 @@ mod tests {
 
         assert!(matches!(fog.falloff, FogFalloff::Exponential { .. }));
         assert_eq!(fog.directional_light_color.to_srgba().alpha, 0.0);
+    }
+
+    #[test]
+    fn shadow_cascades_stay_local_and_keep_a_small_texel_footprint() {
+        let config =
+            bevy::light::CascadeShadowConfig::from(bevy::light::CascadeShadowConfigBuilder {
+                num_cascades: ROCKET_SHADOW_CASCADES,
+                minimum_distance: ROCKET_SHADOW_MIN_DISTANCE_M,
+                first_cascade_far_bound: ROCKET_SHADOW_FIRST_CASCADE_FAR_M,
+                maximum_distance: ROCKET_SHADOW_MAX_DISTANCE_M,
+                ..default()
+            });
+        assert_eq!(config.bounds.first().copied(), Some(150.0));
+        assert_eq!(config.bounds.last().copied(), Some(5_000.0));
+        let coarse_texel_m = config.bounds.last().copied().unwrap()
+            / bevy::light::DirectionalLightShadowMap::default().size as f32;
+        assert!(
+            coarse_texel_m <= 3.0,
+            "the far cascade must not step by metres as the camera rotates"
+        );
     }
 }

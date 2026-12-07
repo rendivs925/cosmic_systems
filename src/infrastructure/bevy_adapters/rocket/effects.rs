@@ -14,6 +14,7 @@ use crate::domain::services::rocket_propulsion::{
     clamp_gimbal, gimbaled_thrust_direction_body, stage_thrust_body,
 };
 use bevy::asset::RenderAssetUsages;
+use bevy::light::NotShadowCaster;
 use bevy::math::Vec3;
 use bevy::prelude::*;
 use bevy_mesh::{Indices, Mesh, PrimitiveTopology};
@@ -336,6 +337,10 @@ pub(crate) fn update_rocket_engine_effects(
                             Mesh3d(mesh),
                             MeshMaterial3d(material),
                             Transform::default(),
+                            // The plume is an alpha-blended emissive volume.
+                            // Its hard shadow pass would paint a moving rocket-
+                            // shaped patch on the pad and vehicle.
+                            NotShadowCaster,
                             Visibility::Hidden,
                         ));
                     });

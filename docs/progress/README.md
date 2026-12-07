@@ -52,7 +52,10 @@ shadows, foliage sway and lightning shared one presentation clock and read on
 the device as moving shadows and above-ground motion. `WindMotion` now defaults
 to paused: cloud and vegetation clocks stay at zero and the foliage amplitude is
 zero, while measured wind, body-fixed phase math and shader uniforms remain.
-Two tests cover the frozen default and explicit re-enable. See
+Two tests cover the frozen default and explicit re-enable. Follow-up: the local
+shadow cascades were reduced from 20 km to 5 km (150 m first cascade) and
+transparent plume/vapour effects no longer cast shadows, removing the remaining
+large-texel stepping and moving hard patches. See
 [`2026-12-07-wind-motion-paused.md`](2026-12-07-wind-motion-paused.md).
 
 **2026-12-06 player command authority:** the MVP change gained its pure
