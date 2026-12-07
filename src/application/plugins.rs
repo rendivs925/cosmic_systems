@@ -32,7 +32,7 @@ use crate::infrastructure::bevy_adapters::camera_systems::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::infrastructure::bevy_adapters::climate::load_default_climate;
-use crate::infrastructure::bevy_adapters::climate::MeasuredClimate;
+use crate::infrastructure::bevy_adapters::climate::{MeasuredClimate, WindMotion};
 use crate::infrastructure::bevy_adapters::craft::components::{
     CraftCameraState, CraftControlState, CraftEffectsEnabled, CraftTravelTarget,
 };
@@ -745,6 +745,7 @@ impl Plugin for RocketModePlugin {
         app.init_resource::<MeasuredClimate>();
         // One wind vector shared by the cloud deck and the vegetation sway.
         app.init_resource::<crate::infrastructure::bevy_adapters::climate::PresentationWind>();
+        app.init_resource::<WindMotion>();
         // Optional measured gravity field; only the opt-in harmonics tier reads it.
         app.init_resource::<MeasuredGravityHarmonics>();
         app.add_plugins(bevy::pbr::MaterialPlugin::<

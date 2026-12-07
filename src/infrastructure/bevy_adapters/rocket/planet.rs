@@ -22,7 +22,9 @@ use crate::domain::services::terrain_source::ElevationBounds;
 use crate::domain::value_objects::atmospheric_optics::AtmosphericOptics;
 use crate::domain::value_objects::celestial_body_id::CelestialBodyId;
 use crate::domain::value_objects::solar_system_params::SolarSystemParameters;
-use crate::infrastructure::bevy_adapters::climate::{MeasuredClimate, PresentationWind};
+use crate::infrastructure::bevy_adapters::climate::{
+    MeasuredClimate, PresentationWind, WindMotion,
+};
 use crate::infrastructure::bevy_adapters::entity_components::*;
 use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 use crate::infrastructure::bevy_adapters::performance_components::PerformanceStats;
@@ -855,6 +857,7 @@ pub fn update_rocket_clouds(
     time: Res<Time>,
     rocket_query: Query<&RocketPhysicsState, PrimaryVehicle>,
     measured_climate: Option<Res<MeasuredClimate>>,
+    wind_motion: Res<WindMotion>,
     mut presentation_wind: ResMut<PresentationWind>,
     simulation_time: Res<SimulationTime>,
     planet_query: Query<&PlanetComponent>,
@@ -922,12 +925,17 @@ pub fn update_rocket_clouds(
     let sun_color = LinearRgba::from(Color::srgb(1.0, 1.0, 0.98));
     let sun_irradiance = Vec3::new(sun_color.red, sun_color.green, sun_color.blue)
         * solar_illuminance_lux(sun.distance_m);
-    // The presentation clock drives cloud drift only. It can be pinned for a
-    // deterministic capture; see `presentation_clock`.
-    let elapsed_s =
+    // The presentation clock drives cloud drift (and with it the ground cloud
+    // shadow) only. It is pinned while `WindMotion` is disabled, which is the
+    // default: a static deck must not paint moving shadows across the ground.
+    // It can still be pinned for a deterministic capture.
+    let elapsed_s = if wind_motion.animate {
         crate::infrastructure::bevy_adapters::rendering::presentation_clock::presentation_time_s(
             time.elapsed_secs(),
-        );
+        )
+    } else {
+        0.0
+    };
     if !elapsed_s.is_finite() {
         return;
     }

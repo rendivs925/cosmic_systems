@@ -34,6 +34,19 @@ impl MeasuredClimate {
     }
 }
 
+/// Presentation-only switch for wind-driven motion.
+///
+/// Foliage sway, cloud advection, cloud shadows and lightning all advance from
+/// one presentation clock. On the device the moving cloud shadows read as dark
+/// patches crawling over the ground and the swaying canopies as above-ground
+/// motion, so the clock is pinned by default and every wind consumer samples
+/// the same static field. The phase math and measured wind are still applied,
+/// so a future re-enable is one resource flip rather than a shader change.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WindMotion {
+    pub animate: bool,
+}
+
 /// Presentation wind shared by the cloud deck and the vegetation sway.
 ///
 /// The cloud system resolves one measured sample per frame and writes the

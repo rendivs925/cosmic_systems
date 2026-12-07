@@ -19,7 +19,7 @@ use crate::domain::services::reference_frames::body_fixed_to_planet_inertial_rot
 use crate::domain::services::terrain_source::TerrainSource;
 use crate::domain::services::volumetric_geology::RockShell;
 use crate::domain::value_objects::imagery_manifest::ImageryLocalRegion;
-use crate::infrastructure::bevy_adapters::climate::PresentationWind;
+use crate::infrastructure::bevy_adapters::climate::{PresentationWind, WindMotion};
 use crate::infrastructure::bevy_adapters::entity_components::*;
 use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 use crate::infrastructure::bevy_adapters::performance_components::PerformanceMetricsConfig;
@@ -1211,15 +1211,24 @@ fn update_vegetation_material(
     time: Res<Time>,
     render_origin: Res<RenderOrigin>,
     wind: Res<PresentationWind>,
+    wind_motion: Res<WindMotion>,
     streaming: Option<Res<TerrainStreamingResource>>,
     ephemeris_snapshot: Option<Res<EphemerisSnapshot>>,
     presentation: Option<Res<PresentationBodyRotation>>,
     planet_query: Query<&PlanetComponent>,
     mut vegetation_materials: ResMut<Assets<VegetationMaterial>>,
 ) {
-    let elapsed_s = presentation_clock::presentation_time_s(time.elapsed_secs());
+    let elapsed_s = if wind_motion.animate {
+        presentation_clock::presentation_time_s(time.elapsed_secs())
+    } else {
+        0.0
+    };
     let planet_center = (-render_origin.origin).as_vec3();
-    let strength = sway_strength_for_surface_wind(wind.surface_speed_mps);
+    let strength = if wind_motion.animate {
+        sway_strength_for_surface_wind(wind.surface_speed_mps)
+    } else {
+        0.0
+    };
     let frequency = sway_frequency_for_surface_wind(wind.surface_speed_mps);
     // The vegetation shader applies the wind phase in the body-fixed frame, so
     // it needs the same body pose the terrain patches use for this frame. Before
@@ -5416,6 +5425,7 @@ mod tests {
         app.init_resource::<Time>()
             .init_resource::<RenderOrigin>()
             .insert_resource(PresentationWind::default())
+            .insert_resource(WindMotion { animate: true })
             .init_resource::<Assets<VegetationMaterial>>();
         let handle = app
             .world_mut()
@@ -5468,6 +5478,59 @@ mod tests {
         assert!(
             (after.wind_strength - sway_strength_for_surface_wind(25.0)).abs() < 1e-6,
             "a changed wind must be written"
+        );
+    }
+
+    #[test]
+    fn wind_motion_is_frozen_by_default_even_when_time_advances() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<RenderOrigin>()
+            .insert_resource(PresentationWind::default())
+            .init_resource::<WindMotion>()
+            .init_resource::<Assets<VegetationMaterial>>();
+        let handle = app
+            .world_mut()
+            .resource_mut::<Assets<VegetationMaterial>>()
+            .add(VegetationMaterial {
+                base: StandardMaterial::default(),
+                extension: VegetationExtension::new(VegetationParams::default()),
+            });
+        app.add_systems(Update, update_vegetation_material);
+        app.update();
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs(5));
+        app.update();
+        let params = app
+            .world()
+            .resource::<Assets<VegetationMaterial>>()
+            .get(&handle)
+            .expect("material")
+            .extension
+            .params;
+        assert_eq!(
+            params.time_s, 0.0,
+            "paused wind must not advance the sway phase"
+        );
+        assert_eq!(
+            params.wind_strength, 0.0,
+            "paused wind must not hold a static bent pose"
+        );
+
+        app.world_mut().resource_mut::<WindMotion>().animate = true;
+        app.update();
+        let params = app
+            .world()
+            .resource::<Assets<VegetationMaterial>>()
+            .get(&handle)
+            .expect("material")
+            .extension
+            .params;
+        assert!(
+            params.time_s > 0.0,
+            "explicitly enabled wind must still animate"
         );
     }
 

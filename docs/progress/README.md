@@ -47,6 +47,14 @@ it is the 80 MB streaming budget's vegetation reservation, not generation
 speed. See
 [`2026-12-06-terrain-overhaul-audit.md`](2026-12-06-terrain-overhaul-audit.md).
 
+**2026-12-07 wind motion paused:** wind-driven cloud advection, ground cloud
+shadows, foliage sway and lightning shared one presentation clock and read on
+the device as moving shadows and above-ground motion. `WindMotion` now defaults
+to paused: cloud and vegetation clocks stay at zero and the foliage amplitude is
+zero, while measured wind, body-fixed phase math and shader uniforms remain.
+Two tests cover the frozen default and explicit re-enable. See
+[`2026-12-07-wind-motion-paused.md`](2026-12-07-wind-motion-paused.md).
+
 **2026-12-06 player command authority:** the MVP change gained its pure
 command-ownership layer: direct, assisted and autopilot modes each resolve one
 owner per axis (throttle, pitch, yaw, roll, RCS X/Y/Z), non-owner proposals are
