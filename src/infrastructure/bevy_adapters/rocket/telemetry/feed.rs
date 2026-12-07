@@ -3,8 +3,9 @@
 
 use super::super::events::{
     CommsBlackoutEvent, CrashEvent, EngineCutoffEvent, EngineIgnitionEvent, FairingSeparatedEvent,
-    LandingGearDeployedEvent, LiftoffEvent, MissionPhaseChangedEvent, ParachuteCanopy,
-    ParachuteDeployedEvent, SplashdownDetectedEvent, StageSeparatedEvent, TouchdownEvent,
+    LandingGearDeployedEvent, LiftoffEvent, MissionOutcomeEvent, MissionPhaseChangedEvent,
+    ParachuteCanopy, ParachuteDeployedEvent, SplashdownDetectedEvent, StageSeparatedEvent,
+    TouchdownEvent,
 };
 use super::recorder::FlightRecorder;
 use crate::domain::services::simulation_time::SimulationTime;
@@ -170,6 +171,30 @@ pub fn rocket_event_feed_system(
     feed.tick(time.delta_secs());
 }
 
+/// Mission outcomes are their own message channel and their own system so the
+/// main feed stays within Bevy's system-parameter arity. The label goes to the
+/// same bounded feed and flight recorder.
+pub fn mission_outcome_feed_system(
+    sim_time: Res<SimulationTime>,
+    mut outcome_reader: MessageReader<MissionOutcomeEvent>,
+    mut feed: ResMut<RocketEventFeed>,
+    mut recorders: Query<&mut FlightRecorder>,
+) {
+    let now = sim_time.sim_time_s;
+    for event in outcome_reader.read() {
+        let id = event.mission.as_str().to_uppercase();
+        let label = if event.completed {
+            format!("MISSION COMPLETE: {id} (+{})", event.score)
+        } else {
+            format!("MISSION FAILED: {id}")
+        };
+        feed.push_at(now, label.clone());
+        if let Ok(mut recorder) = recorders.get_mut(event.rocket) {
+            recorder.note_event(now, label);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,9 +216,43 @@ mod tests {
         app.add_message::<TouchdownEvent>();
         app.add_message::<CrashEvent>();
         app.add_message::<MissionPhaseChangedEvent>();
-        app.add_systems(Update, rocket_event_feed_system);
+        app.add_message::<MissionOutcomeEvent>();
+        app.add_systems(
+            Update,
+            (rocket_event_feed_system, mission_outcome_feed_system),
+        );
         app.update();
         app
+    }
+
+    #[test]
+    fn mission_outcome_reaches_the_hud_feed() {
+        let mut app = app_with_feed();
+        let rocket = app.world_mut().spawn_empty().id();
+
+        app.world_mut().write_message(MissionOutcomeEvent {
+            rocket,
+            mission: crate::domain::game::mission::MissionId::new("achieve_orbit").unwrap(),
+            completed: true,
+            score: 250,
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource::<RocketEventFeed>().latest,
+            "MISSION COMPLETE: ACHIEVE_ORBIT (+250)"
+        );
+
+        app.world_mut().write_message(MissionOutcomeEvent {
+            rocket,
+            mission: crate::domain::game::mission::MissionId::new("recover_capsule").unwrap(),
+            completed: false,
+            score: 0,
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource::<RocketEventFeed>().latest,
+            "MISSION FAILED: RECOVER_CAPSULE"
+        );
     }
 
     #[test]

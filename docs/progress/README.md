@@ -69,8 +69,12 @@ invalid data. Six tests pin the order, invalid catalogs, part consistency and
 objective shapes. A pure evaluator (`MissionSnapshot` →
 `evaluate_objective`/`evaluate_mission`) turns authoritative altitude, orbit,
 payload and recovery measurements into pass/fail results, rejecting non-finite
-state; six more tests cover each objective. See
-[`2026-12-07-mission-catalog.md`](2026-12-07-mission-catalog.md).
+state; six more tests cover each objective. `MissionRun` adds the attempt
+lifecycle and debrief record, and `RocketMissionRuntime` wires telemetry, orbit,
+touchdown and crash state into rewards, unlocks, the HUD objective row and the
+event feed. See
+[`2026-12-07-mission-catalog.md`](2026-12-07-mission-catalog.md) and
+[`2026-12-07-mission-runtime.md`](2026-12-07-mission-runtime.md).
 
 ## Where the project is
 

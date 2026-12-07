@@ -120,8 +120,8 @@ use crate::infrastructure::bevy_adapters::rocket::environment::{
 };
 use crate::infrastructure::bevy_adapters::rocket::events::{
     CommsBlackoutEvent, CrashEvent, EngineCutoffEvent, EngineIgnitionEvent, FairingSeparatedEvent,
-    LandingGearDeployedEvent, LiftoffEvent, MissionPhaseChangedEvent, ParachuteDeployedEvent,
-    SplashdownDetectedEvent, StageSeparatedEvent, TouchdownEvent,
+    LandingGearDeployedEvent, LiftoffEvent, MissionOutcomeEvent, MissionPhaseChangedEvent,
+    ParachuteDeployedEvent, SplashdownDetectedEvent, StageSeparatedEvent, TouchdownEvent,
 };
 use crate::infrastructure::bevy_adapters::rocket::flight_conditions::refresh_flight_conditions;
 use crate::infrastructure::bevy_adapters::rocket::game_flow::RocketGameFlowPlugin;
@@ -152,6 +152,9 @@ use crate::infrastructure::bevy_adapters::rocket::lifecycle::{
 use crate::infrastructure::bevy_adapters::rocket::lifecycle_effects::{
     spawn_rocket_lifecycle_effects, update_rocket_transient_effects, RocketLifecycleEffectAssets,
 };
+use crate::infrastructure::bevy_adapters::rocket::mission::{
+    init_mission_runtime, update_mission_system, RocketMissionRuntime,
+};
 use crate::infrastructure::bevy_adapters::rocket::orbit::RocketOrbitPlugin;
 use crate::infrastructure::bevy_adapters::rocket::planet::{
     isolate_rocket_presentation, setup_rocket_planets, update_cloud_quality, update_rocket_clouds,
@@ -181,7 +184,7 @@ use crate::infrastructure::bevy_adapters::rocket::sky::{
 };
 use crate::infrastructure::bevy_adapters::rocket::telemetry::{
     compute_rocket_telemetry_system, handle_flight_recorder_export_system,
-    handle_flight_recorder_input_system, record_flight_data_system,
+    handle_flight_recorder_input_system, mission_outcome_feed_system, record_flight_data_system,
     record_simulation_events_system, rocket_event_feed_system, RocketEventFeed,
     SimulationTelemetryRecorder,
 };
@@ -534,6 +537,9 @@ impl Plugin for RocketFixedSimulationPlugin {
         app.add_message::<TouchdownEvent>();
         app.add_message::<CrashEvent>();
         app.add_message::<MissionPhaseChangedEvent>();
+        app.add_message::<MissionOutcomeEvent>();
+        app.init_resource::<RocketMissionRuntime>();
+        app.add_systems(Startup, init_mission_runtime);
         app.configure_sets(
             FixedUpdate,
             (
@@ -656,6 +662,15 @@ impl Plugin for RocketFixedSimulationPlugin {
                 record_simulation_events_system.in_set(RocketSet::Telemetry),
                 record_replay_snapshot_system.in_set(RocketSet::Replay),
             ),
+        );
+        // Mission evaluation reads the telemetry/scorecard written above; it
+        // never writes flight state.
+        app.add_systems(
+            FixedUpdate,
+            update_mission_system
+                .in_set(RocketSet::Telemetry)
+                .after(compute_rocket_telemetry_system)
+                .run_if(replay_inactive),
         );
         // A recovery deck is an authoritative mission asset, not presentation:
         // headless flights need it to resolve deck contact. Startup runs before
@@ -953,7 +968,10 @@ impl Plugin for RocketModePlugin {
         );
 
         // Event feed: domain messages → HUD line + flight-log entries (Update).
-        app.add_systems(Update, rocket_event_feed_system);
+        app.add_systems(
+            Update,
+            (rocket_event_feed_system, mission_outcome_feed_system),
+        );
 
         app.add_plugins(RocketFixedSimulationPlugin);
 

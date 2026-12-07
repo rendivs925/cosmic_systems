@@ -119,16 +119,16 @@
 ## 3. Flight Presentation And Game Flow
 
 - [ ] 3.1 Build title/profile, vehicle-selection, mission-briefing, pause, failure, and debrief screens within rocket mode.
-- [ ] 3.2 Consolidate existing authoritative telemetry into a responsive flight HUD showing vehicle, objective, command-owner, warning, and event state.
+- [x] 3.2 Consolidate existing authoritative telemetry into a responsive flight HUD showing vehicle, objective, command-owner, warning, and event state.
 
-  Partial: the left panel gained a `CONTROL` row that reads the per-rocket
+  The left panel has a `CONTROL` row that reads the per-rocket
   `RocketCommandAuthority` and shows the mode and owner (`DIRECT · PLAYER`,
   `ASSISTED · ASSIST`, `AUTOPILOT · AUTOPILOT`). A fresh
   `FlightControlRejected` replaces it for 2.5 s with
-  `MODE · ACTION BLOCKED (owner)` in the warning color, so an unavailable press
-  has a visible reason. Vehicle, warning and event rows already existed from the
-  telemetry HUD. The objective field waits on mission definitions (task 5); the
-  row is intentionally not faked.
+  `MODE · ACTION BLOCKED (owner)` in the warning color. Vehicle, warning and
+  event rows already existed. The `MISSION` section now has an `OBJECTIVE` row
+  fed by `RocketMissionRuntime` (`0/1 REACH_SPACE`, `COMPLETE +100`, `FAILED`),
+  so the objective state is authoritative instead of a placeholder.
 - [x] 3.3 Integrate existing chase, cockpit, orbital, and free-look cameras into player-selectable game controls and camera transitions.
 
   The existing chase, cockpit, orbital, surface and free modes already had
@@ -183,7 +183,24 @@
   the outstanding ones. Six tests cover altitude ratcheting and NaN rejection,
   inclusive orbit bands and period, payload-with-orbit, signed touchdown speed
   and tilt limits, and multi-objective completion. ECS/event wiring is task 5.3.
-- [ ] 5.3 Wire mission events to objective updates, rewards, unlocks, HUD state, failure conclusion, and debrief metrics.
+- [x] 5.3 Wire mission events to objective updates, rewards, unlocks, HUD state, failure conclusion, and debrief metrics.
+
+  `domain/game/mission_run.rs` owns one attempt: measurements, terminal
+  `Completed`/`Failed` status, reward score and the `MissionRecord`.
+  `infrastructure/.../rocket/mission.rs` adds the `RocketMissionRuntime`
+  resource (catalog + `PlayerProfile` + active run + last evaluation/record).
+  `update_mission_system` runs in `RocketSet::Telemetry` after
+  telemetry/orbital/contact writes: it feeds altitude, orbit while `Orbit`,
+  touchdown speed/tilt and crash state, applies the reward to the profile only
+  on completion, emits one `MissionOutcomeEvent`, and restarts the attempt when
+  the vehicle returns to `PreLaunch` after R. Completed missions are the only
+  records pushed to the profile, so a failed attempt cannot unlock the next
+  prerequisite. The HUD `MISSION/OBJECTIVE` row and event feed
+  (`MISSION COMPLETE`/`MISSION FAILED`) read that runtime; the terminal record
+  is the debrief data source. Payload deployment is not wired yet because the
+  payload component/action is task 5.4; the runtime exposes
+  `record_payload_deployed` for it. Three adapter tests plus the domain run
+  tests cover completion, reward, failure, restart and the outcome message.
 - [ ] 5.4 Add a payload component, deployment action, independent orbital-state handoff, and accepted-orbit evaluation for the satellite mission.
 - [ ] 5.5 Add deterministic success/failure tests for all four missions and an end-to-end headless Earth vertical-slice harness.
 

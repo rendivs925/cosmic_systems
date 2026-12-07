@@ -3,6 +3,7 @@
 use super::components::*;
 use super::hud_units::HudUnits;
 use super::input::{FlightControlFeedback, FlightControlRejection};
+use super::mission::RocketMissionRuntime;
 use super::telemetry::RocketEventFeed;
 use crate::domain::game::command_authority::{CommandSource, FlightControlMode};
 use crate::domain::services::simulation_time::SimulationTime;
@@ -75,6 +76,7 @@ pub enum HudField {
     SurfaceType,
     TouchdownScorecard,
     // Meta / status
+    MissionStatus,
     TimeAndCamera,
     EventTimeline,
     Warnings,
@@ -254,6 +256,7 @@ pub(crate) fn update_rocket_hud_system(
     time: Res<Time>,
     sim_time: Res<SimulationTime>,
     event_feed: Res<RocketEventFeed>,
+    mission: Res<RocketMissionRuntime>,
     authority: Query<&RocketCommandAuthority>,
     feedback: Res<FlightControlFeedback>,
     mut hud_query: Query<(&RocketHudMarker, &mut Text, &mut TextColor)>,
@@ -272,6 +275,8 @@ pub(crate) fn update_rocket_hud_system(
     for (marker, mut text, mut text_color) in hud_query.iter_mut() {
         let (formatted, color) = if marker.field == HudField::CommandOwner {
             format_command_owner(authority.iter().next(), &feedback, now_s, &colors)
+        } else if marker.field == HudField::MissionStatus {
+            format_mission_status(&mission, &colors)
         } else {
             FieldFormatters::format_field(
                 marker.field,
@@ -334,6 +339,38 @@ fn format_command_owner(
         ),
         colors.bright,
     )
+}
+
+/// Active mission and objective progress for the mission objective row.
+fn format_mission_status(runtime: &RocketMissionRuntime, colors: &HudColors) -> (String, Color) {
+    use crate::domain::game::mission_run::MissionRunStatus;
+    let Some(run) = runtime.active_run() else {
+        return ("NONE".to_string(), colors.dim);
+    };
+    match run.status() {
+        MissionRunStatus::Completed => (
+            format!("COMPLETE +{}", run.mission().reward.score),
+            colors.success,
+        ),
+        MissionRunStatus::Failed => ("FAILED".to_string(), colors.danger),
+        MissionRunStatus::Active => {
+            let total = run.mission().objectives.len();
+            let done = runtime
+                .last_evaluation()
+                .map(|evaluation| {
+                    evaluation
+                        .objectives
+                        .iter()
+                        .filter(|objective| objective.outcome.is_satisfied())
+                        .count()
+                })
+                .unwrap_or(0);
+            (
+                format!("{done}/{total} {}", run.id().as_str().to_uppercase()),
+                colors.bright,
+            )
+        }
+    }
 }
 
 /// H toggles diagnostics, L the event timeline, Z Zen mode, U metric/imperial
@@ -486,6 +523,39 @@ mod tests {
         let (text, _) = format_command_owner(Some(&authority), &rejected, 5.0, &colors);
         assert_eq!(text, "ASSISTED · ASSIST", "a stale rejection must clear");
     }
+    #[test]
+    fn mission_row_reports_active_objective_progress() {
+        use crate::domain::game::mission::{MissionDef, MissionId, Objective, Reward};
+        use crate::domain::game::mission_catalog::MissionCatalog;
+        use crate::domain::game::parts::PartId;
+
+        let catalog = MissionCatalog::new(vec![MissionDef {
+            id: MissionId::new("reach_space").unwrap(),
+            name: "Reach Space".to_string(),
+            prerequisite: None,
+            allowed_parts: vec![PartId::new("tank_small").unwrap()],
+            objectives: vec![Objective::ReachAltitude {
+                min_altitude_m: 100_000.0,
+            }],
+            reward: Reward {
+                unlocked_parts: Vec::new(),
+                score: 100,
+            },
+        }])
+        .unwrap();
+        let runtime = RocketMissionRuntime::with_catalog(catalog);
+        let colors = HudColors::default();
+        let (text, color) = format_mission_status(&runtime, &colors);
+        assert_eq!(text, "0/1 REACH_SPACE");
+        assert_eq!(color, colors.bright);
+
+        let empty = RocketMissionRuntime::default();
+        assert_eq!(
+            format_mission_status(&empty, &colors),
+            ("NONE".to_string(), colors.dim)
+        );
+    }
+
     #[test]
     fn hud_updates_are_cadence_limited() {
         let state = HudUpdateState {

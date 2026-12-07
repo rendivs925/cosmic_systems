@@ -24,6 +24,7 @@ pub mod hud_units;
 pub mod input;
 pub mod lifecycle;
 pub mod lifecycle_effects;
+pub mod mission;
 pub mod orbit;
 pub mod planet;
 pub mod presentation;

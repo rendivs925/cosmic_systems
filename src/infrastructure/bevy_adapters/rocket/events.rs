@@ -38,6 +38,16 @@ pub struct StageSeparatedEvent {
     pub shed_mass_kg: f64,
 }
 
+/// A mission attempt concluded, successfully or not.
+#[derive(Debug, Clone, PartialEq, Message)]
+pub struct MissionOutcomeEvent {
+    pub rocket: Entity,
+    pub mission: crate::domain::game::mission::MissionId,
+    pub completed: bool,
+    /// Awarded score; zero for a failed attempt.
+    pub score: u32,
+}
+
 /// A payload fairing was jettisoned.
 #[derive(Debug, Clone, Copy, PartialEq, Message)]
 pub struct FairingSeparatedEvent {

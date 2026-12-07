@@ -540,6 +540,15 @@ fn spawn_flight_panel(parent: &mut ChildSpawnerCommands, builder: &HudBuilder) {
                 p,
                 builder,
                 HudPanel::Left,
+                "OBJECTIVE",
+                HudField::MissionStatus,
+                normal_style(builder),
+                false,
+            );
+            stat_row(
+                p,
+                builder,
+                HudPanel::Left,
                 "TIME",
                 HudField::TimeAndCamera,
                 normal_style(builder),

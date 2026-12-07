@@ -242,6 +242,8 @@ impl FieldFormatters {
             // Resolved by the HUD writer from the per-rocket authority, not
             // from telemetry, so this formatter has no value for it.
             HudField::CommandOwner => (String::new(), white),
+            // Resolved by the HUD writer from the mission runtime.
+            HudField::MissionStatus => (String::new(), white),
             HudField::Mass => {
                 let (value, unit) = units.mass(telemetry.mass_kg);
                 (format!("{value:.0} {unit}"), white)

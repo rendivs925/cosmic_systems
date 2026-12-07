@@ -29,8 +29,8 @@ mod recorder;
 
 pub use export::{flight_recorder_csv, handle_flight_recorder_export_system, FLIGHT_EXPORT_DIR};
 pub use feed::{
-    rocket_event_feed_system, EventFeedLine, RocketEventFeed, EVENT_FEED_HISTORY,
-    EVENT_FEED_VISIBLE_S,
+    mission_outcome_feed_system, rocket_event_feed_system, EventFeedLine, RocketEventFeed,
+    EVENT_FEED_HISTORY, EVENT_FEED_VISIBLE_S,
 };
 pub(crate) use recorder::build_flight_log_entry;
 pub use recorder::{
