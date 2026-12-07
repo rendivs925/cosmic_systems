@@ -60,6 +60,15 @@ assist proposals, the command boundary, the HUD control row, camera binding and
 deployment feedback. See
 [`2026-12-06-command-authority.md`](2026-12-06-command-authority.md).
 
+**2026-12-07 Earth MVP missions:** the four-mission mission chain now ships as
+RON data (`reach_space`, `achieve_orbit`, `deploy_satellite`,
+`recover_capsule`) with validated ids, earlier-only prerequisites, progressive
+part allowlists and next-mission unlocks. The domain catalog answers
+`is_unlocked`/`available`; the application loader fails fast on missing or
+invalid data. Six tests pin the order, invalid catalogs, part consistency and
+objective shapes. See
+[`2026-12-07-mission-catalog.md`](2026-12-07-mission-catalog.md).
+
 ## Where the project is
 
 A single Rust + Bevy simulator with three modes over one shared domain. The

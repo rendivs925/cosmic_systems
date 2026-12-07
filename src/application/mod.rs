@@ -4,6 +4,7 @@ pub mod headless_scenario;
 pub mod launch_tower;
 #[cfg(target_os = "android")]
 pub mod loading;
+pub mod mission_catalog;
 pub mod modes;
 pub mod offscreen_capture;
 pub mod part_catalog;

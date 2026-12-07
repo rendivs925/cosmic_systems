@@ -1,0 +1,107 @@
+// Earth MVP mission chain.
+//
+// Four missions form one linear progression: reach space, insert into a safe
+// low Earth orbit, deploy a satellite there, then recover a capsule. Objectives
+// are data evaluated against authoritative flight/orbital state; rewards unlock
+// the parts the next mission needs. Figures are simulator design values for the
+// fictional MVP vehicle, not source-verified mission data.
+[
+    (
+        id: "reach_space",
+        name: "Reach Space",
+        prerequisite: None,
+        allowed_parts: [
+            "engine_kestrel",
+            "tank_small",
+            "capsule_1",
+        ],
+        objectives: [
+            ReachAltitude(min_altitude_m: 100000.0),
+        ],
+        reward: (
+            unlocked_parts: [
+                "separator_1",
+            ],
+            score: 100,
+        ),
+    ),
+    (
+        id: "achieve_orbit",
+        name: "Achieve Low Earth Orbit",
+        prerequisite: Some("reach_space"),
+        allowed_parts: [
+            "engine_kestrel",
+            "tank_small",
+            "capsule_1",
+            "separator_1",
+        ],
+        objectives: [
+            AchieveOrbit(
+                min_periapsis_m: 160000.0,
+                max_apoapsis_m: 260000.0,
+                min_orbital_period_s: 5200.0,
+            ),
+        ],
+        reward: (
+            unlocked_parts: [
+                "payload_sat",
+                "fairing_1",
+            ],
+            score: 250,
+        ),
+    ),
+    (
+        id: "deploy_satellite",
+        name: "Deploy Satellite",
+        prerequisite: Some("achieve_orbit"),
+        allowed_parts: [
+            "engine_kestrel",
+            "tank_small",
+            "capsule_1",
+            "separator_1",
+            "payload_sat",
+            "fairing_1",
+        ],
+        objectives: [
+            AchieveOrbit(
+                min_periapsis_m: 160000.0,
+                max_apoapsis_m: 260000.0,
+                min_orbital_period_s: 5200.0,
+            ),
+            DeployPayload(
+                min_periapsis_m: 160000.0,
+                max_apoapsis_m: 260000.0,
+            ),
+        ],
+        reward: (
+            unlocked_parts: [
+                "legs_1",
+            ],
+            score: 500,
+        ),
+    ),
+    (
+        id: "recover_capsule",
+        name: "Recover Capsule",
+        prerequisite: Some("deploy_satellite"),
+        allowed_parts: [
+            "engine_kestrel",
+            "tank_small",
+            "capsule_1",
+            "separator_1",
+            "payload_sat",
+            "fairing_1",
+            "legs_1",
+        ],
+        objectives: [
+            RecoverCapsule(
+                max_descent_mps: 15.0,
+                max_tilt_deg: 25.0,
+            ),
+        ],
+        reward: (
+            unlocked_parts: [],
+            score: 750,
+        ),
+    ),
+]

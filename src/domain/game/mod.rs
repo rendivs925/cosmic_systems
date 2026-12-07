@@ -7,6 +7,7 @@
 pub mod command_authority;
 pub mod flight_bindings;
 pub mod mission;
+pub mod mission_catalog;
 pub mod parts;
 pub mod profile;
 pub mod vehicle_draft;

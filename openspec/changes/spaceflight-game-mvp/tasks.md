@@ -161,7 +161,17 @@
 
 ## 5. Mission And Progression Loop
 
-- [ ] 5.1 Define data-driven Earth MVP missions and progression prerequisites: reach space, safe low Earth orbit, satellite deployment, and capsule recovery.
+- [x] 5.1 Define data-driven Earth MVP missions and progression prerequisites: reach space, safe low Earth orbit, satellite deployment, and capsule recovery.
+
+  Added `assets/configs/missions/mvp_missions.ron` with the four-mission linear
+  chain (`reach_space` → `achieve_orbit` → `deploy_satellite` →
+  `recover_capsule`), progressive `allowed_parts`, scores and next-mission part
+  unlocks. `domain/game/mission_catalog.rs` validates uniqueness, definitions
+  and earlier-only prerequisites and exposes `is_unlocked`/`available`.
+  `application/mission_catalog.rs` loads the RON through the shipped-asset
+  policy with fail-fast errors. Six tests cover the order/unlocks, invalid
+  catalogs, part consistency and the four objective shapes. Evaluation is task
+  5.2; runtime wiring is 5.3.
 - [ ] 5.2 Implement pure objective evaluators from authoritative rocket, orbital, payload, terrain-contact, and recovery events.
 - [ ] 5.3 Wire mission events to objective updates, rewards, unlocks, HUD state, failure conclusion, and debrief metrics.
 - [ ] 5.4 Add a payload component, deployment action, independent orbital-state handoff, and accepted-orbit evaluation for the satellite mission.
