@@ -143,6 +143,7 @@ use crate::infrastructure::bevy_adapters::rocket::hud::{
 };
 use crate::infrastructure::bevy_adapters::rocket::input::{
     desktop_flight_actions_system, desktop_flight_input_system, FlightBindings,
+    FlightControlRejected,
 };
 use crate::infrastructure::bevy_adapters::rocket::lifecycle::{
     apply_relaunch_requests, constrain_terminal_time_warp, emit_mission_phase_events_system,
@@ -915,6 +916,7 @@ impl Plugin for RocketModePlugin {
         // Desktop flight proposals and the mode cycle. Proposals are consumed by
         // the fixed-step arbitration system; this never writes physics.
         app.init_resource::<FlightBindings>();
+        app.add_message::<FlightControlRejected>();
         app.add_systems(
             Update,
             (desktop_flight_input_system, desktop_flight_actions_system).run_if(replay_inactive),

@@ -165,3 +165,22 @@ maneuver-node guidance law until task 6.
 
 Five tests cover ascent, landing, stability, direct/autopilot clearing, and the
 disabled-assist fallback. Relaunch resets the assist configuration.
+
+## Task 2.5 — command-boundary tests (same day)
+
+- `direct_commands_survive_a_prior_guidance_writer` (`rocket/control.rs`) runs a
+  guidance-style command writer and arbitration in one chained schedule, then
+  asserts the direct player throttle and attitude are the ones control would
+  consume.
+- The assisted arbitration and assist tests prove attitude comes from the assist
+  while throttle and RCS translation stay player-owned.
+- `autopilot_reports_an_unavailable_player_input` (`rocket/input.rs`) proves a
+  bound control the current authority cannot execute emits
+  `FlightControlRejected { reason: NotPlayerOwned { owner } }` instead of being
+  silently ignored. Rocket mode registers the message for the HUD to render.
+- Actuator limits keep their existing proof in
+  `terminal_gimbal_torque_uses_slewed_throttle_without_rcs` and the actuation
+  suite; arbitration never bypasses control/actuation.
+
+Capability gating for deployable actions is deferred because those actions do
+not exist yet; the rejection type is ready for the reason variants they add.

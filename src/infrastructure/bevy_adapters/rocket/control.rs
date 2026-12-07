@@ -759,6 +759,39 @@ mod tests {
     }
 
     #[test]
+    fn direct_commands_survive_a_prior_guidance_writer() {
+        fn fake_guidance(mut commands: Query<&mut RocketCommands>) {
+            for mut command in &mut commands {
+                command.throttle_cmd = 1.0;
+                command.target_attitude = DQuat::from_rotation_z(0.9);
+            }
+        }
+
+        let player_attitude = DQuat::from_rotation_x(0.6);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_systems(Update, (fake_guidance, command_arbitration_system).chain());
+        let entity = app
+            .world_mut()
+            .spawn((
+                RocketCommandAuthority(CommandAuthority::new(FlightControlMode::Direct)),
+                FlightCommandInput {
+                    player_throttle: Some(0.3),
+                    player_target_attitude: Some(player_attitude),
+                    ..Default::default()
+                },
+                RocketCommands::default(),
+                ResolvedFlightCommands::default(),
+            ))
+            .id();
+        app.update();
+
+        let commands = app.world().get::<RocketCommands>(entity).unwrap();
+        assert_eq!(commands.throttle_cmd, 0.3);
+        assert_eq!(commands.target_attitude, player_attitude);
+    }
+
+    #[test]
     fn a_non_finite_player_throttle_is_discarded_and_the_axis_holds() {
         let (mut app, entity) = arbitration_app(
             FlightControlMode::Direct,

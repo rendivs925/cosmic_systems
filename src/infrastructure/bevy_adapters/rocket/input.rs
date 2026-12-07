@@ -113,6 +113,22 @@ impl FlightBindings {
     }
 }
 
+/// Why a bound control action could not act on the vehicle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlightControlRejection {
+    /// Another source owns the axis in the current flight mode.
+    NotPlayerOwned { owner: CommandSource },
+}
+
+/// Emitted when the player presses a bound flight control that the current
+/// authority cannot execute. The HUD turns this into a visible reason instead of
+/// leaving the press silently ignored.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlightControlRejected {
+    pub action: FlightAction,
+    pub reason: FlightControlRejection,
+}
+
 impl PlayerFlightState {
     /// Seed from the currently resolved command so switching from autopilot to
     /// direct control does not snap the vehicle to a stale identity target.
@@ -133,6 +149,7 @@ pub fn desktop_flight_input_system(
     time: Res<Time<Virtual>>,
     keyboard: Res<ButtonInput<KeyCode>>,
     bindings: Res<FlightBindings>,
+    mut rejected: MessageWriter<FlightControlRejected>,
     mut rockets: Query<(
         &mut RocketCommandAuthority,
         &mut PlayerFlightState,
@@ -150,7 +167,37 @@ pub fn desktop_flight_input_system(
         }
         player.initialize(resolved);
 
-        let throttle_owned = authority.0.axis_owner(CommandAxis::Throttle) == CommandSource::Player;
+        let throttle_owner = authority.0.axis_owner(CommandAxis::Throttle);
+        let attitude_owner = authority.0.axis_owner(CommandAxis::Pitch);
+        let throttle_owned = throttle_owner == CommandSource::Player;
+        let attitude_owned = attitude_owner == CommandSource::Player;
+
+        if !throttle_owned {
+            reject_presses(
+                &keyboard,
+                &bindings,
+                &mut rejected,
+                &[FlightAction::ThrottleUp, FlightAction::ThrottleDown],
+                throttle_owner,
+            );
+        }
+        if !attitude_owned {
+            reject_presses(
+                &keyboard,
+                &bindings,
+                &mut rejected,
+                &[
+                    FlightAction::PitchUp,
+                    FlightAction::PitchDown,
+                    FlightAction::YawLeft,
+                    FlightAction::YawRight,
+                    FlightAction::RollLeft,
+                    FlightAction::RollRight,
+                ],
+                attitude_owner,
+            );
+        }
+
         input.player_throttle = throttle_owned.then(|| {
             let direction = axis_pressed(
                 &keyboard,
@@ -165,7 +212,6 @@ pub fn desktop_flight_input_system(
             player.throttle
         });
 
-        let attitude_owned = authority.0.axis_owner(CommandAxis::Pitch) == CommandSource::Player;
         input.player_target_attitude = attitude_owned.then(|| {
             let pitch = axis_pressed(
                 &keyboard,
@@ -191,6 +237,25 @@ pub fn desktop_flight_input_system(
             }
             player.target_attitude
         });
+    }
+}
+
+/// Report a pressed control that the active authority cannot execute. Only
+/// `just_pressed` is reported so a held key does not spam the HUD.
+fn reject_presses(
+    keyboard: &ButtonInput<KeyCode>,
+    bindings: &FlightBindings,
+    rejected: &mut MessageWriter<FlightControlRejected>,
+    actions: &[FlightAction],
+    owner: CommandSource,
+) {
+    for action in actions {
+        if keyboard.just_pressed(bindings.key(*action)) {
+            rejected.write(FlightControlRejected {
+                action: *action,
+                reason: FlightControlRejection::NotPlayerOwned { owner },
+            });
+        }
     }
 }
 
@@ -251,6 +316,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(FlightBindings::default());
         world.insert_resource(ButtonInput::<KeyCode>::default());
+        world.init_resource::<Messages<FlightControlRejected>>();
         let mut time = Time::<Virtual>::default();
         time.advance_by(std::time::Duration::from_millis(100));
         world.insert_resource(time);
@@ -373,10 +439,37 @@ mod tests {
     }
 
     #[test]
+    fn autopilot_reports_an_unavailable_player_input() {
+        let (mut world, _entity) = world_with_rocket(FlightControlMode::Autopilot);
+        world
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        world
+            .run_system_once(desktop_flight_input_system)
+            .expect("input system runs");
+
+        let rejected: Vec<_> = world
+            .resource::<Messages<FlightControlRejected>>()
+            .iter_current_update_messages()
+            .copied()
+            .collect();
+        assert_eq!(
+            rejected,
+            vec![FlightControlRejected {
+                action: FlightAction::ThrottleUp,
+                reason: FlightControlRejection::NotPlayerOwned {
+                    owner: CommandSource::Autopilot,
+                },
+            }]
+        );
+    }
+
+    #[test]
     fn pause_and_time_warp_bindings_drive_the_clock() {
         let mut world = World::new();
         world.insert_resource(FlightBindings::default());
         world.insert_resource(ButtonInput::<KeyCode>::default());
+        world.init_resource::<Messages<FlightControlRejected>>();
         world.insert_resource(SimulationTime::new(0.02));
 
         world

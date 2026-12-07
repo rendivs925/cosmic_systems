@@ -102,7 +102,18 @@
   tests cover the ascent, landing and stability targets plus direct/autopilot
   clearing and the disabled-assist fallback. The maneuver assist remains blocked
   on maneuver nodes (task 6); no separate maneuver guidance law exists yet.
-- [ ] 2.5 Add focused tests proving direct commands survive guidance, assists preserve player-owned axes, unavailable actions are rejected, and actuator limits still apply.
+- [x] 2.5 Add focused tests proving direct commands survive guidance, assists preserve player-owned axes, unavailable actions are rejected, and actuator limits still apply.
+
+  Covered by focused tests: `direct_commands_survive_a_prior_guidance_writer`
+  runs a guidance-style writer and arbitration in one chain and proves the
+  player's direct throttle/attitude win; the assisted arbitration and assist
+  tests prove the assist takes attitude while throttle and RCS stay
+  player-owned; `autopilot_reports_an_unavailable_player_input` proves a bound
+  control the active authority cannot execute emits a typed
+  `FlightControlRejected { NotPlayerOwned }` instead of being silently ignored
+  (`terminal_gimbal_torque_uses_slewed_throttle_without_rcs` and the actuation
+  suite keep proving deflection/slew limits). Capability gating for deployable
+  actions has no action to gate yet; it arrives with those gameplay systems.
 
 ## 3. Flight Presentation And Game Flow
 
