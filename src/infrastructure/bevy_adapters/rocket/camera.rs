@@ -353,6 +353,16 @@ pub fn update_rocket_camera(
     if up_dir.length_squared() < 0.5 {
         return; // degenerate frame (rocket at planet center): keep last camera
     }
+    // Planet rotation is shared by the terrain and every world-fixed camera
+    // offset. Non-body camera modes must store their offset in this rotating
+    // frame: on Earth's surface the target moves at ~465 m/s in the inertial
+    // frame, and smoothing a world-frame offset against that target makes the
+    // whole scene drift.
+    let body_to_inertial = ephemeris
+        .orientation_for_catalog_body(&planet.domain_planet.name)
+        .map(|orientation| resolve_presentation_rotation(presentation.as_deref(), orientation))
+        .unwrap_or(DQuat::IDENTITY)
+        .as_quat();
 
     // Rocket orientation in flight frame (interpolated render state).
     let rocket_rot = rocket_transform.rotation;
@@ -380,6 +390,7 @@ pub fn update_rocket_camera(
         let target_pose = camera_reference_pose(
             rocket_pos_flight,
             rocket_rot,
+            body_to_inertial,
             Transform::from_translation(target_pos).with_rotation(target_rot),
             controller.target_mode,
         );
@@ -391,6 +402,7 @@ pub fn update_rocket_camera(
             camera_reference_pose(
                 rocket_pos_flight,
                 rocket_rot,
+                body_to_inertial,
                 *camera_transform,
                 controller.target_mode,
             )
@@ -399,6 +411,7 @@ pub fn update_rocket_camera(
                 camera_reference_pose(
                     rocket_pos_flight,
                     rocket_rot,
+                    body_to_inertial,
                     *camera_transform,
                     controller.target_mode,
                 )
@@ -436,21 +449,19 @@ pub fn update_rocket_camera(
         let mut render_pose = camera_pose_from_reference(
             rocket_pos_flight,
             rocket_rot,
+            body_to_inertial,
             smoothed_pose,
             controller.target_mode,
         );
         if controller.target_mode != RocketCameraMode::Cockpit {
-            if let (Some(streaming), Some(orientation)) = (
-                streaming.as_deref(),
-                ephemeris.orientation_for_catalog_body(&planet.domain_planet.name),
-            ) {
+            if let Some(streaming) = streaming.as_deref() {
                 // Enforce clearance on the final exterior pose. The corrected
                 // position is persisted below, so repeated frames cannot slowly
                 // sink the camera through terrain as it moves.
                 render_pose.translation = camera_above_streamed_surface(
                     render_pose.translation,
                     render_origin.origin,
-                    resolve_presentation_rotation(presentation.as_deref(), orientation),
+                    body_to_inertial.as_dquat(),
                     streaming
                         .generated
                         .iter()
@@ -465,6 +476,7 @@ pub fn update_rocket_camera(
         controller.smoothed_pose = Some(camera_reference_pose(
             rocket_pos_flight,
             rocket_rot,
+            body_to_inertial,
             render_pose,
             controller.target_mode,
         ));
@@ -511,39 +523,64 @@ fn camera_uses_rocket_body_frame(mode: RocketCameraMode) -> bool {
     matches!(mode, RocketCameraMode::Chase | RocketCameraMode::Cockpit)
 }
 
+/// Rotation used for the camera's stored **position** offset.
+///
+/// Every exterior camera follows the planet's rotation so its body-fixed view
+/// does not lag a 465 m/s surface target. Only vehicle-attached modes also use
+/// the vehicle attitude, because their offset is meant to turn with the stack.
+fn camera_translation_reference(
+    mode: RocketCameraMode,
+    rocket_rotation: Quat,
+    planet_rotation: Quat,
+) -> Quat {
+    if camera_uses_rocket_body_frame(mode) {
+        rocket_rotation
+    } else {
+        planet_rotation
+    }
+}
+
 /// Convert a render-frame camera pose into the frame owned by `mode`.
 fn camera_reference_pose(
     rocket_position: Vec3,
     rocket_rotation: Quat,
+    planet_rotation: Quat,
     camera_pose: Transform,
     mode: RocketCameraMode,
 ) -> Transform {
-    let reference_rotation = if camera_uses_rocket_body_frame(mode) {
+    let translation_reference =
+        camera_translation_reference(mode, rocket_rotation, planet_rotation);
+    // Orientation follows the vehicle for body-attached views but remains in
+    // the render frame for exterior views, so a landing attitude change cannot
+    // tilt the horizon.
+    let rotation_reference = if camera_uses_rocket_body_frame(mode) {
         rocket_rotation
     } else {
         Quat::IDENTITY
     };
-    let inverse_reference_rotation = reference_rotation.inverse();
     Transform::from_translation(
-        inverse_reference_rotation * (camera_pose.translation - rocket_position),
+        translation_reference.inverse() * (camera_pose.translation - rocket_position),
     )
-    .with_rotation(inverse_reference_rotation * camera_pose.rotation)
+    .with_rotation(rotation_reference.inverse() * camera_pose.rotation)
 }
 
 /// Reapply a stored mode-reference pose to the current flight frame.
 fn camera_pose_from_reference(
     rocket_position: Vec3,
     rocket_rotation: Quat,
+    planet_rotation: Quat,
     pose: Transform,
     mode: RocketCameraMode,
 ) -> Transform {
-    let reference_rotation = if camera_uses_rocket_body_frame(mode) {
+    let translation_reference =
+        camera_translation_reference(mode, rocket_rotation, planet_rotation);
+    let rotation_reference = if camera_uses_rocket_body_frame(mode) {
         rocket_rotation
     } else {
         Quat::IDENTITY
     };
-    Transform::from_translation(rocket_position + reference_rotation * pose.translation)
-        .with_rotation(reference_rotation * pose.rotation)
+    Transform::from_translation(rocket_position + translation_reference * pose.translation)
+        .with_rotation(rotation_reference * pose.rotation)
 }
 
 fn interpolate_camera_pose(from: Transform, to: Transform, amount: f32) -> Transform {
@@ -992,12 +1029,14 @@ mod tests {
         let reference = camera_reference_pose(
             rocket_position,
             rocket_rotation,
+            Quat::IDENTITY,
             Transform::from_translation(cleared),
             RocketCameraMode::Orbital,
         );
         let reapplied = camera_pose_from_reference(
             rocket_position,
             rocket_rotation,
+            Quat::IDENTITY,
             reference,
             RocketCameraMode::Orbital,
         );
@@ -1022,12 +1061,14 @@ mod tests {
         let before = camera_pose_from_reference(
             before_rocket,
             rocket_rotation,
+            Quat::IDENTITY,
             relative,
             RocketCameraMode::Free,
         );
         let after = camera_pose_from_reference(
             before_rocket - rebase_delta,
             rocket_rotation,
+            Quat::IDENTITY,
             relative,
             RocketCameraMode::Free,
         );
@@ -1044,17 +1085,59 @@ mod tests {
         let before = camera_pose_from_reference(
             rocket_position,
             Quat::IDENTITY,
+            Quat::IDENTITY,
             pose,
             RocketCameraMode::Free,
         );
         let after = camera_pose_from_reference(
             rocket_position,
             Quat::from_rotation_z(1.2),
+            Quat::IDENTITY,
             pose,
             RocketCameraMode::Free,
         );
 
         assert_eq!(after, before);
+    }
+
+    #[test]
+    fn free_camera_pose_follows_planet_rotation_but_not_vehicle_attitude() {
+        let pose = Transform::from_translation(Vec3::new(-220.0, 50.0, 0.0))
+            .with_rotation(Quat::from_rotation_x(-0.2));
+        let rocket_position = Vec3::ZERO;
+        let planet = Quat::from_rotation_z(0.8);
+        let other_planet = Quat::from_rotation_y(0.5);
+        let reference = camera_reference_pose(
+            rocket_position,
+            planet * Quat::from_rotation_x(0.4),
+            planet,
+            pose,
+            RocketCameraMode::Free,
+        );
+        let with_other_attitude = camera_pose_from_reference(
+            rocket_position,
+            planet * Quat::from_rotation_x(-0.7),
+            planet,
+            reference,
+            RocketCameraMode::Free,
+        );
+        let with_other_planet = camera_pose_from_reference(
+            rocket_position,
+            other_planet * Quat::from_rotation_x(0.4),
+            other_planet,
+            reference,
+            RocketCameraMode::Free,
+        );
+
+        assert!(
+            (with_other_attitude.translation - pose.translation).length() < 1e-3,
+            "the free camera offset must be body-fixed to the planet, not the stack"
+        );
+        assert!(
+            (with_other_planet.translation - other_planet * reference.translation).length() < 1e-3,
+            "the free camera must rotate with the planet instead of lagging it"
+        );
+        assert_eq!(with_other_attitude.rotation, pose.rotation);
     }
 
     #[test]
@@ -1064,12 +1147,14 @@ mod tests {
         let before = camera_pose_from_reference(
             rocket_position,
             Quat::IDENTITY,
+            Quat::IDENTITY,
             pose,
             RocketCameraMode::Chase,
         );
         let after = camera_pose_from_reference(
             rocket_position,
             Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            Quat::IDENTITY,
             pose,
             RocketCameraMode::Chase,
         );

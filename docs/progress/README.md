@@ -58,6 +58,15 @@ transparent plume/vapour effects no longer cast shadows, removing the remaining
 large-texel stepping and moving hard patches. See
 [`2026-12-07-wind-motion-paused.md`](2026-12-07-wind-motion-paused.md).
 
+**2026-12-07 camera inertial lag:** the whole scene drifting with no input came
+from exterior camera offsets being smoothed in the inertial frame while the
+planet rotates the target at ~465 m/s. Free/Surface/Orbital now store their
+position offset in the planet body frame (orientation stays render-frame), so
+smoothing has a stationary target; Chase/Cockpit still use the vehicle attitude.
+A regression test proves planet rotation moves the offset and touchdown
+attitude does not. See
+[`2026-12-07-camera-inertial-lag.md`](2026-12-07-camera-inertial-lag.md).
+
 **2026-12-06 player command authority:** the MVP change gained its pure
 command-ownership layer: direct, assisted and autopilot modes each resolve one
 owner per axis (throttle, pitch, yaw, roll, RCS X/Y/Z), non-owner proposals are
