@@ -77,20 +77,20 @@ pub(super) fn micro_noise(x: f64, y: f64, z: f64) -> f64 {
 /// far and near materials from drifting apart at the LOD where they swap.
 #[allow(clippy::too_many_arguments)]
 fn sample_patch_material(
-    source: &dyn TerrainSource,
     latitude_deg: f64,
     longitude_deg: f64,
     elevation_m: f64,
     moisture: f64,
     zone_lat: f64,
     slope_deg: f64,
+    river_strength: f64,
     land_cover: Option<&dyn LandCoverLookup>,
     soil: Option<&dyn SoilLookup>,
     fields: Option<&dyn SurfaceFieldsLookup>,
 ) -> ([f32; 3], f32) {
     let appearance = with_river_appearance(
         surface_appearance(elevation_m, moisture, zone_lat, slope_deg),
-        source.river_strength(latitude_deg, longitude_deg),
+        river_strength,
     );
     let profile = papua_tropical_profile(
         latitude_deg,
@@ -184,13 +184,13 @@ pub fn build_patch_surfaces(
                 .acos()
                 .to_degrees();
             let (material, roughness) = sample_patch_material(
-                source,
                 la,
                 lo,
                 elevation_m,
                 moisture,
                 zone,
                 source_slope_deg,
+                source.river_strength(la, lo),
                 land_cover,
                 soil,
                 fields,
@@ -501,14 +501,17 @@ pub fn build_patch_coarse_albedo(
             let height_m = source.overview_height_m(latitude_deg, longitude_deg);
             let elevation_m = height_m - source.sea_level_height_m(latitude_deg, longitude_deg);
             let slope_deg = source.overview_slope_deg(latitude_deg, longitude_deg);
+            // No hydrology term: the 32² map cannot resolve a ~200 m channel,
+            // and sampling river strength builds erosion tiles for every
+            // mid-distance patch. That work belongs to the close-range map.
             let (material, _) = sample_patch_material(
-                source,
                 latitude_deg,
                 longitude_deg,
                 elevation_m,
                 source.overview_moisture(latitude_deg, longitude_deg),
                 source.zone_lat(latitude_deg),
                 slope_deg,
+                0.0,
                 land_cover,
                 soil,
                 fields,
@@ -554,7 +557,41 @@ pub fn build_patch_coarse_albedo(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::services::terrain_source::ProceduralTerrainSource;
+    use crate::domain::services::terrain_source::{ElevationBounds, ProceduralTerrainSource};
+
+    /// A source that only implements the overview path. Full-detail and
+    /// hydrology sampling panic, so any regression that pushes the coarse tier
+    /// back onto the authoritative surface fails here instead of on the device.
+    #[derive(Debug)]
+    struct OverviewOnlySource;
+
+    impl TerrainSource for OverviewOnlySource {
+        fn height_m(&self, _: f64, _: f64) -> f64 {
+            panic!("the coarse tier must not sample the full height field");
+        }
+        fn elevation_bounds_m(&self) -> ElevationBounds {
+            ElevationBounds::new(0.0, 100.0)
+        }
+        fn overview_height_m(&self, _: f64, _: f64) -> f64 {
+            50.0
+        }
+        fn overview_moisture(&self, _: f64, _: f64) -> f64 {
+            0.5
+        }
+        fn overview_slope_deg(&self, _: f64, _: f64) -> f64 {
+            5.0
+        }
+        fn river_strength(&self, _: f64, _: f64) -> f64 {
+            panic!("the coarse tier must not build hydrology tiles");
+        }
+    }
+
+    #[test]
+    fn coarse_albedo_stays_on_the_overview_path() {
+        let patch = TerrainPatch::for_direction(DVec3::new(0.3, 0.4, 1.0).normalize(), 6);
+        let image = build_patch_coarse_albedo(&OverviewOnlySource, &patch, None, None, None);
+        assert_eq!(image.texture_descriptor.size.width, COARSE_ALBEDO_TEX_RES);
+    }
 
     #[test]
     fn coarse_albedo_is_bounded_and_ships_a_mip_chain() {

@@ -847,6 +847,11 @@ pub(crate) fn stream_terrain_patches(
         // near the surface and child selection is sparse.
         visible: TerrainPatch::roots().into_iter().collect(),
     };
+    // The traversal asks for the same patch budget repeatedly: once when a
+    // candidate splits and once for every balance-closure sibling. Cache the
+    // land test for this pass so each patch footprint is sampled at most once.
+    let land_cache: std::cell::RefCell<HashMap<TerrainPatch, bool>> =
+        std::cell::RefCell::new(HashMap::new());
     let mut selection = select_quadtree_leaves(
         &state,
         &errors,
@@ -858,11 +863,11 @@ pub(crate) fn stream_terrain_patches(
             max_requested_bytes: streaming.budget_bytes,
         },
         |patch| {
-            estimated_patch_bytes_for(
-                *patch,
-                config.patch_resolution_for(*patch),
-                planet_terrain.source.as_ref(),
-            )
+            let has_land = *land_cache
+                .borrow_mut()
+                .entry(*patch)
+                .or_insert_with(|| patch_has_land(*patch, planet_terrain.source.as_ref()));
+            estimated_patch_bytes_with_land(*patch, config.patch_resolution_for(*patch), has_land)
         },
     );
 
@@ -1638,18 +1643,33 @@ fn estimated_patch_bytes_for(
     resolution: u32,
     source: &dyn TerrainSource,
 ) -> u64 {
+    estimated_patch_bytes_with_land(patch, resolution, patch_has_land(patch, source))
+}
+
+/// Patch budget from an already-known land flag, so a selection pass can memoize
+/// the footprint test instead of repeating it per split candidate.
+fn estimated_patch_bytes_with_land(patch: TerrainPatch, resolution: u32, has_land: bool) -> u64 {
     let full = estimated_patch_bytes(patch, resolution);
-    if patch_has_land(patch, source) {
+    let vegetation = vegetation_reservation_bytes(patch.level);
+    if has_land || vegetation == 0 {
         full
     } else {
-        full - vegetation_reservation_bytes(patch.level)
+        full - vegetation
     }
 }
 
-/// Whether any part of a patch is land according to the authoritative source.
-/// A 5x5 footprint is deliberately dense enough that a small island is not
-/// silently denied its vegetation budget; the cost is a few dozen cheap
-/// height samples per reconciliation, not per frame.
+/// Whether any part of a patch is land according to the source's *overview*
+/// field. A 5x5 footprint is deliberately dense enough that a small island is
+/// not silently denied its vegetation budget.
+///
+/// This must stay on the overview path. The full `surface_class`/`height_m`
+/// sample runs erosion and hydrology tile construction, and the quadtree
+/// traversal evaluates this closure for every split candidate and its balance
+/// closure on the render thread. Sampling the full surface there built erosion
+/// tiles during LOD selection and collapsed the device frame rate right after
+/// the 07bdb5d build. Overview heights are side-effect free and are the correct
+/// scale for a budget classification; the vegetation build itself still decides
+/// placement from the authoritative surface.
 fn patch_has_land(patch: TerrainPatch, source: &dyn TerrainSource) -> bool {
     let (u0, v0, u1, v1) = patch.uv_bounds();
     for j in 0..5 {
@@ -1658,8 +1678,8 @@ fn patch_has_land(patch: TerrainPatch, source: &dyn TerrainSource) -> bool {
             let v = v0 + (v1 - v0) * j as f64 / 4.0;
             let direction = face_uv_to_direction(patch.face, u, v);
             let (latitude_deg, longitude_deg) = direction_to_lat_lon(direction);
-            if source.surface_class(latitude_deg, longitude_deg)
-                == crate::domain::services::terrain_source::SurfaceClass::Land
+            if source.overview_height_m(latitude_deg, longitude_deg)
+                > source.sea_level_height_m(latitude_deg, longitude_deg)
             {
                 return true;
             }
@@ -2716,6 +2736,35 @@ mod tests {
         fn elevation_bounds_m(&self) -> ElevationBounds {
             ElevationBounds::new(100.0, 100.0)
         }
+    }
+
+    /// Full-detail sampling panics. The budget land test must classify from the
+    /// overview field, because the quadtree traversal calls it for every split
+    /// candidate on the render thread; sampling the authoritative surface there
+    /// built erosion tiles during selection (07bdb5d device regression).
+    #[derive(Debug)]
+    struct OverviewSeaLevel;
+    impl TerrainSource for OverviewSeaLevel {
+        fn height_m(&self, _: f64, _: f64) -> f64 {
+            panic!("the budget land test must not sample the full height field");
+        }
+        fn elevation_bounds_m(&self) -> ElevationBounds {
+            ElevationBounds::new(-10.0, 10.0)
+        }
+        fn overview_height_m(&self, _: f64, _: f64) -> f64 {
+            -10.0
+        }
+    }
+
+    #[test]
+    fn budget_land_test_does_not_sample_the_full_surface() {
+        let patch = TerrainPatch::for_direction(DVec3::Z, VEGETATION_GROUND_COVER_MIN_PATCH_LEVEL);
+        let full = estimated_patch_bytes(patch, 33);
+        assert_eq!(
+            estimated_patch_bytes_for(patch, 33, &OverviewSeaLevel),
+            full - MAX_VEGETATION_MESH_BYTES,
+            "an all-ocean patch must not reserve vegetation, and the check must stay on the overview path"
+        );
     }
 
     #[test]

@@ -46,7 +46,7 @@ use crate::infrastructure::bevy_adapters::terrain::diagnostics::{
     TerrainDiagnosticMode, TerrainDiagnosticsPlugin,
 };
 use crate::infrastructure::bevy_adapters::terrain::imagery::{
-    add_mip_chain_once, apply_terrain_imagery, load_earth_imagery_package, stream_terrain_imagery,
+    apply_terrain_imagery, load_earth_imagery_package, stream_terrain_imagery,
     TerrainImageryConfig, TerrainImageryResource,
 };
 use crate::infrastructure::bevy_adapters::terrain::performance::TerrainPerformanceTelemetry;
@@ -74,6 +74,7 @@ use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialPlugin};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, TextureDimension, TextureFormat};
 use bevy::shader::ShaderRef;
+use bevy::tasks::{block_on, futures_lite::future, AsyncComputeTaskPool, Task};
 use bevy_mesh::{Indices, PrimitiveTopology};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -125,6 +126,17 @@ const WATER_MAX_VISIBLE_DEPTH_M: f64 = 60.0;
 /// deliberately spread across frames.
 #[derive(Resource, Default)]
 struct PendingTerrainPatchHides(HashSet<TerrainPatchRenderKey>);
+
+/// Global albedo mip chains being built on a worker thread. The sRGB box filter
+/// decodes and re-encodes every texel, which is a multi-second job for a
+/// 4096x2048 mobile albedo. Running it in `Update` froze the 07bdb5d device
+/// build for about three seconds at startup; the render thread now only clones
+/// the base level once and uploads the finished chain.
+#[derive(Resource, Default)]
+struct PendingGlobalAlbedoMips {
+    jobs: HashMap<bevy::asset::AssetId<Image>, Task<(Vec<u8>, u32)>>,
+    requested: HashSet<bevy::asset::AssetId<Image>>,
+}
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 pub(crate) struct TerrainSurfaceExtension {
@@ -954,6 +966,7 @@ impl Plugin for TerrainRenderPlugin {
             .init_resource::<PendingTerrainPatchUploads>()
             .init_resource::<TerrainPerformanceTelemetry>()
             .init_resource::<PendingTerrainPatchHides>()
+            .init_resource::<PendingGlobalAlbedoMips>()
             .init_resource::<TerrainPatchRenderIndex>()
             .insert_resource(TerrainImageryConfig::from_environment())
             .init_resource::<TerrainImageryResource>()
@@ -1043,18 +1056,66 @@ impl Plugin for TerrainRenderPlugin {
 /// Give the globe-wide albedo the same complete mip chain the runtime-created
 /// terrain maps already carry. The asset loader supplies one level, so a
 /// minified overview aliased into moiré and moving pixel noise at altitude and
-/// during camera motion. This is a one-time bounded CPU cost per loaded body;
-/// after the chain exists the system is a lookup.
+/// during camera motion.
+///
+/// The chain is built on the task pool, not here. A linear-light (sRGB) box
+/// filter is the correct filter for an albedo but costs a `powf` per channel
+/// per texel; the 4096x2048 mobile albedo therefore took about three seconds on
+/// the device render thread (07bdb5d). This system only submits the job, polls
+/// it, and uploads the finished chain.
 fn ensure_global_albedo_mips(
     render_assets: Res<TerrainRenderAssets>,
     imagery: Res<TerrainImageryResource>,
     mut images: ResMut<Assets<Image>>,
+    mut pending: ResMut<PendingGlobalAlbedoMips>,
 ) {
-    for handle in render_assets.global_albedo.values() {
-        let _ = add_mip_chain_once(&mut images, handle);
-    }
+    let mut handles: Vec<Handle<Image>> = render_assets.global_albedo.values().cloned().collect();
     if let Some(handle) = imagery.global_overview() {
-        let _ = add_mip_chain_once(&mut images, handle);
+        if !handles.iter().any(|existing| existing.id() == handle.id()) {
+            handles.push(handle.clone());
+        }
+    }
+    for handle in handles {
+        let id = handle.id();
+        if let Some(mut job) = pending.jobs.remove(&id) {
+            if let Some((data, levels)) = block_on(future::poll_once(&mut job)) {
+                if let Some(image) = images.get_mut(id) {
+                    image.data = Some(data);
+                    image.texture_descriptor.mip_level_count = levels;
+                }
+                pending.requested.remove(&id);
+            } else {
+                pending.jobs.insert(id, job);
+            }
+            continue;
+        }
+        if pending.requested.contains(&id) {
+            continue;
+        }
+        let Some(image) = images.get(id) else {
+            continue;
+        };
+        if image.texture_descriptor.mip_level_count != 1 || image.data.is_none() {
+            continue;
+        }
+        let width = image.texture_descriptor.size.width;
+        let height = image.texture_descriptor.size.height;
+        if width == 0 || height == 0 {
+            continue;
+        }
+        let Some(base) = image.data.as_ref() else {
+            continue;
+        };
+        let base = base.clone();
+        let filter = if image.texture_descriptor.format.is_srgb() {
+            MipFilter::SrgbColor
+        } else {
+            MipFilter::Color
+        };
+        pending.requested.insert(id);
+        let task = AsyncComputeTaskPool::get()
+            .spawn(async move { mip_chain_rgba8(width, height, &base, filter) });
+        pending.jobs.insert(id, task);
     }
 }
 

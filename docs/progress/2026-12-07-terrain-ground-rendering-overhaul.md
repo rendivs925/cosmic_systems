@@ -149,3 +149,37 @@ prelaunch LOD-12 assertion. No new failure was introduced.
   The water-aware accounting is a prerequisite, not a complete fix.
 - Erosion and hydrology are baked lazily unless persisted `.ero` tiles exist;
   none ship here.
+
+## Device regression at 07bdb5d and its fix
+
+The first device run of `07bdb5d` (`cosmic_startup.log`) showed two new costs:
+
+```text
+perf: fps=4.2 low_fps=0.3 avg_ms=238.10 p95_ms=3003.75 ...
+clouds: scale=0.70 fps=2.5
+entry: android_main (version 0.3.42, git 07bdb5d)
+```
+
+The 3-second p95 was the globe-albedo mip chain being generated inside
+`Update`. The sRGB box filter decodes and re-encodes every channel with
+`powf`; a 4096x2048 mobile albedo is about 11 million texels, so the render
+thread blocked for ~3 s. It is now built on the async compute task pool: the
+frame clones the base level once, polls the job, and uploads the finished
+chain. Nothing blocks on it.
+
+The sustained drop to 2.5 fps happened as LOD 5-10 patches began streaming.
+Two new runtime paths were sampling the full authoritative surface on the
+render thread:
+
+- `patch_has_land` called `surface_class`, whose default samples `height_m`
+  and therefore builds erosion/hydrology tiles. The quadtree traversal invokes
+  that closure for every split candidate and every balance sibling, so LOD
+  selection itself started generating erosion tiles. The test is now a 5x5
+  overview-height comparison (side-effect free) and is memoized per
+  reconciliation.
+- The 32^2 coarse albedo sampled `river_strength` per texel, which likewise
+  builds erosion tiles. A 32^2 map cannot resolve a ~200 m channel, so the
+  coarse tier now passes zero hydrology; the close-range map keeps it.
+
+The mip job is still one-time CPU work, but it no longer belongs to a frame.
+The land test and coarse map no longer touch hydrology on the render thread.
