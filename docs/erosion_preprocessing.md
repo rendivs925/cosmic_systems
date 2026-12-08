@@ -85,18 +85,88 @@ syncing thousands of tiles would dominate bake time.
 - **Cache misses still do synchronous I/O** in the height-query path: a miss
   reads the tile file (or simulates the tile) inline. Moving loading and
   generation fully off the physics path is not yet done.
-- **The whole planet is sampled for coarse LODs.** Persistence removes repeated
-  simulation, but the runtime still touches thousands of tiles per run because
-  coarse patches sample the whole globe.
+- **Coarse LODs no longer sample erosion.** Rendered cover at LOD 9 and below
+  uses the preprocessed base, so persistence is only needed near the camera.
+  The remaining whole-planet cost is per-patch base height sampling.
 - **Quality presets do not create real-world detail.** Higher resolution only
   refines the synthetic erosion of the measured base. Landing-scale realism
   requires measured high-resolution data, not a denser erosion grid.
 - **Old signature directories are never deleted.** Changing quality or DEM
   creates a new namespace; the previous one remains until removed manually.
 
+## Shipped launch-region pack
+
+The build ships preprocessed tiles for every site that carries a presented
+launch facility, so the near field at those sites never simulates erosion:
+
+```
+assets/large_files/terrain/erosion/<signature>/
+```
+
+Current pack: `standard` quality, eight distinct regions (KSC and LC-39A share
+one), 3° padding around each site, **124 tiles / 8.3 MiB**. Android stages the
+tree with the other shipped assets, and `build.rs` enumerates it recursively.
+
+The runtime opens the writable cache first and attaches the shipped pack as a
+read-only fallback. A tile found there is validated exactly like a cache tile
+(signature, key, bounds, checksum, base probe). A miss is still simulated on the
+worker; it is never written into the shipped pack. If the process has no
+writable cache directory (an Android process without `HOME`), the store opens
+the pack read-only and keeps runtime misses in memory for that session.
+
+Rebake after changing the DEM, erosion configuration, or site list:
+
+```sh
+for region in \
+  "25.8 31.8 -83.6 -77.6" \
+  "22.99 29.00 -100.16 -94.16" \
+  "31.74 37.74 -123.57 -117.57" \
+  "34.94 40.94 -78.47 -72.47" \
+  "2.24 8.24 -55.77 -49.77" \
+  "42.97 48.97 60.31 66.31" \
+  "-42.26 -36.26 174.86 180.0" \
+  "-11.0 -5.0 136.5 142.5"
+do
+  set -- $region
+  cargo run --release --features dem --bin erosion_bake -- \
+    --cache assets/large_files/terrain/erosion --quality standard \
+    --region "$1" "$2" "$3" "$4"
+done
+```
+
+The tool takes the same DEM the runtime selects
+(`resolved_earth_dem()`), so the shipped signature matches the default runtime
+configuration. `catalog::tests::shipped_erosion_prebake_matches_the_runtime_signature`
+fails if the pack and runtime signature drift apart.
+
+## Coarse LODs consume the preprocessed base
+
+Erosion is a tile-scale field: at `standard`, one sample is about 3.4 km. A
+patch at LOD 9 or coarser spans many tiles and cannot represent them. Rendering
+therefore uses the preprocessed measured base for patches at LOD 9 and below,
+blends the eroded field in at LOD 10, and uses it fully from LOD 11. Collision,
+radar altitude, and physics keep sampling `height_m` (the full eroded surface)
+at every level through the `mesh_height_m` presentation contract.
+
+The same policy covers the other coarse presentation paths:
+
+- `prepare_mesh_sample` warms the erosion tile only when the mesh will sample
+  it; whole-planet cover no longer builds one tile per patch.
+- `mesh_lake_depth_m` returns zero below the full-detail LOD; a lake smaller
+  than the patch cannot be seen, and querying it would rebuild the raster.
+- Coarse surface maps already use overview height/moisture/slope and zero river
+  strength (see the material overhaul), and the coarse albedo does the same.
+
+Vegetation at LOD 8–10 still reads the authoritative gate signals so the
+accepted tree set nests across LODs; at the shipped launch sites those reads hit
+the prebaked pack. Elsewhere they are the remaining bounded runtime tile use.
+
 ## Not yet done
 
-- Async tile loading / generation so physics queries never block on disk.
-- Serving a preprocessed global overview to coarse LODs instead of sampling
-  full-resolution erosion planet-wide.
-- Measured high-resolution terrain for launch and landing regions.
+- Async tile loading / generation so a cache miss never blocks a worker; misses
+  are currently simulated inline on the terrain worker.
+- Prebaked patch surface maps (albedo, normal, layer weights, occlusion) for the
+  launch views. The data is deterministic and cacheable, but a nine-site pack is
+  on the order of 100+ MiB, so it needs a measured size/quality decision first.
+- Serving a preprocessed global overview to coarse LODs is now done through the
+  base-height policy above rather than through a separate global raster.

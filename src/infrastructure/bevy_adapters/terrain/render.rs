@@ -1981,6 +1981,7 @@ fn spawn_patch_mesh_system(
             &render_origin.origin,
             body_to_inertial,
             planet.domain_planet.has_ocean,
+            patch.level,
             planet_terrain.map(|terrain| terrain.source.as_ref()),
             &mut meshes,
         );
@@ -2798,6 +2799,7 @@ fn water_mesh_for_patch(
     render_origin: &DVec3,
     body_to_inertial: DQuat,
     has_ocean: bool,
+    patch_level: u32,
     source: Option<&dyn TerrainSource>,
     meshes: &mut Assets<Mesh>,
 ) -> Option<Handle<Mesh>> {
@@ -2850,8 +2852,15 @@ fn water_mesh_for_patch(
         } else {
             0.0
         };
+        // Lake depth comes from the erosion raster. Coarse patches are below
+        // the level where a lake is representable, so the source returns zero
+        // and no raster is built for whole-planet cover.
         let lake_depth = source
-            .map(|source| source.lake_depth_m(latitude_deg, longitude_deg).max(0.0))
+            .map(|source| {
+                source
+                    .mesh_lake_depth_m(latitude_deg, longitude_deg, patch_level)
+                    .max(0.0)
+            })
             .unwrap_or(0.0);
         let depth = ocean_depth.max(lake_depth);
         // Ocean water is a sea-level sphere cap, not a lid that hugs the bed.
@@ -5198,6 +5207,7 @@ mod tests {
                 &origin,
                 DQuat::IDENTITY,
                 true,
+                12,
                 Some(&source),
                 &mut meshes,
             );
@@ -5253,6 +5263,7 @@ mod tests {
                 &origin,
                 DQuat::IDENTITY,
                 true,
+                12,
                 None,
                 &mut meshes,
             )
@@ -5325,6 +5336,7 @@ mod tests {
             &origin,
             DQuat::IDENTITY,
             true,
+            12,
             Some(&Shore),
             &mut meshes,
         )

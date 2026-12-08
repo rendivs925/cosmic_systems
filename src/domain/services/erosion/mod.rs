@@ -417,19 +417,27 @@ mod tests {
     }
 
     #[test]
-    fn mesh_height_samples_the_eroded_field_at_every_level() {
+    fn mesh_height_fades_erosion_only_for_coarse_lods() {
         let source = ErodedTerrainSource::new(Arc::new(base()), cfg());
         let latitude_deg = 28.5;
         let longitude_deg = -80.6;
 
         let eroded = source.height_m(latitude_deg, longitude_deg);
-        for level in [3, 7, 12] {
+        let base_m = base().height_m(latitude_deg, longitude_deg);
+        for level in [3, 7, 9] {
             assert_eq!(
                 source.mesh_height_m(latitude_deg, longitude_deg, level),
-                eroded,
-                "mesh geometry must sample the same eroded field at L{level}"
+                base_m,
+                "coarse L{level} renders the preprocessed base"
             );
         }
+        assert_eq!(
+            source.mesh_height_m(latitude_deg, longitude_deg, 12),
+            eroded,
+            "fine L12 renders the eroded field"
+        );
+        // Render LOD never changes collision or physics.
+        assert_eq!(source.height_m(latitude_deg, longitude_deg), eroded);
         assert!(source.resident_tile_count() > 0);
     }
 
@@ -727,6 +735,91 @@ mod tests {
             .collect();
         assert!(heights.windows(2).all(|pair| pair[0] == pair[1]));
         assert_eq!(base.height_samples.load(Ordering::Relaxed), 16 * 16);
+    }
+
+    #[test]
+    fn coarse_mesh_preparation_does_not_build_a_tile() {
+        let base = Arc::new(CountingTerrain::default());
+        let source = ErodedTerrainSource::new(
+            base.clone(),
+            ErosionConfig {
+                resolution: 16,
+                droplets: 0,
+                thermal_iterations: 0,
+                ..cfg()
+            },
+        );
+
+        source.prepare_mesh_sample(11.0, 21.0, 4);
+        assert_eq!(
+            base.height_samples.load(Ordering::Relaxed),
+            0,
+            "coarse mesh preparation must not simulate a tile"
+        );
+        source.prepare_mesh_sample(11.0, 21.0, 14);
+        assert_eq!(
+            base.height_samples.load(Ordering::Relaxed),
+            16 * 16,
+            "near-field preparation still warms the erosion tile"
+        );
+    }
+
+    #[test]
+    fn coarse_patches_do_not_query_lake_depth() {
+        let source = ErodedTerrainSource::new(Arc::new(base()), cfg());
+        let mut tile = source.bake_tile_containing(11.0, 21.0);
+        for value in tile.water_surface.iter_mut() {
+            *value += 30.0;
+        }
+        source
+            .install_baked_tile(tile)
+            .expect("a raised water surface is still valid");
+
+        assert!(
+            source.mesh_lake_depth_m(11.0, 21.0, 14) > 0.0,
+            "near-field water keeps its lake depth"
+        );
+        assert_eq!(
+            source.mesh_lake_depth_m(11.0, 21.0, 4),
+            0.0,
+            "coarse water must not rebuild the lake raster it cannot show"
+        );
+    }
+
+    #[test]
+    fn coarse_mesh_uses_the_preprocessed_base_not_an_erosion_tile() {
+        let base = Arc::new(CountingTerrain::default());
+        let source = ErodedTerrainSource::new(
+            base.clone(),
+            ErosionConfig {
+                resolution: 16,
+                droplets: 0,
+                thermal_iterations: 0,
+                ..cfg()
+            },
+        );
+
+        assert_eq!(source.mesh_height_m(11.0, 21.0, 4), 0.0);
+        assert!(
+            base.height_samples.load(Ordering::Relaxed) < 8,
+            "coarse cover must sample the base, not simulate a 16x16 erosion tile"
+        );
+    }
+
+    #[test]
+    fn fine_mesh_still_uses_the_eroded_surface() {
+        let source = ErodedTerrainSource::new(Arc::new(base()), cfg());
+        assert_eq!(
+            source.mesh_height_m(11.0, 21.0, 14),
+            source.height_m(11.0, 21.0),
+            "near-field rendering must keep the authoritative eroded surface"
+        );
+        // The handoff between the base and the eroded field is monotone and
+        // bounded, so refining cannot overshoot either endpoint.
+        let coarse = source.mesh_height_m(11.0, 21.0, 9);
+        let fine = source.mesh_height_m(11.0, 21.0, 14);
+        let mid = source.mesh_height_m(11.0, 21.0, 10);
+        assert!(mid >= coarse.min(fine) - 1e-9 && mid <= coarse.max(fine) + 1e-9);
     }
 
     #[test]

@@ -19,8 +19,9 @@ use cosmic_systems_wasm::domain::services::dem_terrain_source::DemTerrainSource;
 use cosmic_systems_wasm::domain::services::erosion::{
     tile_bytes, BaseProbe, ErodedTerrainSource, ErosionConfig, ErosionTileStore,
 };
+use cosmic_systems_wasm::domain::services::global_raster::GlobalRasterSpec;
 use cosmic_systems_wasm::domain::services::terrain_source::{
-    earth_erosion_config, earth_erosion_namespace, TerrainSource, DEFAULT_EARTH_DEM_PATH,
+    earth_erosion_config, earth_erosion_namespace, resolved_earth_dem, TerrainSource,
     DEFAULT_EROSION_CACHE_MAX_BYTES,
 };
 use std::env;
@@ -149,9 +150,20 @@ fn validate_region(region: (f64, f64, f64, f64)) -> Result<(), String> {
 fn main() {
     let args = parse_args();
 
+    // Bake from exactly the base the runtime selects. This checkout ships the
+    // verified ETOPO1 fallback, while the preferred ETOPO2022 package is
+    // optional; pinning the preferred path made the tool unusable here.
+    let selection = resolved_earth_dem();
+    let measured = match selection.geoid.as_deref() {
+        Some(geoid) => DemTerrainSource::from_path_with_geoid(
+            &selection.path,
+            geoid,
+            GlobalRasterSpec::egm2008_geoid_0p5deg(),
+        ),
+        None => DemTerrainSource::from_path(&selection.path),
+    };
     let base: Arc<dyn TerrainSource> = Arc::new(
-        DemTerrainSource::from_path(DEFAULT_EARTH_DEM_PATH)
-            .unwrap_or_else(|error| panic!("Earth measured DEM is unavailable: {error}")),
+        measured.unwrap_or_else(|error| panic!("Earth measured DEM is unavailable: {error}")),
     );
 
     // The CLI flag overrides the environment quality; the seed must match the

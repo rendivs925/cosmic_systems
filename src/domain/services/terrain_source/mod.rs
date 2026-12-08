@@ -195,6 +195,14 @@ pub trait TerrainSource: Send + Sync + Debug {
     /// without causing I/O or a terrain bake.
     fn prepare_sample(&self, _latitude_deg: f64, _longitude_deg: f64) {}
 
+    /// Prepare the data a rendered mesh at `patch_level` will actually read.
+    /// Defaults to the full authoritative preparation. A source whose expensive
+    /// detail is faded out at coarse LODs can skip it there, so whole-planet
+    /// cover does not build data the mesh cannot show.
+    fn prepare_mesh_sample(&self, latitude_deg: f64, longitude_deg: f64, _patch_level: u32) {
+        self.prepare_sample(latitude_deg, longitude_deg);
+    }
+
     /// Coarse, non-authoritative height for whole-body presentation such as the
     /// rocket overview map. Sources with expensive local detail should expose a
     /// cheap base value here; physics, collision, and terrain meshes must keep
@@ -230,6 +238,14 @@ pub trait TerrainSource: Send + Sync + Debug {
     /// to zero. It is never read by collision, altitude, or physics.
     fn lake_depth_m(&self, _latitude_deg: f64, _longitude_deg: f64) -> f64 {
         0.0
+    }
+
+    /// Inland water depth a rendered patch at `patch_level` should carry.
+    /// Defaults to the authoritative lake depth. A source whose lake field is
+    /// derived from expensive detail may return zero below the level where a
+    /// lake is representable, instead of rebuilding that field for coarse cover.
+    fn mesh_lake_depth_m(&self, latitude_deg: f64, longitude_deg: f64, _patch_level: u32) -> f64 {
+        self.lake_depth_m(latitude_deg, longitude_deg)
     }
 
     /// Normalized vegetation cover in `[0, 1]` used to place scatter. This is

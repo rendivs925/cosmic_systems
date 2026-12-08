@@ -67,6 +67,13 @@ A regression test proves planet rotation moves the offset and touchdown
 attitude does not. See
 [`2026-12-07-camera-inertial-lag.md`](2026-12-07-camera-inertial-lag.md).
 
+**2026-12-08 terrain preprocessing:** erosion/hydrology tiles for all eight
+launch regions now ship as a read-only pack, and rendered cover at LOD 9 and
+below uses the preprocessed measured base instead of simulating the eroded
+raster. Mesh preparation and lake depth follow the same policy, so whole-planet
+cover no longer constructs erosion tiles. See
+[`2026-12-08-terrain-preprocessing.md`](2026-12-08-terrain-preprocessing.md).
+
 **2026-12-07 terrain ground and shoreline overhaul:** the ocean cap now clips
 mixed triangles at the waterline instead of painting whole coarse water wedges
 across land; humid lowlands no longer become a planet-wide sand band; a bounded

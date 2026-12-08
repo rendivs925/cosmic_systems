@@ -252,19 +252,41 @@ pub fn erosion_store(cfg: &ErosionConfig, namespace: &str) -> Option<Arc<Erosion
     if cfg!(test) {
         return None;
     }
-    let root = match env::var("COSMIC_SYSTEMS_EROSION_CACHE") {
-        Ok(value) if value.trim().eq_ignore_ascii_case("off") => return None,
-        Ok(value) if !value.trim().is_empty() => PathBuf::from(value.trim()),
-        _ => default_erosion_cache_root()?,
-    };
     let signature = cfg.bake_signature(namespace);
-    match ErosionTileStore::open_with_budget(root, signature, erosion_cache_max_bytes()) {
-        Ok(store) => Some(Arc::new(store)),
-        Err(error) => {
-            eprintln!("erosion cache unavailable, continuing without preprocessed tiles: {error}");
-            None
-        }
+    let budget = erosion_cache_max_bytes();
+    let shipped = shipped_erosion_prebake_root();
+    let writable = match env::var("COSMIC_SYSTEMS_EROSION_CACHE") {
+        Ok(value) if value.trim().eq_ignore_ascii_case("off") => None,
+        Ok(value) if !value.trim().is_empty() => Some(PathBuf::from(value.trim())),
+        _ => default_erosion_cache_root(),
+    };
+    let mut store = match writable {
+        Some(root) => match ErosionTileStore::open_with_budget(root, signature, budget) {
+            Ok(store) => store,
+            Err(error) => {
+                eprintln!("erosion cache unavailable, falling back to shipped tiles only: {error}");
+                ErosionTileStore::open_read_only(shipped.clone()?, signature).ok()?
+            }
+        },
+        // No writable cache (for example an Android process without HOME). A
+        // shipped prebake still removes the near-field simulation cost; a miss
+        // is simulated in memory for this run.
+        None => ErosionTileStore::open_read_only(shipped.clone()?, signature).ok()?,
+    };
+    if let Some(root) = shipped {
+        store.attach_read_only_fallback(root);
     }
+    Some(Arc::new(store))
+}
+
+/// Shipped, read-only preprocessed erosion pack. The bake tool writes directly
+/// into `assets/large_files/terrain/erosion/`; Android stages that tree with the
+/// other shipped assets, so the same lookup works on desktop and device.
+#[cfg(feature = "dem")]
+fn shipped_erosion_prebake_root() -> Option<PathBuf> {
+    let root =
+        crate::domain::services::shipped_paths::resolve("assets/large_files/terrain/erosion");
+    root.is_dir().then_some(root)
 }
 
 /// The configured disk ceiling for the erosion tile cache.
@@ -796,6 +818,15 @@ impl TerrainSource for EarthTerrainSource {
     fn vegetation_density(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
         self.source.vegetation_density(latitude_deg, longitude_deg)
     }
+    fn prepare_mesh_sample(&self, latitude_deg: f64, longitude_deg: f64, patch_level: u32) {
+        self.source
+            .prepare_mesh_sample(latitude_deg, longitude_deg, patch_level);
+    }
+
+    fn mesh_lake_depth_m(&self, latitude_deg: f64, longitude_deg: f64, patch_level: u32) -> f64 {
+        self.source
+            .mesh_lake_depth_m(latitude_deg, longitude_deg, patch_level)
+    }
 
     fn height_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
         self.source.height_m(latitude_deg, longitude_deg)
@@ -855,6 +886,28 @@ impl TerrainSource for EarthTerrainSource {
 mod tests {
     use super::*;
     use crate::domain::services::reference_frames::terrain_lat_lon_to_body_fixed;
+
+    /// The shipped pack is only useful if its bake signature matches the
+    /// default runtime configuration. A quality or DEM change must fail here
+    /// instead of silently falling back to runtime simulation on device.
+    #[test]
+    fn shipped_erosion_prebake_matches_the_runtime_signature() {
+        // Provisioned with the other large terrain data; a checkout without it
+        // is a missing dataset, not a code failure.
+        let Some(root) = shipped_erosion_prebake_root() else {
+            eprintln!("shipped erosion prebake absent; skipping signature check");
+            return;
+        };
+        let mut config = ErosionConfig::from_quality_name("standard");
+        config.seed = EARTH_EROSION_SEED;
+        let signature = config.bake_signature(&earth_erosion_namespace());
+        let store = ErosionTileStore::open_read_only(&root, signature)
+            .expect("shipped pack must match the default runtime signature");
+        let tiles = std::fs::read_dir(store.root())
+            .expect("signature directory")
+            .count();
+        assert!(tiles > 0, "the shipped signature directory is empty");
+    }
 
     /// Load the global albedo overview as the authoritative equirectangular
     /// sampler, so the transect uses the same pixel-centre wrap/clamp rules as

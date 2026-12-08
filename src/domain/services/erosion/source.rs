@@ -57,6 +57,31 @@ pub(super) fn sample(raster: &HeightRaster, lat: f64, lon: f64) -> (f64, f64) {
     sample_channel(raster, &raster.data, lat, lon)
 }
 
+/// Lowest rendered LOD that uses the eroded field. A `standard` erosion tile
+/// samples about every 3.4 km, so a patch at this level already spans several
+/// tiles and cannot resolve them; the preprocessed base is the honest surface
+/// there. Collision keeps the full eroded `height_m` at every level.
+const EROSION_MESH_FADE_FIRST_LEVEL: u32 = 9;
+/// LOD at which the eroded field is fully present. Between the first level and
+/// this one the rendered mesh blends to the base, so refining into the near
+/// field never pops.
+const EROSION_MESH_FADE_FULL_LEVEL: u32 = 11;
+
+/// How much eroded relief a rendered patch at `patch_level` should carry.
+/// Coarse cover uses the preprocessed base alone; this is what stops a planet-
+/// wide LOD traversal from simulating thousands of erosion tiles.
+fn erosion_mesh_weight(patch_level: u32) -> f64 {
+    if patch_level >= EROSION_MESH_FADE_FULL_LEVEL {
+        1.0
+    } else if patch_level <= EROSION_MESH_FADE_FIRST_LEVEL {
+        0.0
+    } else {
+        let t = (patch_level - EROSION_MESH_FADE_FIRST_LEVEL) as f64
+            / (EROSION_MESH_FADE_FULL_LEVEL - EROSION_MESH_FADE_FIRST_LEVEL) as f64;
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
 /// Return how much of an erosion raster contributes at an edge-factor value.
 /// `sample` reports 0 at tile center and 1 at the boundary. The configured
 /// feather is measured as a fraction of the full tile width, so the simulated
@@ -482,13 +507,35 @@ impl TerrainSource for ErodedTerrainSource {
         self.base.patch_geometric_error(patch)
     }
 
-    fn mesh_height_m(&self, latitude_deg: f64, longitude_deg: f64, _patch_level: u32) -> f64 {
-        // The eroded field is baked per geographic tile, not per patch level, so
-        // it is LOD-independent by construction. Sampling the same field for mesh
-        // geometry and collision keeps rendered and physical surfaces consistent,
-        // while the tile edge feather keeps adjacent independently-eroded tiles
-        // continuous.
-        self.height_m(latitude_deg, longitude_deg)
+    fn mesh_height_m(&self, latitude_deg: f64, longitude_deg: f64, patch_level: u32) -> f64 {
+        let (latitude_deg, longitude_deg) = canonical_lat_lon(latitude_deg, longitude_deg);
+        // A resident measured payload outranks the erosion field at every LOD,
+        // exactly as in `height_m`. Returning it directly also avoids building a
+        // tile only to discard the result.
+        if let Some(measured) = self
+            .base
+            .resident_measured_height_m(latitude_deg, longitude_deg)
+        {
+            return measured;
+        }
+        let base_m = self
+            .bake_base
+            .mesh_height_m(latitude_deg, longitude_deg, patch_level);
+        let weight = erosion_mesh_weight(patch_level);
+        if weight <= 0.0 {
+            // Coarse planetary cover consumes the preprocessed base only. The
+            // erosion raster cannot be represented at this patch size, and
+            // sampling it would simulate a tile for every face-sized node.
+            return base_m;
+        }
+        let eroded = self.height_m(latitude_deg, longitude_deg);
+        if weight >= 1.0 {
+            eroded
+        } else {
+            // Smooth handoff into the near field. Mesh-only: collision keeps the
+            // full eroded surface through `height_m`.
+            base_m + (eroded - base_m) * weight
+        }
     }
 
     fn surface_class(&self, latitude_deg: f64, longitude_deg: f64) -> SurfaceClass {
@@ -507,6 +554,27 @@ impl TerrainSource for ErodedTerrainSource {
         let (latitude_deg, longitude_deg) = canonical_lat_lon(latitude_deg, longitude_deg);
         self.base.prepare_sample(latitude_deg, longitude_deg);
         self.get_tile(latitude_deg, longitude_deg);
+    }
+
+    fn prepare_mesh_sample(&self, latitude_deg: f64, longitude_deg: f64, patch_level: u32) {
+        let (latitude_deg, longitude_deg) = canonical_lat_lon(latitude_deg, longitude_deg);
+        // The base preparation can warm streamed measured payloads; keep it.
+        // The erosion tile is only built when the mesh will sample it.
+        self.base.prepare_sample(latitude_deg, longitude_deg);
+        if erosion_mesh_weight(patch_level) > 0.0 {
+            self.get_tile(latitude_deg, longitude_deg);
+        }
+    }
+
+    fn mesh_lake_depth_m(&self, latitude_deg: f64, longitude_deg: f64, patch_level: u32) -> f64 {
+        // Lake depth is derived from the erosion raster. Below the full-detail
+        // level a lake is smaller than the patch can represent, so querying it
+        // would rebuild the raster only to hide the result.
+        if patch_level >= EROSION_MESH_FADE_FULL_LEVEL {
+            self.lake_depth_m(latitude_deg, longitude_deg)
+        } else {
+            0.0
+        }
     }
 
     fn moisture(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {

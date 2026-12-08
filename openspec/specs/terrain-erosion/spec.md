@@ -97,6 +97,48 @@ The system SHALL feather eroded height, moisture, and river strength back toward
 - **WHEN** two coordinates represent the same geographic point (across the longitude wrap or reflected over a pole)
 - **THEN** they resolve to the same tile and return identical height, moisture, and river strength
 
+### Requirement: Shipped preprocessed tiles serve the launch regions
+
+The system SHALL ship deterministic, preprocessed erosion tiles for every site
+that carries a presented launch facility, and SHALL serve them read-only when
+the writable cache does not contain the tile. A shipped tile SHALL pass the same
+signature, key, bounds, checksum, and base-probe validation as a cache tile. A
+runtime miss SHALL NOT be written into the shipped pack.
+
+#### Scenario: Near-field site tile is preprocessed
+
+- **WHEN** a rendered patch at a launch site samples an erosion channel
+- **THEN** the tile is loaded from the shipped pack instead of being simulated
+
+#### Scenario: Pack and runtime signatures agree
+
+- **WHEN** the default runtime erosion configuration is used
+- **THEN** the shipped pack's bake signature matches it, and a drift fails the
+  signature test rather than silently rebuilding tiles on device
+
+### Requirement: Coarse rendered LODs use the preprocessed base
+
+Rendered meshes at LOD 9 and coarser SHALL use the preprocessed measured base
+height and SHALL NOT construct an erosion raster. LOD 10 SHALL blend into the
+eroded field and LOD 11 and finer SHALL use it fully. Collision, radar altitude,
+and physics SHALL continue to sample the full eroded `height_m` at every LOD.
+Mesh preparation and lake depth SHALL follow the same policy.
+
+#### Scenario: Whole-planet cover does not simulate tiles
+
+- **WHEN** coarse planetary patches are generated for viewing
+- **THEN** no erosion tile is simulated for them and the mesh uses the base field
+
+#### Scenario: Near-field rendering keeps erosion
+
+- **WHEN** a patch at LOD 11 or finer is generated
+- **THEN** its mesh, surface maps, and lakes use the authoritative eroded field
+
+#### Scenario: Collision is unchanged
+
+- **WHEN** a collision or altitude query is made at a coarse-rendered location
+- **THEN** it still returns the full eroded surface value
+
 ### Requirement: Erosion caching is bounded and optional
 
 The system SHALL bound resident eroded tiles and evict least-recently-used tiles, and it SHALL support using an offline-baked elevation/hydrology payload in place of runtime baking without changing the sampled field.

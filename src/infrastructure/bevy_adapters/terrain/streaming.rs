@@ -476,7 +476,7 @@ impl TerrainPatchBakeRequest {
         let task = task_pool.spawn(async move {
             let generation_started = Instant::now();
             let (lat, lon) = direction_to_lat_lon(patch.center_direction());
-            self.source.prepare_sample(lat, lon);
+            self.source.prepare_mesh_sample(lat, lon, patch.level);
             let geometry = build_streamed_patch_geometry(
                 &patch,
                 self.source.as_ref(),

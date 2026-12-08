@@ -108,6 +108,13 @@ pub struct ErosionTileStore {
     /// Best-effort persistence failure count, so an offline caller can report
     /// tiles that could not be written instead of assuming success.
     write_failures: AtomicU64,
+    /// Optional shipped preprocessed pack searched when a tile is not in the
+    /// writable cache. Holds the *base* directory; the signature directory is
+    /// joined on lookup so one pack can carry several bake identities. Never
+    /// written, created, or pruned.
+    read_only_root: Option<PathBuf>,
+    /// True when this store opened a shipped pack and has no writable cache.
+    read_only: bool,
 }
 
 impl ErosionTileStore {
@@ -150,6 +157,47 @@ impl ErosionTileStore {
             budget_bytes,
             resident_bytes: AtomicU64::new(0),
             write_failures: AtomicU64::new(0),
+            read_only_root: None,
+            read_only: false,
+        })
+    }
+
+    /// Open a shipped, immutable preprocessed pack for one bake identity. No
+    /// directory is created and no tile is ever written; a miss falls through
+    /// to the caller's runtime simulation.
+    pub fn open_read_only(root: impl Into<PathBuf>, signature: u64) -> io::Result<Self> {
+        let base = root.into();
+        let root = base.join(format!("{signature:016x}"));
+        if !root.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no preprocessed erosion pack at {}", root.display()),
+            ));
+        }
+        Ok(Self {
+            root,
+            signature,
+            temp_counter: AtomicU64::new(0),
+            budget_bytes: None,
+            resident_bytes: AtomicU64::new(0),
+            write_failures: AtomicU64::new(0),
+            read_only_root: None,
+            read_only: true,
+        })
+    }
+
+    /// Attach a shipped preprocessed pack as a read-only fallback. The writable
+    /// cache remains the only write target, so baking on device still works
+    /// when the shipped pack does not cover a tile.
+    pub fn attach_read_only_fallback(&mut self, root: impl Into<PathBuf>) {
+        self.read_only_root = Some(root.into());
+    }
+
+    /// Path of a shipped fallback tile, when a pack is attached.
+    fn fallback_path_for(&self, tx: i64, ty: i64) -> Option<PathBuf> {
+        self.read_only_root.as_ref().map(|root| {
+            root.join(format!("{:016x}", self.signature))
+                .join(format!("{tx}_{ty}.{TILE_EXTENSION}"))
         })
     }
 
@@ -170,6 +218,9 @@ impl ErosionTileStore {
     /// Whether a tile file exists (without validating its contents).
     pub fn contains(&self, tx: i64, ty: i64) -> bool {
         self.path_for(tx, ty).is_file()
+            || self
+                .fallback_path_for(tx, ty)
+                .is_some_and(|path| path.is_file())
     }
 
     /// Load and validate a baked tile. Returns `None` (a miss) for a missing
@@ -184,7 +235,13 @@ impl ErosionTileStore {
         resolution: u32,
         tile_deg: f64,
     ) -> Option<(HeightRaster, BaseProbe)> {
-        let path = self.path_for(tx, ty);
+        let primary = self.path_for(tx, ty);
+        let path = if primary.is_file() {
+            primary
+        } else {
+            self.fallback_path_for(tx, ty)
+                .filter(|path| path.is_file())?
+        };
         // Reject a file whose size cannot match before reading it, so a corrupt
         // or hostile file cannot force a large allocation.
         if fs::metadata(&path).ok()?.len() != tile_bytes(resolution) {
@@ -335,6 +392,10 @@ impl ErosionTileStore {
     /// tiles on a crash is harmless, while syncing thousands of tiles would
     /// dominate bake time.
     pub fn save(&self, tx: i64, ty: i64, tile: &HeightRaster, probe: BaseProbe) -> io::Result<()> {
+        if self.read_only {
+            // A shipped pack is immutable; a miss stays in memory for the run.
+            return Ok(());
+        }
         let result = self.save_inner(tx, ty, tile, probe);
         if result.is_err() {
             self.write_failures.fetch_add(1, Ordering::Relaxed);
@@ -571,6 +632,51 @@ mod tests {
         assert_eq!(loaded.lon_max, tile.lon_max);
         assert_eq!(loaded_probe, probe);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn shipped_pack_is_a_read_only_fallback() {
+        let shipped = temp_dir("shipped_pack");
+        let writer = ErosionTileStore::open(&shipped, 99).expect("open");
+        let tile = raster(2.0, 4, 7.5);
+        let (tx, ty) = tile.tile_key(2.0);
+        writer
+            .save(tx, ty, &tile, BaseProbe([1.0; PROBE_LEN]))
+            .expect("save");
+
+        let cache = temp_dir("writable_cache");
+        let mut reader = ErosionTileStore::open(&cache, 99).expect("open");
+        reader.attach_read_only_fallback(&shipped);
+        let (loaded, _) = reader.load(tx, ty, 4, 2.0).expect("shipped hit");
+        assert_eq!(loaded.data, tile.data);
+
+        // A writable store with a fallback still writes misses to its own cache.
+        let mut missing = raster(2.0, 4, 3.0);
+        missing.lat_min = 30.0;
+        missing.lat_max = 32.0;
+        let (mx, my) = missing.tile_key(2.0);
+        reader
+            .save(mx, my, &missing, BaseProbe([0.0; PROBE_LEN]))
+            .expect("save");
+        assert!(reader.load(mx, my, 4, 2.0).is_some());
+        assert!(
+            !writer.contains(mx, my),
+            "a runtime miss must not be written into the shipped pack"
+        );
+
+        // A store opened directly on the pack never writes at all.
+        let read_only = ErosionTileStore::open_read_only(&shipped, 99).expect("open pack");
+        let mut unwritten = raster(2.0, 4, 4.0);
+        unwritten.lat_min = 32.0;
+        unwritten.lat_max = 34.0;
+        let (rx, ry) = unwritten.tile_key(2.0);
+        read_only
+            .save(rx, ry, &unwritten, BaseProbe([0.0; PROBE_LEN]))
+            .expect("read-only save is a no-op");
+        assert!(!writer.contains(rx, ry));
+
+        let _ = fs::remove_dir_all(&shipped);
+        let _ = fs::remove_dir_all(&cache);
     }
 
     #[test]

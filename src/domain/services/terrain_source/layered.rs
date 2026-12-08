@@ -502,6 +502,18 @@ impl TerrainSource for LayeredTerrainSource {
         }
     }
 
+    fn prepare_mesh_sample(&self, latitude_deg: f64, longitude_deg: f64, patch_level: u32) {
+        self.base
+            .source
+            .prepare_mesh_sample(latitude_deg, longitude_deg, patch_level);
+        if let Some(layer) = &self.macro_elevation {
+            layer.source.prepare_sample(latitude_deg, longitude_deg);
+        }
+        if let Some(layer) = &self.procedural_detail {
+            layer.source.prepare_sample(latitude_deg, longitude_deg);
+        }
+    }
+
     fn sea_level_height_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
         self.base
             .source
@@ -577,6 +589,11 @@ impl TerrainSource for LayeredTerrainSource {
     fn lake_depth_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
         self.primary_surface()
             .lake_depth_m(latitude_deg, longitude_deg)
+    }
+
+    fn mesh_lake_depth_m(&self, latitude_deg: f64, longitude_deg: f64, patch_level: u32) -> f64 {
+        self.primary_surface()
+            .mesh_lake_depth_m(latitude_deg, longitude_deg, patch_level)
     }
 
     fn overview_moisture(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {

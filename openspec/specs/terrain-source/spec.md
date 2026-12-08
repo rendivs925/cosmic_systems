@@ -37,6 +37,24 @@ The system SHALL generate procedural terrain deterministically from a seed, coor
 - **WHEN** the composed source is queried again after a cached erosion tile has been evicted
 - **THEN** the height, moisture, and river strength are identical to their first values
 
+### Requirement: Presentation preparation is LOD-aware
+
+The terrain source SHALL expose a mesh-preparation entry point and mesh lake
+depth that take the rendered patch level. A source with expensive derived detail
+SHALL be able to prepare and expose only what that mesh can represent, while the
+authoritative `height_m`, collision, and physics queries remain level-independent.
+
+#### Scenario: Coarse mesh skips derived detail
+
+- **WHEN** a worker prepares a patch whose mesh cannot represent the source's
+  derived detail
+- **THEN** the source is not required to build that detail
+
+#### Scenario: Authoritative queries are unaffected
+
+- **WHEN** collision or altitude samples the same location
+- **THEN** it uses the full authoritative value regardless of render LOD
+
 ### Requirement: Heightmap and DEM sources are supported
 
 The system SHALL support heightmap-based terrain sources and provide an interface for real planetary DEM data without rewiring the renderer.
