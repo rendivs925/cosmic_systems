@@ -162,5 +162,133 @@
                 budget: (position_m: 1.0, velocity_mps: 1.0e-3),
             )],
         )),
+        Propagation((
+            header: (
+                metadata: (
+                    id: ScientificReferenceCaseId("earth-two-body-high-eccentricity-cspice"),
+                    source: (
+                        provider: NaifSpice,
+                        url: "https://naif.jpl.nasa.gov/naif/toolkit.html",
+                        source_version: "CSPICE_N0067 via SpiceyPy 8.4.0",
+                    ),
+                    generation_command: "PYTHONPATH=/tmp/opencode/spiceypy python3 scripts/scientific_validation/generate_spiceypy_reference_cases.py --case earth-two-body-high-eccentricity-cspice",
+                    datasets: [
+                        (role: GravityModel, identifier: "gm_de440.tpc", version: "DE440", sha256: None),
+                        (role: LeapSeconds, identifier: "naif0012.tls", version: "N0012", sha256: None),
+                    ],
+                ),
+                coordinate_system: (frame: PlanetCenteredIcrfJ2000, center: NaifBody(399), time_scale: Tdb, units: SiMetersSeconds),
+                julian_date: 2451545.0,
+            ),
+            force_model: TwoBody,
+            initial_state: (
+                position_m: (x: 5747092.7559345923, y: 5747092.7559345914, z: 0.0),
+                velocity_mps: (x: -3871.0436291082406, y: 8798.0777898487959, z: 0.0),
+            ),
+            checkpoints: [(
+                offset_s: 21600.0,
+                expected: (
+                    position_m: (x: -68764880.589510962, y: 30408642.99569862, z: 0.0),
+                    velocity_mps: (x: -2214.0595816727314, y: -79.751007980206154, z: 0.0),
+                ),
+                budget: (position_m: 1.0, velocity_mps: 1.0e-3),
+            )],
+        )),
+        Propagation((
+            header: (
+                metadata: (
+                    id: ScientificReferenceCaseId("earth-two-body-hyperbolic-cspice"),
+                    source: (
+                        provider: NaifSpice,
+                        url: "https://naif.jpl.nasa.gov/naif/toolkit.html",
+                        source_version: "CSPICE_N0067 via SpiceyPy 8.4.0",
+                    ),
+                    generation_command: "PYTHONPATH=/tmp/opencode/spiceypy python3 scripts/scientific_validation/generate_spiceypy_reference_cases.py --case earth-two-body-hyperbolic-cspice",
+                    datasets: [
+                        (role: GravityModel, identifier: "gm_de440.tpc", version: "DE440", sha256: None),
+                        (role: LeapSeconds, identifier: "naif0012.tls", version: "N0012", sha256: None),
+                    ],
+                ),
+                coordinate_system: (frame: PlanetCenteredIcrfJ2000, center: NaifBody(399), time_scale: Tdb, units: SiMetersSeconds),
+                julian_date: 2451545.0,
+            ),
+            force_model: TwoBody,
+            initial_state: (
+                position_m: (x: 5250000.0000000009, y: 9093266.7397366054, z: 0.0),
+                velocity_mps: (x: -3773.026615270096, y: 10891.789659929063, z: 0.0),
+            ),
+            checkpoints: [(
+                offset_s: 14400.0,
+                expected: (
+                    position_m: (x: -53885816.451069281, y: 116954915.35495536, z: 0.0),
+                    velocity_mps: (x: -3956.922216584946, y: 6890.3190898217017, z: 0.0),
+                ),
+                budget: (position_m: 1.0, velocity_mps: 1.0e-3),
+            )],
+        )),
+        Propagation((
+            header: (
+                metadata: (
+                    id: ScientificReferenceCaseId("earth-two-body-parabolic-cspice"),
+                    source: (
+                        provider: NaifSpice,
+                        url: "https://naif.jpl.nasa.gov/naif/toolkit.html",
+                        source_version: "CSPICE_N0067 via SpiceyPy 8.4.0",
+                    ),
+                    generation_command: "PYTHONPATH=/tmp/opencode/spiceypy python3 scripts/scientific_validation/generate_spiceypy_reference_cases.py --case earth-two-body-parabolic-cspice",
+                    datasets: [
+                        (role: GravityModel, identifier: "gm_de440.tpc", version: "DE440", sha256: None),
+                        (role: LeapSeconds, identifier: "naif0012.tls", version: "N0012", sha256: None),
+                    ],
+                ),
+                coordinate_system: (frame: PlanetCenteredIcrfJ2000, center: NaifBody(399), time_scale: Tdb, units: SiMetersSeconds),
+                julian_date: 2451545.0,
+            ),
+            force_model: TwoBody,
+            initial_state: (
+                position_m: (x: 4666666.6666666679, y: 8082903.7686547609, z: 0.0),
+                velocity_mps: (x: -4620.9949966760169, y: 8003.7981157644363, z: 0.0),
+            ),
+            checkpoints: [(
+                offset_s: 7200.0,
+                expected: (
+                    position_m: (x: -28867593.22972757, y: 31690576.050813161, z: 0.0),
+                    velocity_mps: (x: -3944.6266013225691, y: 1742.6244423568603, z: 0.0),
+                ),
+                budget: (position_m: 1.0, velocity_mps: 1.0e-3),
+            )],
+        )),
+        Propagation((
+            header: (
+                metadata: (
+                    id: ScientificReferenceCaseId("earth-two-body-periapsis-passage-cspice"),
+                    source: (
+                        provider: NaifSpice,
+                        url: "https://naif.jpl.nasa.gov/naif/toolkit.html",
+                        source_version: "CSPICE_N0067 via SpiceyPy 8.4.0",
+                    ),
+                    generation_command: "PYTHONPATH=/tmp/opencode/spiceypy python3 scripts/scientific_validation/generate_spiceypy_reference_cases.py --case earth-two-body-periapsis-passage-cspice",
+                    datasets: [
+                        (role: GravityModel, identifier: "gm_de440.tpc", version: "DE440", sha256: None),
+                        (role: LeapSeconds, identifier: "naif0012.tls", version: "N0012", sha256: None),
+                    ],
+                ),
+                coordinate_system: (frame: PlanetCenteredIcrfJ2000, center: NaifBody(399), time_scale: Tdb, units: SiMetersSeconds),
+                julian_date: 2451545.0,
+            ),
+            force_model: TwoBody,
+            initial_state: (
+                position_m: (x: -2.4431703642989696e-9, y: -13300000.000000002, z: 0.0),
+                velocity_mps: (x: 5474.4824008228388, y: 4927.0341607405544, z: 0.0),
+            ),
+            checkpoints: [(
+                offset_s: 3448.0,
+                expected: (
+                    position_m: (x: -14309.482325593215, y: 13312870.843744811, z: 0.0),
+                    velocity_mps: (x: -5474.4792384206658, y: 4921.1498578863129, z: 0.0),
+                ),
+                budget: (position_m: 1.0, velocity_mps: 1.0e-3),
+            )],
+        )),
     ],
 )

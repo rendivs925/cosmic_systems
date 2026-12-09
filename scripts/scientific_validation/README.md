@@ -6,7 +6,9 @@ validated this repository.
 
 `generate_spiceypy_reference_cases.py` reproduces the checked-in CSPICE/SpiceyPy
 orientation, KSC Earth-fixed position, Sun-direction, Earth-GM, and two-body
-one-day propagation values. It is likewise validation-only. Install SpiceyPy
+propagation values. The propagation set covers a circular one-day LEO arc plus
+high-eccentricity (`e = 0.9`), hyperbolic (`e = 2.0`), parabolic (`e = 1.0`) and
+periapsis-passage conics. It is likewise validation-only. Install SpiceyPy
 outside the repository, provision the pinned kernels, then run from the
 repository root:
 

@@ -144,7 +144,7 @@ mod tests {
             ron::from_str(&source).expect("recorded reference cases should deserialize");
 
         assert_eq!(cases.validate(), Ok(()));
-        assert_eq!(cases.cases.len(), 6);
+        assert_eq!(cases.cases.len(), 10);
         assert!(matches!(
             cases.cases[0],
             ScientificReferenceCase::BodyState(_)
@@ -165,10 +165,12 @@ mod tests {
             cases.cases[4],
             ScientificReferenceCase::Gravity(_)
         ));
-        assert!(matches!(
-            cases.cases[5],
-            ScientificReferenceCase::Propagation(_)
-        ));
+        // The remaining cases are the two-body propagation set: the original
+        // circular LEO arc plus high-eccentricity, hyperbolic, parabolic and
+        // periapsis-passage conics generated with CSPICE.
+        for case in &cases.cases[5..] {
+            assert!(matches!(case, ScientificReferenceCase::Propagation(_)));
+        }
     }
 
     #[test]

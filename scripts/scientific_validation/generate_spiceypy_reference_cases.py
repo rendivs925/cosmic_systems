@@ -31,7 +31,38 @@ CASE_IDS = (
     "sun-from-earth-j2000-cspice",
     "earth-two-body-7000km-cspice",
     "earth-two-body-leo-one-day-cspice",
+    "earth-two-body-high-eccentricity-cspice",
+    "earth-two-body-hyperbolic-cspice",
+    "earth-two-body-parabolic-cspice",
+    "earth-two-body-periapsis-passage-cspice",
 )
+
+# Periapsis radius, eccentricity and starting true anomaly for the propagation
+# cases that exercise open and highly eccentric conics.
+CONIC_CASES = {
+    "earth-two-body-high-eccentricity-cspice": (7000.0, 0.9, 45.0, 21_600.0),
+    "earth-two-body-hyperbolic-cspice": (7000.0, 2.0, 60.0, 14_400.0),
+    "earth-two-body-parabolic-cspice": (7000.0, 1.0, 60.0, 7_200.0),
+    "earth-two-body-periapsis-passage-cspice": (7000.0, 0.9, 270.0, 3_448.0),
+}
+
+
+def conic_state(rp_km, eccentricity, true_anomaly_deg, gm_km3_s2):
+    """Perifocal state (km, km/s) on a conic at a true anomaly."""
+    true_anomaly_rad = math.radians(true_anomaly_deg)
+    semi_latus_rectum_km = rp_km * (1.0 + eccentricity)
+    radius_km = semi_latus_rectum_km / (
+        1.0 + eccentricity * math.cos(true_anomaly_rad)
+    )
+    speed_scale = math.sqrt(gm_km3_s2 / semi_latus_rectum_km)
+    return [
+        radius_km * math.cos(true_anomaly_rad),
+        radius_km * math.sin(true_anomaly_rad),
+        0.0,
+        -speed_scale * math.sin(true_anomaly_rad),
+        speed_scale * (eccentricity + math.cos(true_anomaly_rad)),
+        0.0,
+    ]
 
 
 def main():
@@ -68,6 +99,17 @@ def main():
     )
     if selected_case in (None, "earth-two-body-leo-one-day-cspice"):
         print("earth-two-body-leo-one-day-cspice state_km_kmps", values(propagated_km_kmps))
+
+    for case_id, (rp_km, eccentricity, true_anomaly_deg, duration_s) in CONIC_CASES.items():
+        if selected_case not in (None, case_id):
+            continue
+        initial_km_kmps = conic_state(rp_km, eccentricity, true_anomaly_deg, earth_gm_km3_s2)
+        final_km_kmps = spice.conics(
+            spice.oscelt(initial_km_kmps, epoch, earth_gm_km3_s2), epoch + duration_s
+        )
+        print(f"{case_id} initial_state_m_mps", values(v * 1000.0 for v in initial_km_kmps))
+        print(f"{case_id} final_state_m_mps", values(v * 1000.0 for v in final_km_kmps))
+        print(f"{case_id} duration_s", format(duration_s, ".17g"))
 
 
 if __name__ == "__main__":
