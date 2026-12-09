@@ -413,7 +413,7 @@ fn append_derived_physics(lines: &mut Vec<String>, planet: &Planet) {
     for line in derived {
         lines.push(line);
     }
-    lines.push("Flight gravity uses DE440 gravitational parameters.".to_string());
+    lines.push("Flight gravity uses DE440 parameters where available.".to_string());
 }
 
 pub fn section_header(lines: &mut Vec<String>, title: &str) {
