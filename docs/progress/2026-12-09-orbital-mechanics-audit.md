@@ -1,11 +1,12 @@
 # 2026-12-09 — Orbital mechanics audit and element-frame correction
 
 Scope: `src/domain/services/physics_orbital/`,
+`src/domain/services/long_arc_propagation/`,
 `src/domain/services/guidance/transfer.rs`,
 `src/domain/services/trajectory.rs`,
 `src/domain/services/reference_frames.rs`,
-`src/domain/services/body_physics.rs`, and the rocket orbital-element /
-prediction adapters.
+`src/domain/services/body_physics.rs`, `src/presentation/ui_helpers.rs`, and the
+rocket orbital-element / prediction adapters.
 
 ## Confirmed defects fixed
 
@@ -95,6 +96,16 @@ prediction adapters.
 - `surface_stop_radius_is_measured_from_the_central_body`
 - `force_model_validation_reports_missing_required_data`
 - `transfer_phase_classification_walks_burn_coast_burn` now covers lowering.
+- `osculating_elements_round_trip_through_state_reconstruction` rebuilds the
+  state from extracted elements for `e = 0.5`, `0.9` and `2.0` at non-trivial
+  inclination, RAAN and argument of periapsis.
+- `high_eccentricity_two_body_coast_matches_the_closed_form_kepler_state`
+- `hyperbolic_two_body_coast_matches_the_closed_form_kepler_state`
+- `parabolic_two_body_coast_matches_barkers_closed_form_solution`
+- `periapsis_passage_matches_the_closed_form_kepler_state` integrates through
+  the 7000 km periapsis of an `e = 0.9` orbit, the fastest part of the conic.
+  These compare DOP853 against an independent closed-form Kepler/Barker
+  propagation, not against a stricter run of the same integrator.
 
 ## Verification
 
@@ -104,6 +115,7 @@ Ran on this checkout with the pinned kernels present:
 cargo fmt --check
 cargo check --features dem
 cargo test --lib --features dem physics_orbital
+cargo test --lib --features dem long_arc_propagation
 cargo test --lib --features dem reference_frames
 cargo test --lib --features dem guidance::
 cargo test --lib --features dem trajectory::
@@ -114,14 +126,15 @@ cargo test --lib --features dem
 cargo run --bin scientific_validation
 ```
 
-- Physics-orbital: 26 passed.
+- Physics-orbital: 27 passed.
+- Long-arc propagation: 12 passed.
 - Reference frames: 22 passed.
 - Guidance: 58 passed.
 - Trajectory: 9 passed.
 - Gravity/orbit adapter: 8 passed.
 - Rocket orbit prediction: 13 passed.
 - Debug trajectory: 1 passed.
-- Full library suite: 1429 passed, 2 failed, 2 ignored.
+- Full library suite: 1434 passed, 2 failed, 2 ignored.
 - Scientific validation: 6 passed, 0 failed, 0 unverified.
 
 The two full-suite failures are the pre-existing, unrelated terrain and
@@ -144,9 +157,15 @@ pre-existing unused `mut`/`vegetation` binding at
   parent/body masses. The current rocket prediction uses one body at the origin,
   so flight display is unaffected.
 - Display helpers in `body_physics` still derive `g` and escape speed from
-  `G × catalog_mass`; flight uses DE440 GM. Earth differs by 3.4e-5 relative.
-- The scientific-validation runner still evaluates only two-body gravity and
-  propagation cases. There is no external multi-body, high-eccentricity,
-  hyperbolic, element round-trip, or close-approach validation.
+  `G × catalog_mass`; flight uses DE440 GM. Earth differs by 3.4e-5 relative,
+  far below the two-decimal panel precision. The panel header and the
+  `body_physics` docs now label the values as catalog-mass approximations so the
+  basis is visible instead of implied.
+- The closed-form Kepler/Barker tests cover high eccentricity, hyperbolic,
+  parabolic, round-trip and periapsis-passage behavior internally. The versioned
+  external runner still evaluates only two-body gravity and propagation; there
+  is no external multi-body or close-approach case generated from JPL Horizons
+  or SPICE. Adding those requires SpiceyPy and the pinned kernels at generation
+  time and was not done here.
 - Runtime/device verification was not possible here: no Android device is
   attached and no display is used for this audit.

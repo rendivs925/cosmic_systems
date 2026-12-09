@@ -570,6 +570,98 @@ mod conic_tests {
         assert!((elements.mean_anomaly_rad + 0.806_852_819_440_054).abs() < 1.0e-12);
     }
 
+    /// Rebuild a state vector from osculating elements in the same
+    /// `+Z`-normal, `+X`-zero-longitude convention the extractor uses.
+    fn state_from_elements(elements: &StateVectorOrbitalElements, mu: f64) -> (DVec3, DVec3) {
+        use crate::domain::math::DQuat;
+
+        let eccentricity = elements.eccentricity;
+        let semi_latus_rectum_m = elements.periapsis_m * (1.0 + eccentricity);
+        let radius_m = semi_latus_rectum_m / (1.0 + eccentricity * elements.true_anomaly_rad.cos());
+        let scale = (mu / semi_latus_rectum_m).sqrt();
+        let true_anomaly_rad = elements.true_anomaly_rad;
+        let position_perifocal_m = DVec3::new(
+            radius_m * true_anomaly_rad.cos(),
+            radius_m * true_anomaly_rad.sin(),
+            0.0,
+        );
+        let velocity_perifocal_mps = DVec3::new(
+            -scale * true_anomaly_rad.sin(),
+            scale * (eccentricity + true_anomaly_rad.cos()),
+            0.0,
+        );
+        let rotation = DQuat::from_rotation_z(elements.longitude_ascending_node_rad)
+            * DQuat::from_rotation_x(elements.inclination_rad)
+            * DQuat::from_rotation_z(elements.argument_of_periapsis_rad);
+        (
+            rotation * position_perifocal_m,
+            rotation * velocity_perifocal_mps,
+        )
+    }
+
+    fn perifocal_state(
+        mu: f64,
+        periapsis_m: f64,
+        eccentricity: f64,
+        true_anomaly_rad: f64,
+    ) -> (DVec3, DVec3) {
+        let semi_latus_rectum_m = periapsis_m * (1.0 + eccentricity);
+        let radius_m = semi_latus_rectum_m / (1.0 + eccentricity * true_anomaly_rad.cos());
+        let scale = (mu / semi_latus_rectum_m).sqrt();
+        let position_perifocal_m = DVec3::new(
+            radius_m * true_anomaly_rad.cos(),
+            radius_m * true_anomaly_rad.sin(),
+            0.0,
+        );
+        let velocity_perifocal_mps = DVec3::new(
+            -scale * true_anomaly_rad.sin(),
+            scale * (eccentricity + true_anomaly_rad.cos()),
+            0.0,
+        );
+        (position_perifocal_m, velocity_perifocal_mps)
+    }
+
+    #[test]
+    fn osculating_elements_round_trip_through_state_reconstruction() {
+        // Elliptic, near-parabolic and hyperbolic orbits at non-trivial
+        // orientation. Rebuilding the state from the extracted elements must
+        // recover the original state, so every angle and apsis is consistent.
+        let cases = [
+            (0.5_f64, 20.0_f64, 35.0_f64, 55.0_f64, 70.0_f64),
+            (0.9, 95.0, 210.0, 300.0, 160.0),
+            (2.0, 45.0, 120.0, 10.0, 80.0),
+        ];
+        for (eccentricity, inclination_deg, raan_deg, aop_deg, true_anomaly_deg) in cases {
+            let (position_in_perifocal, velocity_in_perifocal) = perifocal_state(
+                EARTH_MU,
+                6_900_000.0,
+                eccentricity,
+                true_anomaly_deg.to_radians(),
+            );
+            use crate::domain::math::DQuat;
+            let rotation = DQuat::from_rotation_z(raan_deg.to_radians())
+                * DQuat::from_rotation_x(inclination_deg.to_radians())
+                * DQuat::from_rotation_z(aop_deg.to_radians());
+            let position_m = rotation * position_in_perifocal;
+            let velocity_mps = rotation * velocity_in_perifocal;
+
+            let elements = orbital_elements_from_state(position_m, velocity_mps, EARTH_MU);
+            let (reconstructed_position_m, reconstructed_velocity_mps) =
+                state_from_elements(&elements, EARTH_MU);
+
+            assert!(
+                reconstructed_position_m.distance(position_m) < 1.0e-3,
+                "e={eccentricity} position round-trip error {} m",
+                reconstructed_position_m.distance(position_m)
+            );
+            assert!(
+                reconstructed_velocity_mps.distance(velocity_mps) < 1.0e-6,
+                "e={eccentricity} velocity round-trip error {} m/s",
+                reconstructed_velocity_mps.distance(velocity_mps)
+            );
+        }
+    }
+
     #[test]
     fn reflected_elements_recover_standard_inertial_angles() {
         use crate::domain::math::DQuat;

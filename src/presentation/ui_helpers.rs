@@ -367,11 +367,11 @@ pub fn build_info_body(planet: &Planet) -> String {
         }
     }
 
-    // Derived block. Everything here is computed from the same constants the
-    // simulation integrates (`PlanetConfig`), so it cannot drift from the
-    // authored numbers above and cannot be a typo. This is the physics lesson:
-    // gravity, escape velocity, density and orbital speed all follow from mass,
-    // radius and orbit.
+    // Derived block. Mass, radius and orbit come from `PlanetConfig`; the
+    // displayed gravity and escape speed are catalog-mass approximations.
+    // Flight integrates the DE440 gravitational parameters, which differ from
+    // `G × catalog_mass` by about 3e-5 relative for Earth, far below the
+    // two-decimal display precision.
     append_derived_physics(&mut lines, planet);
 
     lines.join(
@@ -409,10 +409,11 @@ fn append_derived_physics(lines: &mut Vec<String>, planet: &Planet) {
         return;
     }
 
-    section_header(lines, "Derived (from this simulation's constants)");
+    section_header(lines, "Derived from catalog mass, radius and orbit");
     for line in derived {
         lines.push(line);
     }
+    lines.push("Flight gravity uses DE440 gravitational parameters.".to_string());
 }
 
 pub fn section_header(lines: &mut Vec<String>, title: &str) {
