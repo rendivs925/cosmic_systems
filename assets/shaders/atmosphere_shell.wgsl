@@ -29,7 +29,7 @@ const SUN_SAMPLES: u32 = 6u;
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var<uniform> shell: SkyParams;
 
 @fragment
-fn fragment(in: VertexOutput) -> FragmentOutput {
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var out: FragmentOutput;
 
     let camera_world = view.world_position;
@@ -37,6 +37,16 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     // `shell.planet_center` is the body centre in the same render frame as
     // `world_position`, so this is the camera position relative to the body.
     let position = camera_world - shell.planet_center;
+
+    // Both hemispheres rasterize, but a view ray meets the shell sphere twice.
+    // Keep exactly one wall: the near wall from outside, the far wall from
+    // inside. The latter is what makes the atmosphere continuous when the
+    // camera crosses the top-of-atmosphere radius instead of the shell blinking
+    // away. Blending both walls would apply the same integral twice.
+    let inside_atmosphere = length(position) < shell.top_radius;
+    if is_front == inside_atmosphere {
+        discard;
+    }
 
     let sample = sky_radiance_direction(
         shell,

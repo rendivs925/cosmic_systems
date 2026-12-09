@@ -1245,7 +1245,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // sky fill.
     let cloud_shadow = cloud_shadow_visibility(
         terrain_surface.cloud,
-        in.world_position.xyz - terrain_surface.planet_center,
+        // Use the pre-morph surface position, exactly as the albedo and detail
+        // fields above do. Sampling the morphed position moved the shadow
+        // origin by the LOD morph offset, so the shadow crawled across the
+        // ground as the camera changed distance and disagreed across patch
+        // seams where the morph factors differ.
+        texture_world - terrain_surface.planet_center,
         terrain_cloud_base_noise,
         terrain_cloud_base_noise_sampler,
         terrain_cloud_detail_noise,
@@ -1276,7 +1281,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // direction, so the ground brightens exactly under the flashing cell. This
     // is additive radiance, so it survives the cloud shadow that dims the
     // direct beam rather than being scaled by it.
-    let planet_relative = in.world_position.xyz - terrain_surface.planet_center;
+    let planet_relative = texture_world - terrain_surface.planet_center;
     let body_dir = normalize(rotate_by_quat(
         terrain_surface.cloud.inertial_to_body,
         planet_relative,

@@ -67,6 +67,13 @@ A regression test proves planet rotation moves the offset and touchdown
 attitude does not. See
 [`2026-12-07-camera-inertial-lag.md`](2026-12-07-camera-inertial-lag.md).
 
+**2026-12-09 rendering temporal stability:** fixed the solar atmosphere shell's
+one-frame body pose, its disappearance inside the top-of-atmosphere radius, the
+terrain cloud shadow sliding at the morphed position, screen-anchored cloud
+march boil, paused water/cloud animation, starfield camera lag, and per-frame
+uniform re-extraction. See
+[`2026-12-09-rendering-temporal-stability.md`](2026-12-09-rendering-temporal-stability.md).
+
 **2026-12-08 terrain preprocessing:** erosion/hydrology tiles for all eight
 launch regions now ship as a read-only pack, and rendered cover at LOD 9 and
 below uses the preprocessed measured base instead of simulating the eroded

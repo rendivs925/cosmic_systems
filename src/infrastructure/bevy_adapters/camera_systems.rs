@@ -553,14 +553,16 @@ pub struct AutoInspectState {
     reason = "The camera filter expresses the two supported presentation camera types."
 )]
 pub fn update_starfield_position(
-    camera_query: Query<
-        (&Camera, &GlobalTransform),
-        Or<(With<CameraController>, With<CraftCameraTag>)>,
-    >,
+    // `Transform`, not `GlobalTransform`: this runs in `Update`, before transform
+    // propagation, so `GlobalTransform` is the previous frame's pose. The solar
+    // and craft cameras are root entities, so their `Transform` is already the
+    // current world position; reading it here keeps the stars from lagging one
+    // frame behind the planet and sky during camera motion.
+    camera_query: Query<(&Camera, &Transform), Or<(With<CameraController>, With<CraftCameraTag>)>>,
     mut starfield_query: Query<&mut Transform, (With<Starfield>, Without<FlightStarfield>)>,
 ) {
     if let Some((_, camera_transform)) = camera_query.iter().find(|(camera, _)| camera.is_active) {
-        let camera_pos = camera_transform.translation();
+        let camera_pos = camera_transform.translation;
 
         for mut starfield_transform in starfield_query.iter_mut() {
             // Keep starfield centered on camera position

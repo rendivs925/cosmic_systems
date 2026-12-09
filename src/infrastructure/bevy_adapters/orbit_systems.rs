@@ -102,34 +102,33 @@ pub fn update_orbit_visibility(
     }
 }
 
-// System to add dynamic specular reflection response for planet materials
-// Optimized to update every 5 frames (material properties don't change dynamically)
-// Ultra-refined planet surface properties - sophisticated material evolution
+/// Push the catalog's bounded material properties onto each planet material.
+///
+/// The values are constant for a given planet, so the old wall-clock "every 3
+/// frames" cadence rewrote the same two fields forever: every write marks the
+/// material changed and re-extracts it on the render thread. Compare first and
+/// write only when a value actually differs.
 pub fn update_planet_reflections(
-    time: Res<Time>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    query: Query<(&PlanetComponent, &GlobalTransform)>,
+    query: Query<&PlanetComponent>,
 ) {
-    // Elegant update cadence - subtle material refinement
-    let frame_number = (time.elapsed_secs() * 60.0) as u32;
-    #[cfg(target_arch = "wasm32")]
-    let update_stride = 6;
-    #[cfg(not(target_arch = "wasm32"))]
-    let update_stride = 3;
-
-    if !frame_number.is_multiple_of(update_stride) {
-        return;
-    }
-
-    for (planet_comp, _global_transform) in query.iter() {
+    for planet_comp in query.iter() {
         if planet_comp.domain_planet.name == "Sun" {
             continue;
         }
+        let roughness = planet_comp.base_roughness.clamp(0.08, 0.85);
+        let reflectance = planet_comp.base_reflectance.clamp(0.015, 0.12);
+        let unchanged = materials
+            .get(&planet_comp.material)
+            .is_some_and(|material| {
+                material.perceptual_roughness == roughness && material.reflectance == reflectance
+            });
+        if unchanged {
+            continue;
+        }
         if let Some(material) = materials.get_mut(&planet_comp.material) {
-            // Ultra-refined surface properties with elegant constraints
-            material.perceptual_roughness = planet_comp.base_roughness.clamp(0.08, 0.85);
-            material.reflectance = planet_comp.base_reflectance.clamp(0.015, 0.12);
-            // Minimal but sophisticated
+            material.perceptual_roughness = roughness;
+            material.reflectance = reflectance;
         }
     }
 }

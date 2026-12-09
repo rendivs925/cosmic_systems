@@ -144,7 +144,7 @@ pub const CLOUD_SINGLE_SCATTER_ALBEDO: f32 = 0.99;
 /// octaves. The step integral is the physical single-scatter form,
 /// `albedo * (1 - exp(-sigma_e ds))` in the incoming radiance scale, so every
 /// uniform above has a physical meaning.
-#[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
 pub struct CloudParams {
     /// Planet centre in the camera-relative render frame.
     pub planet_center: Vec3,

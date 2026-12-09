@@ -323,9 +323,14 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> CloudFra
     // per-pixel speckle. Take the coarser of the two.
     let footprint = pixel_footprint_m(0.5 * (segment_start + segment_end));
     let lod = max(density_lod(field, step_size), footprint_lod(field, footprint));
-    // Mild per-pixel dither (amplitude < a full step) breaks banding without
-    // the static that full white-noise jitter produces at these step counts.
-    let jitter = interleaved_gradient_noise(in.position.xy);
+    // Mild dither (amplitude < a full step) breaks banding without the static
+    // that full white-noise jitter produces at these step counts. Anchor it to
+    // the body-fixed entry direction, not the screen pixel: a screen-space hash
+    // re-partitions the same cloud every time the camera moves, which is the
+    // classic ray-march "boil" on thin cloud and cloud edges. The body-fixed
+    // direction is pinned to the density field, so each cloud cell keeps a
+    // stable quadrature phase while the camera moves.
+    let jitter = interleaved_gradient_noise(vec2<f32>(entry_dir.x, entry_dir.z) * 2048.0);
     var t = segment_start + step_size * jitter;
     var transmittance = 1.0;
     var in_scatter = vec3<f32>(0.0);

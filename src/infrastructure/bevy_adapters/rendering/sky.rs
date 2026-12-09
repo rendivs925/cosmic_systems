@@ -43,7 +43,7 @@ pub const SKY_MULTI_SCATTER_SCALE_HEIGHT_M: f32 = 20_000.0;
 /// Uniform parameters for the sky radiance model. Field order and types must
 /// match the `SkyParams` WGSL struct in `assets/shaders/sky_radiance.wgsl`
 /// exactly.
-#[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType, Reflect)]
 pub struct SkyParams {
     pub planet_center: Vec3,
     pub bottom_radius: f32,

@@ -413,3 +413,20 @@ stationary run, not by inspection alone.
 - **WHEN** the measured wind speed changes
 - **THEN** the vegetation uniform is updated on that frame
 
+### Requirement: Cloud shadow is sampled at the pre-morph surface position
+
+Terrain cloud shadow and lightning SHALL be evaluated from the reconstructed
+pre-morph body-fixed surface position, the same position the albedo and detail
+fields use. Sampling the morphed vertex position moves the shadow origin by the
+LOD morph offset, so the shadow crawls across the ground as the camera changes
+distance and disagrees across patch seams where the morph factors differ.
+
+#### Scenario: Camera dollies across an LOD band
+
+- **WHEN** a patch's morph factor changes with camera distance
+- **THEN** the cloud shadow stays pinned to the ground and does not slide
+
+#### Scenario: Adjacent LODs
+
+- **WHEN** neighbouring patches have different morph factors
+- **THEN** the cloud shadow is continuous across their shared edge

@@ -16,6 +16,7 @@ use crate::domain::services::cube_sphere::{
 };
 use crate::domain::services::ephemeris::NaifBodyId;
 use crate::domain::services::reference_frames::body_fixed_to_planet_inertial_rotation;
+use crate::domain::services::simulation_time::SimulationTime;
 use crate::domain::services::terrain_source::TerrainSource;
 use crate::domain::services::volumetric_geology::RockShell;
 use crate::domain::value_objects::imagery_manifest::ImageryLocalRegion;
@@ -1260,28 +1261,44 @@ fn water_base_material(refraction: bool) -> StandardMaterial {
 /// the uniform dirty each frame.
 fn update_water_material(
     time: Res<Time>,
+    simulation_time: Res<SimulationTime>,
     render_origin: Res<RenderOrigin>,
     cloud: Res<CloudShadow>,
     sky: Option<Res<SkyPresentation>>,
     mut water_materials: ResMut<Assets<WaterMaterial>>,
 ) {
-    let elapsed_s = presentation_clock::presentation_time_s(time.elapsed_secs());
+    // A paused simulation freezes the wave phase, exactly as it freezes the
+    // cloud drift and the foliage sway. The presentation clock is wall-clock
+    // based, so without this check the sea kept animating under a paused
+    // vehicle and every water material was re-extracted every frame.
+    let clock = (!simulation_time.paused)
+        .then(|| presentation_clock::presentation_time_s(time.elapsed_secs()));
     let planet_center = (-render_origin.origin).as_vec3();
+    let sky = sky.as_ref().map(|sky| sky.0);
     // Every water material (shared and per-patch) advances the same presentation
     // clock, so a shared wave field stays coherent across all caps. The cloud
     // shadow state rides along so a cap spawned before the cloud system's first
-    // frame is corrected on the next one.
+    // frame is corrected on the next one. Writing through `iter_mut` marks the
+    // asset modified and re-extracts its uniform, so compare every field first
+    // and only touch the ones that actually changed.
     for (_, material) in water_materials.iter_mut() {
-        material.extension.params.time_s = elapsed_s;
-        material.extension.params.planet_center = planet_center;
+        if let Some(elapsed_s) = clock {
+            if material.extension.params.time_s != elapsed_s {
+                material.extension.params.time_s = elapsed_s;
+            }
+        }
+        if material.extension.params.planet_center != planet_center {
+            material.extension.params.planet_center = planet_center;
+        }
         if material.extension.cloud != *cloud {
             material.extension.cloud = *cloud;
         }
         // The sea reflects the same atmosphere the dome is drawn with. The dome
-        // publishes it every frame before this system runs, and every field can
-        // change with the measured surface pressure, so copy the whole block.
-        if let Some(sky) = sky.as_ref() {
-            material.extension.sky = sky.0;
+        // publishes it when a field changes; copy the block only then.
+        if let Some(sky) = sky {
+            if material.extension.sky != sky {
+                material.extension.sky = sky;
+            }
         }
     }
 }
@@ -1302,6 +1319,7 @@ fn update_water_material(
 )]
 fn update_vegetation_material(
     time: Res<Time>,
+    simulation_time: Res<SimulationTime>,
     render_origin: Res<RenderOrigin>,
     wind: Res<PresentationWind>,
     wind_motion: Res<WindMotion>,
@@ -1310,13 +1328,23 @@ fn update_vegetation_material(
     presentation: Option<Res<PresentationBodyRotation>>,
     planet_query: Query<&PlanetComponent>,
     mut vegetation_materials: ResMut<Assets<VegetationMaterial>>,
+    mut last_phase_s: Local<f32>,
 ) {
-    let elapsed_s = if wind_motion.animate {
-        presentation_clock::presentation_time_s(time.elapsed_secs())
+    // Wind motion is opt-in; a paused simulation freezes the phase at its last
+    // value instead of snapping back to zero, so resuming continues the same
+    // sway rather than jumping.
+    let elapsed_s = if wind_motion.animate && !simulation_time.paused {
+        let phase_s = presentation_clock::presentation_time_s(time.elapsed_secs());
+        *last_phase_s = phase_s;
+        phase_s
+    } else if wind_motion.animate {
+        *last_phase_s
     } else {
         0.0
     };
     let planet_center = (-render_origin.origin).as_vec3();
+    // Amplitude stays applied while paused: a frozen clock with zero amplitude
+    // would snap every crown upright instead of freezing it mid-sway.
     let strength = if wind_motion.animate {
         sway_strength_for_surface_wind(wind.surface_speed_mps)
     } else {
@@ -4416,6 +4444,24 @@ mod tests {
         );
     }
 
+    /// A screen-space march dither re-partitions the same cloud every time the
+    /// camera moves, which reads as boiling speckle on thin cloud and edges.
+    /// The dither phase must be pinned to the body-fixed field instead.
+    #[test]
+    fn cloud_march_dither_is_world_anchored_not_screen_anchored() {
+        let deck = include_str!("../../../../assets/shaders/clouds.wgsl");
+        assert!(
+            deck.contains(
+                "interleaved_gradient_noise(vec2<f32>(entry_dir.x, entry_dir.z) * 2048.0)"
+            ),
+            "the march dither must be anchored to the body-fixed entry direction"
+        );
+        assert!(
+            !deck.contains("interleaved_gradient_noise(in.position.xy)"),
+            "a screen-space dither re-partitions the cloud as the camera moves"
+        );
+    }
+
     /// CL-06: a distant deck must be low-pass filtered to the pixel footprint,
     /// not only to the ray step. The step through a nadir deck is short while a
     /// pixel covers kilometres, so sampling the finest mip there aliases the
@@ -4770,6 +4816,14 @@ mod tests {
         }
         assert!(shader.contains("cloud_shadow_visibility("));
         assert!(shader.contains("cloud: CloudShadow,"));
+        // The shadow is a body-fixed field. Sampling it at the morphed vertex
+        // position makes it slide with the LOD morph while the albedo and detail
+        // fields stay pinned; it must use the reconstructed pre-morph position.
+        assert!(shader.contains("texture_world - terrain_surface.planet_center"));
+        assert!(
+            !shader.contains("in.world_position.xyz - terrain_surface.planet_center"),
+            "cloud shadow must not be sampled at the morphed position"
+        );
     }
 
     #[test]
@@ -5743,6 +5797,7 @@ mod tests {
     fn stationary_vegetation_uniform_is_not_rewritten() {
         let mut app = App::new();
         app.init_resource::<Time>()
+            .init_resource::<SimulationTime>()
             .init_resource::<RenderOrigin>()
             .insert_resource(PresentationWind::default())
             .insert_resource(WindMotion { animate: true })
@@ -5805,6 +5860,7 @@ mod tests {
     fn wind_motion_is_frozen_by_default_even_when_time_advances() {
         let mut app = App::new();
         app.init_resource::<Time>()
+            .init_resource::<SimulationTime>()
             .init_resource::<RenderOrigin>()
             .insert_resource(PresentationWind::default())
             .init_resource::<WindMotion>()

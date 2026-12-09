@@ -217,3 +217,41 @@ the sea's mirror reflection and the cloud haze.
 - **THEN** they evaluate the same filled radiance function as the dome, so the
   reflected and hazed colours cannot diverge
 
+### Requirement: Exterior atmosphere shells composite continuously
+
+Solar-map atmosphere SHALL be rendered as a shell at the true top-of-atmosphere
+radius and SHALL keep exactly one shell wall in the composite from every camera
+position. The shell MUST remain visible when the camera crosses the
+top-of-atmosphere radius, MUST NOT blend the same integral twice from outside,
+and its uniform MUST be built from the same-frame body pose that the planet is
+drawn with. A camera-relative solar map rebases every frame, so a shell built
+from a previous-frame transform would shift relative to the planet.
+
+#### Scenario: Camera crosses the top of atmosphere
+
+- **WHEN** the camera moves from outside a body's atmosphere to inside it
+- **THEN** the shell continues to shade the view instead of disappearing, and
+  the integral is applied once
+
+#### Scenario: Camera-relative rebase
+
+- **WHEN** the solar-map render origin moves under a free-flight camera
+- **THEN** the shell's planet centre and the planet's rendered position agree in
+  the same frame
+
+### Requirement: Presentation uniforms are rewritten only when they change
+
+Atmosphere, sky, cloud and water presentation SHALL compare the frame's values
+with the material's current values and SHALL NOT write a uniform whose content is
+already current. A write marks the asset changed and re-extracts it on the render
+thread; a stationary or paused scene must not pay that cost.
+
+#### Scenario: Stationary inspection
+
+- **WHEN** the selected body and the Sun are unchanged between frames
+- **THEN** the atmosphere shell and sky materials are not re-extracted
+
+#### Scenario: Paused simulation
+
+- **WHEN** the simulation is paused
+- **THEN** the water phase and cloud sample budget do not advance or change

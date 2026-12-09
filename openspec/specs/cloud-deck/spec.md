@@ -123,3 +123,33 @@ texel, so the near deck is not blurred.
 - **WHEN** one pixel covers less than one texel
 - **THEN** the footprint level is zero and the finest mip is used
 
+### Requirement: The march dither is anchored to the density field
+
+The volumetric ray march SHALL dither the start offset with a value derived from
+the body-fixed entry direction, not from screen position. A screen-space dither
+re-partitions the same cloud on every camera move and reads as boiling speckle on
+thin cloud and edges; a body-fixed dither keeps each cloud cell's quadrature phase
+stable while the camera, vehicle, or LOD changes.
+
+#### Scenario: Camera translates over a static deck
+
+- **WHEN** the camera moves while the deck phase is pinned
+- **THEN** cloud edges keep a stable sample pattern instead of boiling
+
+### Requirement: A paused simulation freezes cloud phase and budget
+
+While the simulation is paused the cloud deck SHALL NOT advance its drift phase
+and SHALL NOT change its adaptive sample budget. Pinning the clock at zero would
+rewind the deck; changing the sample count would step its integrated radiance.
+The deck SHALL resume from the frozen phase.
+
+#### Scenario: Pause mid-drift
+
+- **WHEN** the simulation is paused while the wind clock is enabled
+- **THEN** the deck and its ground shadow hold their current pattern
+
+#### Scenario: Pause during adaptation
+
+- **WHEN** the frame rate is below the adaptive threshold and the simulation is
+  paused
+- **THEN** the cloud step budget does not change

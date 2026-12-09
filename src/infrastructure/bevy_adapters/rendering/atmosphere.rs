@@ -18,9 +18,10 @@ use bevy::pbr::{Material, MaterialPipeline, MaterialPipelineKey, MaterialPlugin}
 use bevy::prelude::*;
 use bevy::render::alpha::AlphaMode;
 use bevy::render::render_resource::{
-    AsBindGroup, Face, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+    AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
 };
 use bevy::shader::ShaderRef;
+use bevy::transform::TransformSystems;
 
 const ATMOSPHERE_SHELL_SHADER: &str = "shaders/atmosphere_shell.wgsl";
 
@@ -49,11 +50,14 @@ impl Material for AtmosphereShellMaterial {
         _layout: &MeshVertexBufferLayoutRef,
         _key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        // Draw the near hemisphere only. The near shell is in front of the
-        // planet, so every pixel of the silhouette receives the full
-        // camera-to-ground integral exactly once; the far hemisphere would
-        // apply the same blend a second time behind the planet.
-        descriptor.primitive.cull_mode = Some(Face::Back);
+        // Rasterize both hemispheres and keep exactly one in the fragment stage.
+        // Culling the back faces made the shell vanish the moment the camera
+        // crossed the top-of-atmosphere radius (low orbit or a close solar-map
+        // flyby): from inside, the only visible wall is back-facing. The shader
+        // keeps the near wall from outside and the far wall from inside, so the
+        // atmosphere hands over continuously at the boundary instead of blinking
+        // off, and the far wall is still never blended twice.
+        descriptor.primitive.cull_mode = None;
         Ok(())
     }
 }
@@ -72,7 +76,17 @@ pub struct AtmosphereShellPlugin;
 impl Plugin for AtmosphereShellPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(MaterialPlugin::<AtmosphereShellMaterial>::default());
-        app.add_systems(Update, update_atmosphere_shells);
+        // Global transforms are staged in `PostUpdate`. Reading them from
+        // `Update` used the previous frame's body position, so a camera-relative
+        // solar map (which rebases every frame) integrated the atmosphere around
+        // a point that had already moved: the shell's glow shifted and its
+        // opacity changed while the planet itself was drawn at the new position.
+        // The uniform must be built in the same frame and frame-space as the
+        // planet it composites over.
+        app.add_systems(
+            PostUpdate,
+            update_atmosphere_shells.after(TransformSystems::Propagate),
+        );
     }
 }
 
@@ -132,8 +146,16 @@ pub fn update_atmosphere_shells(
             irradiance,
         );
 
-        if let Some(material) = materials.get_mut(&material_handle.0) {
-            material.params = params;
+        // An `Assets::get_mut` write re-extracts the material and re-uploads its
+        // uniform. In an inspection view neither the body nor the Sun moves, so
+        // the parameters are bit-identical frame to frame; skip the upload then.
+        let changed = materials
+            .get(&material_handle.0)
+            .is_none_or(|material| material.params != params);
+        if changed {
+            if let Some(material) = materials.get_mut(&material_handle.0) {
+                material.params = params;
+            }
         }
     }
 }
@@ -202,5 +224,19 @@ mod tests {
         // model; the shell is not allowed to grow one.
         assert!(!shader.contains("fn sky_ray_sphere"));
         assert!(!shader.contains("fn sky_extinction_at"));
+    }
+
+    #[test]
+    fn shell_keeps_one_wall_and_survives_an_interior_camera() {
+        let shader = include_str!("../../../../assets/shaders/atmosphere_shell.wgsl");
+
+        // The material rasterizes both hemispheres, so the fragment stage must
+        // discard the duplicate wall. It also has to flip which wall it keeps
+        // when the camera is inside the shell; otherwise the atmosphere
+        // disappears as soon as the camera crosses the top-of-atmosphere radius.
+        assert!(shader.contains("let inside_atmosphere = length(position) < shell.top_radius;"));
+        assert!(shader.contains("if is_front == inside_atmosphere {"));
+        assert!(shader.contains("discard;"));
+        assert!(shader.contains("@builtin(front_facing) is_front: bool"));
     }
 }

@@ -71,7 +71,7 @@ const WATER_PARAM_FIELDS: &[&str] = &[
 
 /// Shared uniform for every water patch. Must match `WaterParams` in
 /// `assets/shaders/water.wgsl` exactly.
-#[derive(Clone, Copy, Debug, ShaderType, Reflect)]
+#[derive(Clone, Copy, Debug, PartialEq, ShaderType, Reflect)]
 pub struct WaterParams {
     /// Presentation clock in seconds; advances the wave phase only.
     pub time_s: f32,

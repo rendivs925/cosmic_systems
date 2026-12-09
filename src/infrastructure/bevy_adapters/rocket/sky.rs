@@ -170,19 +170,32 @@ pub fn update_rocket_sky(
     }
 
     // The sea reflects this exact atmosphere; publish before the material write
-    // so a missing dome still leaves a coherent reflection.
-    sky_presentation.0 = params;
+    // so a missing dome still leaves a coherent reflection. A write through the
+    // resource marks it changed and wakes every consumer, so only touch it when
+    // a field actually differs (paused, stationary, or a sub-threshold Sun
+    // move). `Assets::get_mut` is avoided for the same reason.
+    if sky_presentation.0 != params {
+        sky_presentation.0 = params;
+    }
 
     let dome_radius = match projection {
         Projection::Perspective(perspective) => (perspective.far * SKY_DOME_FAR_FRACTION).max(1.0),
         _ => 1.0,
     };
+    let dome_scale = Vec3::splat(dome_radius);
 
     for (mut transform, material_handle) in &mut dome_query {
-        transform.translation = camera_transform.translation;
-        transform.scale = Vec3::splat(dome_radius);
-        if let Some(material) = sky_materials.get_mut(&material_handle.0) {
-            material.params = params;
+        if transform.translation != camera_transform.translation || transform.scale != dome_scale {
+            transform.translation = camera_transform.translation;
+            transform.scale = dome_scale;
+        }
+        let changed = sky_materials
+            .get(&material_handle.0)
+            .is_none_or(|material| material.params != params);
+        if changed {
+            if let Some(material) = sky_materials.get_mut(&material_handle.0) {
+                material.params = params;
+            }
         }
     }
 }

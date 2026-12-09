@@ -114,11 +114,16 @@ impl Default for CloudQuality {
 /// Adjust the cloud step scale from the shared smoothed frame rate.
 pub fn update_cloud_quality(
     time: Res<Time>,
+    simulation_time: Res<SimulationTime>,
     performance: Res<PerformanceStats>,
     mut quality: ResMut<CloudQuality>,
 ) {
+    // Changing the march sample count changes the integrated radiance. While the
+    // simulation is paused the deck must be a still image, so the adaptive
+    // budget is frozen too; otherwise a paused scene could visibly step every
+    // two seconds as the frame-rate controller adapted.
     let fps = performance.fps_smoothed;
-    if !fps.is_finite() || fps <= 0.0 {
+    if !cloud_quality_may_adapt(simulation_time.paused, fps) {
         return;
     }
     let dt = time.delta_secs().min(0.5);
@@ -156,6 +161,16 @@ pub fn update_cloud_quality(
             quality.step_scale, fps
         ));
     }
+}
+
+/// Whether the adaptive cloud budget may change this frame.
+///
+/// A step-count change re-partitions the ray march and therefore changes the
+/// integrated radiance, so it is never allowed while the simulation is paused
+/// (the deck must stay a still image) or while the frame-rate estimate is not
+/// usable.
+fn cloud_quality_may_adapt(paused: bool, fps: f32) -> bool {
+    !paused && fps.is_finite() && fps > 0.0
 }
 
 /// Base primary/sun march for a layer before adaptive scaling.
@@ -860,6 +875,7 @@ pub fn update_rocket_clouds(
     wind_motion: Res<WindMotion>,
     mut presentation_wind: ResMut<PresentationWind>,
     simulation_time: Res<SimulationTime>,
+    mut cloud_phase_s: Local<f32>,
     planet_query: Query<&PlanetComponent>,
     camera_query: Query<
         (&Camera, &Transform, &Projection),
@@ -929,10 +945,18 @@ pub fn update_rocket_clouds(
     // shadow) only. It is pinned while `WindMotion` is disabled, which is the
     // default: a static deck must not paint moving shadows across the ground.
     // It can still be pinned for a deterministic capture.
-    let elapsed_s = if wind_motion.animate {
-        crate::infrastructure::bevy_adapters::rendering::presentation_clock::presentation_time_s(
-            time.elapsed_secs(),
-        )
+    // A paused simulation freezes the deck at its current phase. Pinning the
+    // clock at zero instead would rewind every cloud and its ground shadow to
+    // the T=0 pattern the moment the vehicle pauses.
+    let elapsed_s = if wind_motion.animate && !simulation_time.paused {
+        let phase_s =
+            crate::infrastructure::bevy_adapters::rendering::presentation_clock::presentation_time_s(
+                time.elapsed_secs(),
+            );
+        *cloud_phase_s = phase_s;
+        phase_s
+    } else if wind_motion.animate {
+        *cloud_phase_s
     } else {
         0.0
     };
@@ -975,19 +999,26 @@ pub fn update_rocket_clouds(
         _ => 1.0,
     };
 
+    let dome_scale = Vec3::splat(dome_radius);
+    let sky = sky_presentation.as_ref().map(|sky| sky.0);
     for (mut transform, handle, layer) in &mut clouds {
-        transform.translation = camera_transform.translation;
-        transform.scale = Vec3::splat(dome_radius);
+        if transform.translation != camera_transform.translation || transform.scale != dome_scale {
+            transform.translation = camera_transform.translation;
+            transform.scale = dome_scale;
+        }
         if let Some(material) = materials.get_mut(&handle.0) {
-            material.params.planet_center = planet_center;
-            material.params.planet_rotation = planet_rotation;
-            material.params.sun_direction = sun_direction;
-            material.params.sun_irradiance = sun_irradiance;
-            let deck_altitude_m = (0.5
-                * (material.params.bottom_radius + material.params.top_radius)
-                - surface_radius_m)
-                .max(0.0);
-            material.params.sun_transmittance = optics
+            // Build the frame into a local copy, then assign only when it
+            // differs. `AssetMut` marks the material changed (and re-extracts
+            // its uniform) on any mutable write, and most frames do not move
+            // the Sun, the planet centre, or the climate sample.
+            let mut params = material.params;
+            params.planet_center = planet_center;
+            params.planet_rotation = planet_rotation;
+            params.sun_direction = sun_direction;
+            params.sun_irradiance = sun_irradiance;
+            let deck_altitude_m =
+                (0.5 * (params.bottom_radius + params.top_radius) - surface_radius_m).max(0.0);
+            params.sun_transmittance = optics
                 .map(|optics| Vec3::from(optics.sun_transmittance(deck_altitude_m, cloud_sun_cos)))
                 .unwrap_or(Vec3::ONE);
             // Aerial perspective of the view path: the vertical optical depth
@@ -996,7 +1027,7 @@ pub fn update_rocket_clouds(
             // of the view zenith angle, so a cloud on the limb is seen through
             // more air and fades into the sky the way the ground already does.
             let camera_altitude_m = (camera_radius - surface_radius_m).max(0.0);
-            material.params.view_optical_depth = optics
+            params.view_optical_depth = optics
                 .map(|optics| {
                     let deck_tau = optics.overhead_optical_depth(deck_altitude_m);
                     let camera_tau = optics.overhead_optical_depth(camera_altitude_m);
@@ -1007,23 +1038,11 @@ pub fn update_rocket_clouds(
                     )
                 })
                 .unwrap_or(Vec3::ZERO);
-            if let Some(sky) = sky_presentation.as_ref() {
-                material.sky = sky.0;
-            }
-            material.params.time_s = elapsed_s;
+            params.time_s = elapsed_s;
             let (base_primary, base_light) = cloud_step_budget(*layer);
             let step_scale = quality.as_deref().map_or(1.0, |quality| quality.step_scale);
-            material.params.primary_steps = (base_primary * step_scale).round().max(8.0);
-            material.params.light_steps = (base_light * step_scale).round().max(2.0);
-            let draws_first = match layer {
-                RocketCloudLayer::Cirrus => cirrus_first,
-                RocketCloudLayer::Low => !cirrus_first,
-            };
-            material.depth_bias = if draws_first {
-                CLOUD_SORT_BIAS_FAR
-            } else {
-                CLOUD_SORT_BIAS_NEAR
-            };
+            params.primary_steps = (base_primary * step_scale).round().max(8.0);
+            params.light_steps = (base_light * step_scale).round().max(2.0);
             if let Some((latitude_deg, longitude_deg, sample)) = measured {
                 match layer {
                     RocketCloudLayer::Low => {
@@ -1031,7 +1050,7 @@ pub fn update_rocket_clouds(
                         // presentation wind: publish exactly what was applied so
                         // the vegetation sway cannot pick a different direction.
                         let (wind_x, wind_z) = apply_measured_cloud_climate(
-                            &mut material.params,
+                            &mut params,
                             sample,
                             latitude_deg,
                             longitude_deg,
@@ -1041,19 +1060,41 @@ pub fn update_rocket_clouds(
                         presentation_wind.measured = true;
                     }
                     RocketCloudLayer::Cirrus => apply_measured_cirrus_climate(
-                        &mut material.params,
+                        &mut params,
                         sample,
                         latitude_deg,
                         longitude_deg,
                     ),
                 }
             }
+            if material.params != params {
+                material.params = params;
+            }
+            if let Some(sky) = sky {
+                if material.sky != sky {
+                    material.sky = sky;
+                }
+            }
+            let draws_first = match layer {
+                RocketCloudLayer::Cirrus => cirrus_first,
+                RocketCloudLayer::Low => !cirrus_first,
+            };
+            let sort_bias = if draws_first {
+                CLOUD_SORT_BIAS_FAR
+            } else {
+                CLOUD_SORT_BIAS_NEAR
+            };
+            if material.depth_bias != sort_bias {
+                material.depth_bias = sort_bias;
+            }
             // Publish the water deck's field for the terrain shadow pass. Only
             // the low deck casts a ground shadow worth marching: the cirrus
             // veil is optically thin and 8-10 km up.
             if *layer == RocketCloudLayer::Low {
-                *cloud_shadow =
-                    CloudShadow::for_deck(&material.params, sun_direction, inertial_to_body);
+                let shadow = CloudShadow::for_deck(&params, sun_direction, inertial_to_body);
+                if *cloud_shadow != shadow {
+                    *cloud_shadow = shadow;
+                }
             }
         }
     }
@@ -1116,6 +1157,17 @@ mod tests {
     };
     use bevy::asset::{AssetApp, AssetPlugin};
     use bevy::math::{DMat3, DQuat, DVec3};
+
+    #[test]
+    fn paused_simulation_cannot_change_the_cloud_sample_budget() {
+        // A paused deck must be a still image; a sample-count change would
+        // re-partition the march and visibly step the radiance.
+        assert!(!cloud_quality_may_adapt(true, 10.0));
+        assert!(!cloud_quality_may_adapt(true, 120.0));
+        assert!(cloud_quality_may_adapt(false, 10.0));
+        assert!(!cloud_quality_may_adapt(false, f32::NAN));
+        assert!(!cloud_quality_may_adapt(false, 0.0));
+    }
 
     #[test]
     fn cloud_params_defaults_are_bounded_and_finite() {
