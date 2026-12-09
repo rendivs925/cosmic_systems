@@ -2,17 +2,21 @@
 //! prediction (patched conics)").
 //!
 //! Predicts a future trajectory by propagating two-body motion around a single
-//! dominant body and switching that body when the spacecraft crosses a
-//! sphere-of-influence (SOI) boundary — the classic patched-conics model. The
-//! result carries, per step, the state, the index of the central body, and the
-//! body-centred ground-track sub-point, plus an explicit record of every SOI
-//! crossing. This is the pure-domain kernel behind the trajectory-prediction
-//! panel; a Bevy system samples it for `Gizmo`s and the ground-track overlay.
+//! dominant body and switching that body when another body's local
+//! gravitational acceleration becomes stronger. This is the pure-domain kernel
+//! behind the trajectory-prediction panel; a Bevy system samples it for
+//! `Gizmo`s and the ground-track overlay.
+//!
+//! **The switch rule is acceleration dominance, not the Laplace
+//! sphere-of-influence boundary.** `sphere_of_influence_radius` is provided for
+//! callers that have the parent/body masses; the predictor cannot derive that
+//! hierarchy from `GravityBody` alone. For Earth–Sun the two boundaries differ
+//! by 3.57× (2.588e8 m versus 9.246e8 m), so the distinction is material.
 //!
 //! The integrator is a fixed-step RK4 on `a = -μ r̂ / r²`. It is deliberately
 //! simple and deterministic (AGENTS.md sections 44, 58): prediction is a
 //! *display* aid, so stability and reproducibility matter more than long-horizon
-//! accuracy. Two-body propagation keeps SOI switching clean and testable.
+//! accuracy.
 //!
 //! This module is Bevy-free and uses the shared domain vector representation.
 //! the other domain services) and unit-tested without an app.
@@ -65,8 +69,9 @@ impl GravityBody {
 
 /// Patched-conics sphere-of-influence radius: `a·(m_body/m_parent)^(2/5)`.
 /// `orbital_semi_major_m` is the body's semi-major axis around its parent; the
-/// result is the radius (from the body centre) inside which the body's gravity
-/// dominates over its parent's.
+/// result is the standard Laplace SOI radius from the body centre. The
+/// fixed-step predictor does not call this: it uses acceleration dominance
+/// because `GravityBody` carries no parent/body mass hierarchy.
 pub fn sphere_of_influence_radius(
     orbital_semi_major_m: f64,
     body_mass_kg: f64,
@@ -133,15 +138,17 @@ pub enum ManeuverPredictionError {
 pub struct TrajectoryPrediction {
     /// One [`PredictionPoint`] per step, starting at t = 0.
     pub points: Vec<PredictionPoint>,
-    /// Indices into `points` at which the dominant (central) body changed — an
-    /// SOI crossing. The first point is never listed.
+    /// Indices into `points` at which the acceleration-dominant central body
+    /// changed. The first point is never listed.
     pub body_transitions: Vec<usize>,
     /// Metadata for the hypothetical impulse, when the prediction includes one.
     pub maneuver: Option<ManeuverPrediction>,
 }
 
 /// Index of the body exerting the strongest gravitational acceleration on an
-/// object at `position_m`. This is the SOI-picking rule for patched conics.
+/// object at `position_m`. This is an acceleration-dominance approximation,
+/// **not** the standard `a·(m/M)^(2/5)` sphere-of-influence boundary; use
+/// [`sphere_of_influence_radius`] when parent/body masses are available.
 pub fn dominant_body(position_m: DVec3, bodies: &[GravityBody]) -> usize {
     debug_assert!(!bodies.is_empty(), "need at least one gravity body");
     let mut best = 0usize;
@@ -461,9 +468,10 @@ mod tests {
     }
 
     #[test]
-    fn soi_crossing_switches_central_body() {
+    fn acceleration_dominance_switches_central_body() {
         // Spec "multi-body propagation": as the object moves from Earth toward
-        // the Sun, the tracked central body must switch exactly once.
+        // the Sun, the acceleration-dominant central body must switch exactly
+        // once. This is not a Laplace SOI boundary crossing.
         let sun = GravityBody::from_catalog_mass("Sun", DVec3::new(-1.5e11, 0.0, 0.0), SUN_MASS_KG);
         let earth = GravityBody::from_catalog_mass("Earth", DVec3::ZERO, EARTH_MASS_KG);
         let bodies = [sun, earth];
@@ -478,7 +486,7 @@ mod tests {
         assert_eq!(last_body, 0, "must end dominated by the Sun");
         assert!(
             !pred.body_transitions.is_empty(),
-            "an SOI crossing must be recorded"
+            "a dominant-body transition must be recorded"
         );
         // Only one crossing in this simplified two-body system.
         assert_eq!(pred.body_transitions.len(), 1);

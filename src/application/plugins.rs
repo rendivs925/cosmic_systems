@@ -126,7 +126,7 @@ use crate::infrastructure::bevy_adapters::rocket::events::{
 use crate::infrastructure::bevy_adapters::rocket::flight_conditions::refresh_flight_conditions;
 use crate::infrastructure::bevy_adapters::rocket::game_flow::RocketGameFlowPlugin;
 use crate::infrastructure::bevy_adapters::rocket::gravity_orbit::{
-    update_orbital_elements, update_rocket_gravity, ActiveForceModel,
+    update_orbital_elements, update_rocket_gravity, validate_selected_force_model, ActiveForceModel,
 };
 use crate::infrastructure::bevy_adapters::rocket::grid_fin::grid_fin_aerodynamics;
 use crate::infrastructure::bevy_adapters::rocket::ground_presentation::{
@@ -791,6 +791,18 @@ impl Plugin for RocketModePlugin {
                 load_default_climate.after(share_elevation_tile_source),
                 load_default_gravity_harmonics.after(share_elevation_tile_source),
             ),
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        app.add_systems(
+            Startup,
+            validate_selected_force_model
+                .after(load_default_gravity_harmonics)
+                .after(update_ephemeris_snapshot),
+        );
+        #[cfg(target_arch = "wasm32")]
+        app.add_systems(
+            Startup,
+            validate_selected_force_model.after(update_ephemeris_snapshot),
         );
 
         // Terrain rendering plugin (spawns meshes from streaming patches).

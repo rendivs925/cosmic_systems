@@ -74,6 +74,13 @@ prediction adapters.
    `body_physics` defined a second `6.67430e-11`. It now re-exports the single
    definition from `gravity.rs`.
 
+10. **A selected force model could silently degrade.**
+    `EarthHarmonics` without the package, or `EarthJ2` without the J2 model or
+    orientation, used point mass while telemetry reported the selected tier.
+    `force_model_data_error` plus the rocket-mode startup gate now stop startup
+    with the missing dataset named. The default Earth-J2 and Planet-Sun paths
+    load their required data.
+
 ## Regression tests added
 
 - `bielliptic_ratio_boundary_and_budget` now checks the independent
@@ -86,6 +93,7 @@ prediction adapters.
 - `telemetry_elements_use_the_fixed_inertial_phase_origin`
 - `sampled_orbit_uses_the_element_reference_frame`
 - `surface_stop_radius_is_measured_from_the_central_body`
+- `force_model_validation_reports_missing_required_data`
 - `transfer_phase_classification_walks_burn_coast_burn` now covers lowering.
 
 ## Verification
@@ -110,10 +118,10 @@ cargo run --bin scientific_validation
 - Reference frames: 22 passed.
 - Guidance: 58 passed.
 - Trajectory: 9 passed.
-- Gravity/orbit adapter: 7 passed.
+- Gravity/orbit adapter: 8 passed.
 - Rocket orbit prediction: 13 passed.
 - Debug trajectory: 1 passed.
-- Full library suite: 1428 passed, 2 failed, 2 ignored.
+- Full library suite: 1429 passed, 2 failed, 2 ignored.
 - Scientific validation: 6 passed, 0 failed, 0 unverified.
 
 The two full-suite failures are the pre-existing, unrelated terrain and
@@ -130,13 +138,11 @@ pre-existing unused `mut`/`vegetation` binding at
 ## Remaining, not changed
 
 - Patched conics still select the central body by instantaneous acceleration
-  dominance, not the documented `a·(m/M)^(2/5)` SOI. For Earth–Sun the two
-  boundaries differ by 3.57×. The current rocket prediction uses one body at the
-  origin, so flight display is unaffected; the multi-body API remains a
-  documented approximation rather than a classic SOI patcher.
-- A selected `EarthHarmonics` tier still falls back to point mass when the
-  package is absent, while telemetry reports the selected tier. This needs a
-  fail-fast or a degraded-term report.
+  dominance, not the Laplace `a·(m/M)^(2/5)` SOI. For Earth–Sun the two
+  boundaries differ by 3.57×. The module and `dominant_body` docs now state this
+  explicitly; `sphere_of_influence_radius` remains available for callers with
+  parent/body masses. The current rocket prediction uses one body at the origin,
+  so flight display is unaffected.
 - Display helpers in `body_physics` still derive `g` and escape speed from
   `G × catalog_mass`; flight uses DE440 GM. Earth differs by 3.4e-5 relative.
 - The scientific-validation runner still evaluates only two-body gravity and

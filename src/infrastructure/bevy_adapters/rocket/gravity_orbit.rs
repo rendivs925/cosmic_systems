@@ -7,7 +7,7 @@ use super::components::{
 use crate::domain::services::ephemeris::NaifBodyId;
 use crate::domain::services::gravity::{
     differential_gravitational_acceleration_from_mu, earth_j2_acceleration,
-    gravitational_acceleration_from_mu, ForceModelConfig, ForceModelTerm,
+    gravitational_acceleration_from_mu, ForceModelConfig, ForceModelTerm, ForceModelTier,
 };
 use crate::domain::services::gravity_harmonics::{
     spherical_harmonic_acceleration, SphericalHarmonicGravityModel,
@@ -28,6 +28,106 @@ use bevy::prelude::{Query, Res, Resource};
 /// the fixed simulation pipeline.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ActiveForceModel(pub ForceModelConfig);
+
+/// Return the first missing dataset required by the selected force model.
+///
+/// Rocket mode reports the selected tier in telemetry and flight artifacts, so
+/// a missing optional package must stop startup rather than silently fly a
+/// lower-fidelity force model under the same label.
+pub fn force_model_data_error(
+    tier: ForceModelTier,
+    snapshot: &EphemerisSnapshot,
+    harmonics: Option<&SphericalHarmonicGravityModel>,
+) -> Option<String> {
+    if snapshot
+        .gravitational_parameter_m3_s2(NaifBodyId::EARTH)
+        .is_none()
+    {
+        return Some("Earth gravitational parameter is unavailable".to_string());
+    }
+    match tier {
+        ForceModelTier::TwoBody => None,
+        ForceModelTier::EarthJ2 => {
+            if snapshot.earth_j2_model().is_none() {
+                return Some("Earth J2 model is unavailable".to_string());
+            }
+            if snapshot.orientation(NaifBodyId::EARTH).is_none() {
+                return Some("Earth orientation is unavailable".to_string());
+            }
+            None
+        }
+        ForceModelTier::EarthHarmonics => {
+            if harmonics.is_none() {
+                return Some(
+                    "Earth spherical-harmonic package is unavailable at the configured path"
+                        .to_string(),
+                );
+            }
+            if snapshot.orientation(NaifBodyId::EARTH).is_none() {
+                return Some("Earth orientation is unavailable".to_string());
+            }
+            None
+        }
+        ForceModelTier::EarthMoonSun => {
+            if snapshot
+                .solar_inertial_relative_state(NaifBodyId::MOON, NaifBodyId::EARTH)
+                .is_none()
+            {
+                return Some("Moon ephemeris state is unavailable".to_string());
+            }
+            if snapshot
+                .gravitational_parameter_m3_s2(NaifBodyId::MOON)
+                .is_none()
+            {
+                return Some("Moon gravitational parameter is unavailable".to_string());
+            }
+            if snapshot
+                .solar_inertial_relative_state(NaifBodyId::SUN, NaifBodyId::EARTH)
+                .is_none()
+            {
+                return Some("Sun ephemeris state is unavailable".to_string());
+            }
+            if snapshot
+                .gravitational_parameter_m3_s2(NaifBodyId::SUN)
+                .is_none()
+            {
+                return Some("Sun gravitational parameter is unavailable".to_string());
+            }
+            None
+        }
+        ForceModelTier::PlanetSun => {
+            if snapshot
+                .solar_inertial_relative_state(NaifBodyId::SUN, NaifBodyId::EARTH)
+                .is_none()
+            {
+                return Some("Sun ephemeris state is unavailable".to_string());
+            }
+            if snapshot
+                .gravitational_parameter_m3_s2(NaifBodyId::SUN)
+                .is_none()
+            {
+                return Some("Sun gravitational parameter is unavailable".to_string());
+            }
+            None
+        }
+    }
+}
+
+/// Fail startup when the selected force model's declared terms cannot all be
+/// evaluated with the loaded datasets.
+pub fn validate_selected_force_model(
+    force_model: Res<ActiveForceModel>,
+    harmonics: Res<MeasuredGravityHarmonics>,
+    snapshot: Res<EphemerisSnapshot>,
+) {
+    if let Some(error) = force_model_data_error(force_model.0.tier(), &snapshot, harmonics.model())
+    {
+        panic!(
+            "selected gravity force model {:?} cannot run: {error}",
+            force_model.0.tier()
+        );
+    }
+}
 
 /// Compute the authoritative gravitational acceleration from each rocket's
 /// typed dominant-body binding.
@@ -496,6 +596,45 @@ mod tests {
             )
             .length()
                 > 1.0e-8
+        );
+    }
+
+    #[test]
+    fn force_model_validation_reports_missing_required_data() {
+        let empty = EphemerisSnapshot::default();
+        for tier in [
+            ForceModelTier::TwoBody,
+            ForceModelTier::EarthJ2,
+            ForceModelTier::EarthHarmonics,
+            ForceModelTier::EarthMoonSun,
+            ForceModelTier::PlanetSun,
+        ] {
+            assert!(
+                force_model_data_error(tier, &empty, None).is_some(),
+                "{tier:?} must not start without its authoritative data"
+            );
+        }
+
+        let orientation = crate::domain::services::body_orientation::BodyOrientation::from_kernel(
+            NaifBodyId::EARTH,
+            TdbEpoch::j2000(),
+            "force-model-test".to_string(),
+            DQuat::IDENTITY,
+            DVec3::Z * (std::f64::consts::TAU / (23.934 * 3_600.0)),
+        );
+        let complete_j2 = EphemerisSnapshot::from_states_orientations_and_gravitational_parameters(
+            Vec::new(),
+            vec![orientation],
+            vec![(NaifBodyId::EARTH, gravitational_parameter(5.97237e24))],
+        )
+        .with_earth_j2_model(EarthJ2GravityModel {
+            model_id: "test".to_string(),
+            reference_radius_m: 6_378_136.3,
+            j2: 1.082_626_173_852_222_7e-3,
+        });
+        assert_eq!(
+            force_model_data_error(ForceModelTier::EarthJ2, &complete_j2, None),
+            None
         );
     }
 

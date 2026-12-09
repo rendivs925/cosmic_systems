@@ -65,6 +65,9 @@ evaluates fully normalized coefficients in IAU body-fixed axes, and rotates the
 result through the shared orientation snapshot; the runtime keeps the DE440 μ
 rather than the source-file GM. Lunar and solar terms are same-epoch
 differential accelerations relative to the accelerating bound-planet origin.
+Rocket startup validates every term declared by the selected tier and fails with
+the missing dataset named; it does not silently fall back to a lower-fidelity
+model while still reporting the selected tier.
 
 ## Long-Arc Numerical Budgets
 

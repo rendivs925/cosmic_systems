@@ -95,6 +95,9 @@ atmosphere/recovery -> guidance -> control -> actuation -> gravity
 - Aerodynamics consumes the shared atmosphere/flight-condition sample. Do not
   reimplement density, Mach, dynamic pressure, drag, or lift locally.
 - Use the existing gravity/orbital service. A rocket never owns a special planetary-gravity model.
+- A selected force-model tier must have every dataset its terms declare.
+  `validate_selected_force_model` fails rocket startup with the missing file
+  named; do not restore a silent point-mass fallback under the same tier label.
 - Ground contact consumes `TerrainSource` through `terrain_collision.rs`; visual
   terrain or camera-relative coordinates must never determine landing physics.
 
