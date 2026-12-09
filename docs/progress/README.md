@@ -81,6 +81,14 @@ nutation table is merged into the physical body so repeated loads can no longer
 silently drop the 2e-5 rad correction. See
 [`2026-12-09-ephemeris-time-authority.md`](2026-12-09-ephemeris-time-authority.md).
 
+**2026-12-09 orbital mechanics audit:** corrected the bi-elliptic transfer
+duration, open-conic mean anomaly, lowering-transfer phase classification,
+reflected-frame RAAN/argument of periapsis, and the debug trajectory
+reconstruction. Also fixed the body-relative patched-conics stop radius,
+prediction start-epoch provenance, hyperbolic ascent cutoff, and the duplicate
+gravitational constant. See
+[`2026-12-09-orbital-mechanics-audit.md`](2026-12-09-orbital-mechanics-audit.md).
+
 **2026-12-08 terrain preprocessing:** erosion/hydrology tiles for all eight
 launch regions now ship as a read-only pack, and rendered cover at LOD 9 and
 below uses the preprocessed measured base instead of simulating the eroded

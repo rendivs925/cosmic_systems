@@ -534,6 +534,14 @@ mod tests {
             "bi-elliptic via {} m must take far longer",
             rb
         );
+        // Independent half-period sum for a1 = 253,500,000 m and
+        // a2 = 300,000,000 m at mu = 3.986e14 m^3/s^2. Factoring the square
+        // root over a1^3 + a2^3 understates this by ~29 %.
+        assert!(
+            (b.transfer_time_s - 1_452_750.700_852_619).abs() < 1.0e-6,
+            "bi-elliptic duration {} s is not the sum of the two half-periods",
+            b.transfer_time_s
+        );
     }
 
     #[test]
@@ -627,18 +635,31 @@ mod tests {
 
         // Still in the parking orbit: apoapsis not yet raised.
         assert_eq!(
-            transfer_burn_phase(r_now, target, r_now + 50_000.0, 0.007),
+            transfer_burn_phase(r_now, target, r_now + 50_000.0, r_now, 0.007),
             TransferBurnPhase::Departure
         );
         // Apoapsis at the target but still elliptical: coasting.
         assert_eq!(
-            transfer_burn_phase(r_now, target, target, 0.15),
+            transfer_burn_phase(r_now, target, target, r_now, 0.15),
             TransferBurnPhase::Coast
         );
         // Circularized at the target: done.
         assert_eq!(
-            transfer_burn_phase(target, target, target, 0.001),
+            transfer_burn_phase(target, target, target, target, 0.001),
             TransferBurnPhase::Done
+        );
+
+        // Lowering: the transfer's current point is apoapsis, and the burn
+        // ends when periapsis reaches the target.
+        let parking = 10_000_000.0_f64;
+        let lower_target = 7_000_000.0_f64;
+        assert_eq!(
+            transfer_burn_phase(parking, lower_target, parking, parking, 0.0),
+            TransferBurnPhase::Departure
+        );
+        assert_eq!(
+            transfer_burn_phase(parking, lower_target, parking, lower_target, 0.1),
+            TransferBurnPhase::Coast
         );
     }
 

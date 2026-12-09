@@ -1186,8 +1186,11 @@ pub struct EntryBurnState {
     pub plan: crate::domain::services::guidance::EntryBurnPlan,
 }
 
-/// Orbital elements computed from rocket state vectors (planet-centered inertial frame).
-/// Updated by orbital_elements_system for telemetry and guidance.
+/// Orbital elements computed from the authoritative planet-centred inertial
+/// state. Inclination and the node are measured about the body's physical
+/// rotation axis; RAAN is measured from the fixed ICRF/J2000 `+X` projection
+/// stored in `reference_x_axis`, not the rotating prime meridian.
+/// Updated by `update_orbital_elements` for telemetry and guidance.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct OrbitalElements {
     pub semi_major_axis_m: f64,
@@ -1200,6 +1203,10 @@ pub struct OrbitalElements {
     pub orbital_period_s: f64,
     pub apoapsis_m: f64,
     pub periapsis_m: f64,
+    /// Inertial reference normal used for the element angles.
+    pub reference_normal: DVec3,
+    /// Fixed inertial in-plane reference direction used for RAAN.
+    pub reference_x_axis: DVec3,
 }
 
 /// Aggregated rocket telemetry for HUD, flight log, and external consumers.

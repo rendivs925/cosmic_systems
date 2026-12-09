@@ -393,11 +393,32 @@ pub fn planet_inertial_rotation_axis(orientation: &BodyOrientation) -> DVec3 {
     planet_inertial_spin_axis(orientation)
 }
 
-/// Inertial reference direction for right ascension within a planet's
-/// equatorial plane. Together with [`planet_inertial_spin_axis`], this defines
-/// the local orbital-element reference frame.
+/// Rotating body-fixed phase origin in the planet's equatorial plane. This is
+/// the body's prime meridian mapped into inertial space; it is useful for
+/// planet-relative phase but is **not** an inertial RAAN reference because it
+/// rotates with the body at the planet's spin rate.
 pub fn planet_equatorial_reference_x_axis(orientation: &BodyOrientation) -> DVec3 {
     body_fixed_to_planet_inertial_rotation(orientation) * DVec3::X
+}
+
+/// Fixed inertial reference direction for right ascension within a planet's
+/// equatorial plane.
+///
+/// This projects the ICRF/J2000 `+X` direction onto the plane normal to the
+/// physical rotation axis. It does not rotate with the body, so it is the
+/// correct phase origin for inertial RAAN and argument of periapsis. Use
+/// [`planet_inertial_rotation_axis`] as the reference normal together with
+/// [`crate::domain::services::physics_orbital::orbital_elements_from_state_in_reflected_frame`].
+pub fn inertial_equatorial_reference_x_axis(orientation: &BodyOrientation) -> DVec3 {
+    let normal = planet_inertial_rotation_axis(orientation);
+    let projected = DVec3::X - normal * DVec3::X.dot(normal);
+    if projected.length_squared() > 1.0e-24 {
+        projected.normalize()
+    } else {
+        // Degenerate only if the rotation axis points at ICRF +X. Any in-plane
+        // direction is then valid; retain the deterministic body phase origin.
+        planet_equatorial_reference_x_axis(orientation)
+    }
 }
 
 /// Local East-North-Up axes at a planet-centered inertial position.
@@ -599,6 +620,27 @@ mod tests {
         assert!((reference_x.length() - 1.0).abs() < 1e-12);
         assert!(spin_axis.dot(reference_x).abs() < 1e-12);
         assert!((spin_axis - icrf_j2000_to_solar_inertial(DVec3::Z)).length() < 1e-12);
+    }
+
+    #[test]
+    fn inertial_equatorial_reference_axis_does_not_rotate_with_the_body() {
+        let orientation = BodyOrientation::from_kernel(
+            NaifBodyId::EARTH,
+            TdbEpoch::j2000(),
+            "rotating-reference-test".to_string(),
+            DQuat::from_rotation_z(0.7),
+            DVec3::Z * (std::f64::consts::TAU / (23.934 * 3_600.0)),
+        );
+        let inertial = inertial_equatorial_reference_x_axis(&orientation);
+        let body = planet_equatorial_reference_x_axis(&orientation);
+        let rotation_axis = planet_inertial_rotation_axis(&orientation);
+
+        assert!(inertial.dot(rotation_axis).abs() < 1.0e-12);
+        assert!(inertial.dot(DVec3::X) > 0.999);
+        assert!(
+            (inertial - body).length() > 0.1,
+            "the inertial reference must differ from the rotating prime meridian"
+        );
     }
 
     #[test]

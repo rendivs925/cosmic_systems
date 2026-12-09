@@ -796,8 +796,9 @@ are in `reference_frames`; this table is the review checklist for new code.
 | --- | --- | --- |
 | `planet_inertial_enu_basis`, `prograde_ascending_node_launch_heading` | geometric pole (`planet_inertial_spin_axis`) | defines east `= up × pole` and north toward the pole; the returned azimuth still reaches the requested inclination about the rotation axis (tested) |
 | `surface_velocity_in_planet_inertial` | rotation sense from the negated transformed ICRF ω | eastward surface velocity |
-| `orbital_elements_from_state_in_reference_frame`, insertion acceptance, plane-change Δv | physical rotation axis (`planet_inertial_rotation_axis`) | inclination is defined about the angular-momentum axis by the right-hand rule |
-| `planet_equatorial_reference_x_axis` | body-fixed +X transformed at the current orientation | in-plane phase origin for node/periapsis; it is a phase convention, not an inclination reference |
+| `orbital_elements_from_state_in_reflected_frame`, insertion acceptance, plane-change Δv | physical rotation axis (`planet_inertial_rotation_axis`) | inclination is defined about the angular-momentum axis by the right-hand rule; the reflected entry point also corrects the mirrored node |
+| `planet_equatorial_reference_x_axis` | body-fixed +X transformed at the current orientation | rotating body-relative phase origin only; it is neither an inertial RAAN origin nor an inclination reference |
+| `inertial_equatorial_reference_x_axis` | ICRF/J2000 +X projected onto the current equator | fixed inertial phase origin for RAAN and argument of periapsis |
 | J2 acceleration, zonal harmonics | geometric pole | J2 is symmetric under axis reversal, so the sign is irrelevant; the full spherical-harmonic field is evaluated in the body-fixed frame, not from a pole |
 | sky/planet presentation, surface maps | body-fixed rotation | visual state only; never feeds orbital elements or guidance |
 

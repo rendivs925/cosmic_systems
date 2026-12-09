@@ -8,9 +8,9 @@ use crate::domain::services::guidance::{
     target_surface_range_errors_m, terminal_landing_guidance, transfer_burn_phase, AutopilotMode,
     DescentGuidanceConfig, EntryBurnCommand, TransferBurnPhase,
 };
-use crate::domain::services::physics_orbital::orbital_elements_from_state_in_reference_frame;
+use crate::domain::services::physics_orbital::orbital_elements_from_state_in_reflected_frame;
 use crate::domain::services::reference_frames::{
-    body_fixed_to_planet_inertial, geodetic_to_body_fixed, planet_equatorial_reference_x_axis,
+    body_fixed_to_planet_inertial, geodetic_to_body_fixed, inertial_equatorial_reference_x_axis,
     planet_inertial_rotation_axis, planet_inertial_spin_axis,
 };
 use crate::domain::services::rocket_propulsion::{
@@ -304,8 +304,8 @@ pub fn guidance_system(
         // elements reports 180°-i and the insertion target can never match.
         let reference_normal = planet_inertial_spin_axis(orientation);
         let rotation_axis = planet_inertial_rotation_axis(orientation);
-        let reference_x_axis = planet_equatorial_reference_x_axis(orientation);
-        let state_elements = orbital_elements_from_state_in_reference_frame(
+        let reference_x_axis = inertial_equatorial_reference_x_axis(orientation);
+        let state_elements = orbital_elements_from_state_in_reflected_frame(
             position_m,
             inertial_velocity_mps,
             mu,
@@ -498,8 +498,12 @@ pub fn guidance_system(
                 // apoapsis is a small prograde burn.
                 let target_apoapsis_radius =
                     radius_m + autopilot.target_orbit.target_apoapsis_altitude_m;
-                let apoapsis_reached = state_elements.apoapsis_m.is_finite()
-                    && state_elements.apoapsis_m >= target_apoapsis_radius;
+                // An open orbit has already exceeded any finite apoapsis
+                // target; do not let `is_finite()` hide that state and keep
+                // burning until propellant depletion.
+                let apoapsis_reached = state_elements.eccentricity >= 1.0
+                    || (state_elements.apoapsis_m.is_finite()
+                        && state_elements.apoapsis_m >= target_apoapsis_radius);
                 let above_atmosphere = altitude_m >= INSERTION_MIN_ALTITUDE_M;
                 if target_orbit_reached || (apoapsis_reached && above_atmosphere) {
                     autopilot.mode = AutopilotMode::OrbitInsertion;
@@ -523,6 +527,7 @@ pub fn guidance_system(
                     radius,
                     target_radius_m,
                     orbital.apoapsis_m,
+                    orbital.periapsis_m,
                     orbital.eccentricity,
                 ) {
                     TransferBurnPhase::Departure => {

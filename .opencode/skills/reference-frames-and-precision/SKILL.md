@@ -89,6 +89,14 @@ use the existing mapping between them.
 - `EphemerisSnapshot` supplies complete same-epoch DE440/PCK states and
   orientations. Derive solar-inertial presentation state through its existing
   adapters; do not restore analytic heliocentric presentation consumers.
+- The ICRF/J2000 to solar-inertial map is improper. Flight orbital elements must
+  use `orbital_elements_from_state_in_reflected_frame` with
+  `planet_inertial_rotation_axis` and
+  `inertial_equatorial_reference_x_axis`. Do not use the rotating
+  `planet_equatorial_reference_x_axis` as an inertial RAAN origin: it drifts at
+  the planet's spin rate. A consumer that reconstructs an orbit from elements
+  must also retain the reference normal and x-axis; reconstructing about world
+  `+Z` is wrong in the reflected frame.
 
 ## Tests
 

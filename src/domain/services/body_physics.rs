@@ -10,12 +10,15 @@
 //! Sources: CODATA 2018 gravitational constant; IAU 2015 nominal values for the
 //! body constants themselves live in `planet_configs.rs`.
 
-/// CODATA 2018 gravitational constant, m^3 kg^-1 s^-2.
-pub const GRAVITATIONAL_CONSTANT: f64 = 6.674_30e-11;
+/// CODATA 2018 gravitational constant, m^3 kg^-1 s^-2. Re-exported from the
+/// single gravity authority rather than duplicated here.
+pub use crate::domain::services::gravity::GRAVITATIONAL_CONSTANT;
 
-/// Mean surface gravity, m/s^2, from `g = GM/r^2`.
+/// Mean surface gravity, m/s^2, from `g = GM/r^2` using the catalog mass.
 ///
-/// Returns `None` for a non-positive radius.
+/// This is a display approximation: flight gravity uses the DE440 gravitational
+/// parameter, which differs from `G × catalog_mass` by about 3.4e-5 relative
+/// for Earth. Returns `None` for a non-positive radius.
 pub fn surface_gravity_mps2(mass_kg: f64, radius_km: f32) -> Option<f64> {
     let radius_m = f64::from(radius_km) * 1_000.0;
     if radius_m <= 0.0 || mass_kg <= 0.0 {

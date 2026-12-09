@@ -159,6 +159,10 @@ pub fn update_orbit_prediction_cache(
         return;
     }
 
+    let Ok(start_epoch) = sim_time.tdb_epoch() else {
+        cache.clear();
+        return;
+    };
     cache.prediction = if allowed {
         let central_body = NaifBodyId::for_catalog_name(&planet.domain_planet.name);
         central_body
@@ -169,6 +173,7 @@ pub fn update_orbit_prediction_cache(
                     planet_mu_m3_s2,
                     surface_radius_m,
                     central_body,
+                    start_epoch,
                 )
             })
             .unwrap_or_else(|| {
@@ -374,6 +379,7 @@ mod tests {
             earth_mu_m3_s2(),
             EARTH_RADIUS_M,
             NaifBodyId::EARTH,
+            crate::domain::services::ephemeris::TdbEpoch::j2000(),
         )
         .expect("valid orbital coast has a long-arc prediction");
         let second = predicted_two_body_long_arc(
@@ -382,6 +388,7 @@ mod tests {
             earth_mu_m3_s2(),
             EARTH_RADIUS_M,
             NaifBodyId::EARTH,
+            crate::domain::services::ephemeris::TdbEpoch::j2000(),
         )
         .expect("identical request remains valid");
 

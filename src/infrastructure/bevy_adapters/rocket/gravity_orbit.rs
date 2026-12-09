@@ -12,9 +12,9 @@ use crate::domain::services::gravity::{
 use crate::domain::services::gravity_harmonics::{
     spherical_harmonic_acceleration, SphericalHarmonicGravityModel,
 };
-use crate::domain::services::physics_orbital::orbital_elements_from_state_in_reference_frame;
+use crate::domain::services::physics_orbital::orbital_elements_from_state_in_reflected_frame;
 use crate::domain::services::reference_frames::{
-    icrf_j2000_to_solar_inertial, planet_equatorial_reference_x_axis,
+    icrf_j2000_to_solar_inertial, inertial_equatorial_reference_x_axis,
     planet_inertial_rotation_axis, planet_inertial_spin_axis, solar_inertial_to_icrf_j2000,
 };
 use crate::infrastructure::bevy_adapters::entity_components::PlanetComponent;
@@ -190,12 +190,14 @@ pub fn update_orbital_elements(
             continue;
         };
 
-        let state = orbital_elements_from_state_in_reference_frame(
+        let reference_normal = planet_inertial_rotation_axis(orientation);
+        let reference_x_axis = inertial_equatorial_reference_x_axis(orientation);
+        let state = orbital_elements_from_state_in_reflected_frame(
             rocket.dynamics.position_m,
             rocket.dynamics.velocity_mps,
             mu_m3_s2,
-            planet_inertial_rotation_axis(orientation),
-            planet_equatorial_reference_x_axis(orientation),
+            reference_normal,
+            reference_x_axis,
         );
         elements.semi_major_axis_m = state.semi_major_axis_m;
         elements.eccentricity = state.eccentricity;
@@ -207,6 +209,8 @@ pub fn update_orbital_elements(
         elements.orbital_period_s = state.orbital_period_s;
         elements.apoapsis_m = state.apoapsis_m;
         elements.periapsis_m = state.periapsis_m;
+        elements.reference_normal = reference_normal;
+        elements.reference_x_axis = reference_x_axis;
     }
 }
 
@@ -492,6 +496,89 @@ mod tests {
             )
             .length()
                 > 1.0e-8
+        );
+    }
+
+    #[test]
+    fn telemetry_elements_use_the_fixed_inertial_phase_origin() {
+        let a_m = 7_000_000.0;
+        let eccentricity = 0.1;
+        let inclination_rad = 30.0_f64.to_radians();
+        let raan_rad = 40.0_f64.to_radians();
+        let arg_periapsis_rad = 70.0_f64.to_radians();
+        let true_anomaly_rad = 20.0_f64.to_radians();
+        let earth_mu_m3_s2 = gravitational_parameter(5.97237e24);
+        let p_m = a_m * (1.0 - eccentricity * eccentricity);
+        let radius_m = p_m / (1.0 + eccentricity * true_anomaly_rad.cos());
+        let speed_scale = (earth_mu_m3_s2 / p_m).sqrt();
+        let position_perifocal_m = DVec3::new(
+            radius_m * true_anomaly_rad.cos(),
+            radius_m * true_anomaly_rad.sin(),
+            0.0,
+        );
+        let velocity_perifocal_mps = DVec3::new(
+            -speed_scale * true_anomaly_rad.sin(),
+            speed_scale * (eccentricity + true_anomaly_rad.cos()),
+            0.0,
+        );
+        let rotation = DQuat::from_rotation_z(raan_rad)
+            * DQuat::from_rotation_x(inclination_rad)
+            * DQuat::from_rotation_z(arg_periapsis_rad);
+        let position_m = icrf_j2000_to_solar_inertial(rotation * position_perifocal_m);
+        let velocity_mps = icrf_j2000_to_solar_inertial(rotation * velocity_perifocal_mps);
+
+        let orientation = crate::domain::services::body_orientation::BodyOrientation::from_kernel(
+            NaifBodyId::EARTH,
+            TdbEpoch::j2000(),
+            "telemetry-elements-test".to_string(),
+            DQuat::from_rotation_z(0.7),
+            DVec3::Z * (std::f64::consts::TAU / (23.934 * 3_600.0)),
+        );
+        let mut app = App::new();
+        app.insert_resource(
+            EphemerisSnapshot::from_states_orientations_and_gravitational_parameters(
+                Vec::new(),
+                vec![orientation.clone()],
+                vec![(NaifBodyId::EARTH, earth_mu_m3_s2)],
+            ),
+        );
+        app.world_mut().spawn(planet_component("Earth"));
+        let rocket = app
+            .world_mut()
+            .spawn((
+                RocketPlanetBinding {
+                    planet_name: CelestialBodyId::earth(),
+                },
+                RocketPhysicsState {
+                    dynamics: RocketDynamicsState::new(
+                        position_m,
+                        velocity_mps,
+                        DQuat::IDENTITY,
+                        1_000.0,
+                        DMat3::IDENTITY,
+                        DVec3::ZERO,
+                    ),
+                },
+                RocketMissionState::Ascent,
+                OrbitalElements::default(),
+            ))
+            .id();
+        app.add_systems(Update, update_orbital_elements);
+        app.update();
+
+        let elements = app.world().get::<OrbitalElements>(rocket).unwrap();
+        assert!((elements.inclination_rad - inclination_rad).abs() < 1.0e-10);
+        assert!((elements.longitude_ascending_node_rad - raan_rad).abs() < 1.0e-10);
+        assert!((elements.argument_of_periapsis_rad - arg_periapsis_rad).abs() < 1.0e-10);
+        assert!((elements.true_anomaly_rad - true_anomaly_rad).abs() < 1.0e-10);
+        assert!(
+            (elements.reference_normal - planet_inertial_rotation_axis(&orientation)).length()
+                < 1.0e-12
+        );
+        assert!(
+            (elements.reference_x_axis - inertial_equatorial_reference_x_axis(&orientation))
+                .length()
+                < 1.0e-12
         );
     }
 

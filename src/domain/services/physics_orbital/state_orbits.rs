@@ -199,8 +199,11 @@ pub fn apsis_endpoints_from_state(
     })
 }
 
-/// Compute orbital elements from position and velocity vectors in a planet-centered
-/// inertial frame. Uses the standard gravitational parameter μ = G·M.
+/// Compute orbital elements from position and velocity vectors in the
+/// solar-map/ecliptic convention, where `+Z` is the reference normal and `+X`
+/// is zero longitude. This is not the flight rotation-axis convention used by
+/// the reflected planet-centred inertial frame; flight consumers must use
+/// [`orbital_elements_from_state_in_reflected_frame`].
 pub fn orbital_elements_from_state(
     position_m: DVec3,
     velocity_mps: DVec3,
@@ -209,8 +212,8 @@ pub fn orbital_elements_from_state(
     orbital_elements_from_state_in_reference_frame(position_m, velocity_mps, mu, DVec3::Z, DVec3::X)
 }
 
-/// Compute osculating orbital elements in an explicit inertial reference
-/// frame. `reference_normal` is the reference plane normal and
+/// Compute osculating orbital elements in an explicit right-handed inertial
+/// reference frame. `reference_normal` is the reference plane normal and
 /// `reference_x_axis` defines zero longitude within that plane.
 pub fn orbital_elements_from_state_in_reference_frame(
     position_m: DVec3,
@@ -218,6 +221,58 @@ pub fn orbital_elements_from_state_in_reference_frame(
     mu: f64,
     reference_normal: DVec3,
     reference_x_axis: DVec3,
+) -> StateVectorOrbitalElements {
+    orbital_elements_from_state_in_frame(
+        position_m,
+        velocity_mps,
+        mu,
+        reference_normal,
+        reference_x_axis,
+        ElementFrameHandedness::RightHanded,
+    )
+}
+
+/// Compute osculating orbital elements from a state expressed in the project's
+/// reflected planet-centred inertial frame.
+///
+/// The ICRF/J2000 to solar-inertial map has determinant −1, so `r × v` is the
+/// negative of the physical angular momentum. That makes the ordinary node
+/// `normal × h` the physical descending node. This entry point flips the node
+/// back to the physical ascending node while keeping the cross-product
+/// inclination and true-anomaly sense. Pass the physical rotation axis as
+/// `reference_normal` and a fixed inertial in-plane direction as
+/// `reference_x_axis`; the rotating body-fixed prime meridian is not an
+/// inertial RAAN reference.
+pub fn orbital_elements_from_state_in_reflected_frame(
+    position_m: DVec3,
+    velocity_mps: DVec3,
+    mu: f64,
+    reference_normal: DVec3,
+    reference_x_axis: DVec3,
+) -> StateVectorOrbitalElements {
+    orbital_elements_from_state_in_frame(
+        position_m,
+        velocity_mps,
+        mu,
+        reference_normal,
+        reference_x_axis,
+        ElementFrameHandedness::Reflected,
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ElementFrameHandedness {
+    RightHanded,
+    Reflected,
+}
+
+fn orbital_elements_from_state_in_frame(
+    position_m: DVec3,
+    velocity_mps: DVec3,
+    mu: f64,
+    reference_normal: DVec3,
+    reference_x_axis: DVec3,
+    handedness: ElementFrameHandedness,
 ) -> StateVectorOrbitalElements {
     let r = position_m;
     let v = velocity_mps;
@@ -230,9 +285,14 @@ pub fn orbital_elements_from_state_in_reference_frame(
     let h = r.cross(v);
     let h_mag = h.length();
 
-    // Node vector: n = k × h, where k is the caller's reference-plane normal.
-    let n = reference_normal.cross(h);
-    let n_mag = n.length();
+    // Node vector. A right-handed frame uses n = k × h. In the project's
+    // reflected frame h is the negative of the physical angular momentum, so
+    // the physical ascending node is n = h × k instead.
+    let node = match handedness {
+        ElementFrameHandedness::RightHanded => reference_normal.cross(h),
+        ElementFrameHandedness::Reflected => h.cross(reference_normal),
+    };
+    let n_mag = node.length();
 
     // Specific orbital energy: ε = v²/2 - μ/r
     let r_mag = r.length();
@@ -259,14 +319,14 @@ pub fn orbital_elements_from_state_in_reference_frame(
 
     // Longitude of ascending node is measured from the supplied in-plane axis.
     let longitude_ascending_node = if n_mag > 1e-12 {
-        positive_angle(reference_x_axis, n, reference_normal)
+        positive_angle(reference_x_axis, node, reference_normal)
     } else {
         0.0
     };
 
     // Argument of periapsis is measured from the ascending node around h.
     let argument_of_periapsis = if n_mag > 1e-12 && eccentricity > 1e-12 {
-        positive_angle(n, e_vec, h)
+        positive_angle(node, e_vec, h)
     } else {
         0.0
     };
@@ -277,13 +337,16 @@ pub fn orbital_elements_from_state_in_reference_frame(
     } else {
         // Circular orbit: use angle from ascending node
         if n_mag > 1e-12 {
-            positive_angle(n, r, h)
+            positive_angle(node, r, h)
         } else {
             0.0
         }
     };
 
-    // Mean anomaly via eccentric anomaly
+    // Mean anomaly. Elliptic motion uses Kepler's equation through the
+    // eccentric anomaly. Hyperbolic motion uses M = e·sinh(H) − H. A parabolic
+    // orbit has no periodic mean motion; use Barker's time-like anomaly
+    // D + D³/3, the conventional finite value for an open-conic display.
     let mean_anomaly = if eccentricity < 1.0 {
         let cos_e = (eccentricity + true_anomaly.cos()) / (1.0 + eccentricity * true_anomaly.cos());
         let eccentric_anomaly = cos_e.clamp(-1.0, 1.0).acos();
@@ -293,9 +356,32 @@ pub fn orbital_elements_from_state_in_reference_frame(
         } else {
             eccentric_anomaly - eccentricity * eccentric_anomaly.sin()
         }
+    } else if eccentricity > 1.0 + 1.0e-12 {
+        let signed_true_anomaly = if true_anomaly > std::f64::consts::PI {
+            true_anomaly - std::f64::consts::TAU
+        } else {
+            true_anomaly
+        };
+        let atanh_argument = ((eccentricity - 1.0) / (eccentricity + 1.0)).sqrt()
+            * (signed_true_anomaly * 0.5).tan();
+        if atanh_argument.abs() >= 1.0 {
+            f64::INFINITY.copysign(signed_true_anomaly)
+        } else {
+            let hyperbolic_anomaly = 2.0 * atanh_argument.atanh();
+            eccentricity * hyperbolic_anomaly.sinh() - hyperbolic_anomaly
+        }
     } else {
-        // For parabolic/hyperbolic, use true anomaly directly
-        true_anomaly
+        let signed_true_anomaly = if true_anomaly > std::f64::consts::PI {
+            true_anomaly - std::f64::consts::TAU
+        } else {
+            true_anomaly
+        };
+        let d = (signed_true_anomaly * 0.5).tan();
+        if d.is_finite() {
+            d + d.powi(3) / 3.0
+        } else {
+            d
+        }
     };
 
     // Orbital period: T = 2π√(a³/μ)
@@ -453,5 +539,93 @@ mod conic_tests {
             "parabolic periapsis {} should be {periapsis_m}",
             elements.periapsis_m
         );
+    }
+
+    #[test]
+    fn hyperbolic_mean_anomaly_uses_the_hyperbolic_anomaly() {
+        let periapsis_m = 6_671_000.0;
+        let (position, velocity) = conic_state(EARTH_MU, periapsis_m, 2.0, 60.0_f64.to_radians());
+        let elements = orbital_elements_from_state(position, velocity, EARTH_MU);
+
+        // M = e·sinh(H) − H with tanh(H/2) = sqrt((e−1)/(e+1))·tan(ν/2).
+        assert!((elements.mean_anomaly_rad - 0.806_852_819_440_054_7).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn parabolic_mean_anomaly_uses_barkers_equation() {
+        let periapsis_m = 6_671_000.0;
+        let (position, velocity) = conic_state(EARTH_MU, periapsis_m, 1.0, 60.0_f64.to_radians());
+        let elements = orbital_elements_from_state(position, velocity, EARTH_MU);
+
+        // Barker's time-like anomaly D + D³/3 with D = tan(ν/2).
+        assert!((elements.mean_anomaly_rad - 0.641_500_299_099_584_2).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn hyperbolic_mean_anomaly_is_signed_before_periapsis() {
+        let periapsis_m = 6_671_000.0;
+        let (position, velocity) = conic_state(EARTH_MU, periapsis_m, 2.0, 300.0_f64.to_radians());
+        let elements = orbital_elements_from_state(position, velocity, EARTH_MU);
+
+        assert!((elements.mean_anomaly_rad + 0.806_852_819_440_054).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn reflected_elements_recover_standard_inertial_angles() {
+        use crate::domain::math::DQuat;
+        use crate::domain::services::reference_frames::icrf_j2000_to_solar_inertial;
+
+        let a_m = 7_000_000.0;
+        let eccentricity = 0.1;
+        let inclination_rad = 30.0_f64.to_radians();
+        let raan_rad = 40.0_f64.to_radians();
+        let arg_periapsis_rad = 70.0_f64.to_radians();
+        let true_anomaly_rad = 20.0_f64.to_radians();
+        let p_m = a_m * (1.0 - eccentricity * eccentricity);
+        let radius_m = p_m / (1.0 + eccentricity * true_anomaly_rad.cos());
+        let speed_scale = (EARTH_MU / p_m).sqrt();
+        let position_perifocal_m = DVec3::new(
+            radius_m * true_anomaly_rad.cos(),
+            radius_m * true_anomaly_rad.sin(),
+            0.0,
+        );
+        let velocity_perifocal_mps = DVec3::new(
+            -speed_scale * true_anomaly_rad.sin(),
+            speed_scale * (eccentricity + true_anomaly_rad.cos()),
+            0.0,
+        );
+        let rotation = DQuat::from_rotation_z(raan_rad)
+            * DQuat::from_rotation_x(inclination_rad)
+            * DQuat::from_rotation_z(arg_periapsis_rad);
+        let position_icrf_m = rotation * position_perifocal_m;
+        let velocity_icrf_mps = rotation * velocity_perifocal_mps;
+
+        let reference = orbital_elements_from_state_in_reference_frame(
+            position_icrf_m,
+            velocity_icrf_mps,
+            EARTH_MU,
+            DVec3::Z,
+            DVec3::X,
+        );
+        assert!((reference.inclination_rad - inclination_rad).abs() < 1.0e-10);
+        assert!((reference.longitude_ascending_node_rad - raan_rad).abs() < 1.0e-10);
+        assert!((reference.argument_of_periapsis_rad - arg_periapsis_rad).abs() < 1.0e-10);
+        assert!((reference.true_anomaly_rad - true_anomaly_rad).abs() < 1.0e-10);
+
+        let position_reflected_m = icrf_j2000_to_solar_inertial(position_icrf_m);
+        let velocity_reflected_mps = icrf_j2000_to_solar_inertial(velocity_icrf_mps);
+        let rotation_axis_in_reflected = -icrf_j2000_to_solar_inertial(DVec3::Z);
+        let inertial_x_in_reflected = icrf_j2000_to_solar_inertial(DVec3::X);
+        let reflected = orbital_elements_from_state_in_reflected_frame(
+            position_reflected_m,
+            velocity_reflected_mps,
+            EARTH_MU,
+            rotation_axis_in_reflected,
+            inertial_x_in_reflected,
+        );
+        assert!((reflected.inclination_rad - inclination_rad).abs() < 1.0e-10);
+        assert!((reflected.longitude_ascending_node_rad - raan_rad).abs() < 1.0e-10);
+        assert!((reflected.argument_of_periapsis_rad - arg_periapsis_rad).abs() < 1.0e-10);
+        assert!((reflected.true_anomaly_rad - true_anomaly_rad).abs() < 1.0e-10);
     }
 }

@@ -91,7 +91,11 @@ pub fn bielliptic_transfer(r1_m: f64, r2_m: f64, rb_m: f64, mu_m3_s2: f64) -> Bi
     let dv_mid =
         (vis_viva_speed_mps(mu_m3_s2, rb_m, a2) - vis_viva_speed_mps(mu_m3_s2, rb_m, a1)).abs();
     let dv2 = (circular_speed_mps(mu_m3_s2, r2_m) - vis_viva_speed_mps(mu_m3_s2, r2_m, a2)).abs();
-    let time = std::f64::consts::PI * ((a1.powi(3) + a2.powi(3)) / mu_m3_s2).sqrt();
+    // The transfer is two half-ellipses: half-period of the first plus
+    // half-period of the second. Factoring the square root over a sum would
+    // underestimate the coast by the cross term.
+    let time =
+        std::f64::consts::PI * ((a1.powi(3) / mu_m3_s2).sqrt() + (a2.powi(3) / mu_m3_s2).sqrt());
     BiellipticSolution {
         departure_dv_mps: dv1,
         mid_dv_mps: dv_mid,
@@ -143,16 +147,20 @@ pub fn transfer_burn_phase(
     current_radius_m: f64,
     target_radius_m: f64,
     apoapsis_m: f64,
+    periapsis_m: f64,
     eccentricity: f64,
 ) -> TransferBurnPhase {
     if (current_radius_m - target_radius_m).abs() < 1.0 && eccentricity < 0.01 {
         return TransferBurnPhase::Done;
     }
     let raising = target_radius_m > current_radius_m;
+    // Raising a circular orbit targets apoapsis; lowering it targets
+    // periapsis, because a retrograde burn at the current radius makes that
+    // point the transfer apoapsis.
     let apsis_at_target = if raising {
         apoapsis_m >= target_radius_m * 0.999
     } else {
-        apoapsis_m <= target_radius_m * 1.001 || (current_radius_m - target_radius_m).abs() < 1.0
+        periapsis_m <= target_radius_m * 1.001
     };
     if !apsis_at_target {
         return TransferBurnPhase::Departure;

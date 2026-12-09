@@ -220,7 +220,9 @@ pub fn predict_patched_conics_until_radius(
         r = r_next;
         v = v_next;
         points.push(make_point(s as f64 * step_s, r, v, current_body, bodies));
-        if stop_radius_m.is_some_and(|radius_m| r.length() <= radius_m) {
+        if stop_radius_m
+            .is_some_and(|radius_m| (r - bodies[current_body].position_m).length() <= radius_m)
+        {
             break;
         }
     }
@@ -480,6 +482,36 @@ mod tests {
         );
         // Only one crossing in this simplified two-body system.
         assert_eq!(pred.body_transitions.len(), 1);
+    }
+
+    #[test]
+    fn surface_stop_radius_is_measured_from_the_central_body() {
+        let body_position_m = DVec3::new(1.0e7, 2.0e6, -3.0e6);
+        let body_radius_m = 6_371_000.0;
+        let body = GravityBody::from_gravitational_parameter(
+            "offset",
+            body_position_m,
+            gravitational_parameter(EARTH_MASS_KG),
+        );
+        let start = body_position_m + DVec3::X * (body_radius_m + 10_000.0);
+        let prediction = predict_patched_conics_until_radius(
+            &[body],
+            start,
+            -DVec3::X * 100.0,
+            2_000.0,
+            1.0,
+            Some(body_radius_m),
+        );
+
+        let last = prediction.points.last().expect("surface impact sample");
+        assert!(
+            (last.position_m - body_position_m).length() <= body_radius_m + 1.0,
+            "prediction did not stop at the body-relative surface"
+        );
+        assert!(
+            prediction.points.len() < 2_000,
+            "origin-relative radius would not have stopped at the body surface"
+        );
     }
 
     #[test]

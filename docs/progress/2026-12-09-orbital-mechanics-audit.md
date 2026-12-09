@@ -1,0 +1,146 @@
+# 2026-12-09 — Orbital mechanics audit and element-frame correction
+
+Scope: `src/domain/services/physics_orbital/`,
+`src/domain/services/guidance/transfer.rs`,
+`src/domain/services/trajectory.rs`,
+`src/domain/services/reference_frames.rs`,
+`src/domain/services/body_physics.rs`, and the rocket orbital-element /
+prediction adapters.
+
+## Confirmed defects fixed
+
+1. **Bi-elliptic transfer duration was 29 % short.**
+   `bielliptic_transfer` used `π·sqrt((a1³ + a2³)/μ)`. A bi-elliptic transfer is
+   two half-ellipses, so the duration is
+   `π·sqrt(a1³/μ) + π·sqrt(a2³/μ)`. For `r1 = 7,000 km`, `r2 = 100,000 km`,
+   `rb = 500,000 km`, `μ = 3.986e14 m³/s²`, the code returned
+   `1,035,326.7 s` instead of `1,452,750.7 s`.
+
+2. **Open-conic mean anomaly was true anomaly.**
+   For `e >= 1`, `orbital_elements_from_state_in_reference_frame` returned
+   `true_anomaly` as `mean_anomaly_rad`. Hyperbolic motion now uses
+   `M = e·sinh(H) − H` with
+   `tanh(H/2) = sqrt((e−1)/(e+1))·tan(ν/2)`; parabolic motion uses Barker's
+   time-like anomaly `D + D³/3`, `D = tan(ν/2)`. At `e = 2`, `ν = 60°` the old
+   value was `1.047197551 rad` instead of `0.806852819 rad` (+0.240 rad).
+
+3. **Lowering transfers never left `Departure`.**
+   `transfer_burn_phase` tested apoapsis for both directions. A retrograde burn
+   from a circular orbit makes the current radius the transfer apoapsis, so the
+   departure ends when **periapsis** reaches the target. The function now takes
+   `periapsis_m` and uses `periapsis_m <= target_radius_m * 1.001` when
+   lowering. The rocket `Transfer` branch passes `orbital.periapsis_m`.
+
+4. **RAAN and argument of periapsis were not standard inertial elements.**
+   The ICRF/J2000 to solar-inertial map has determinant −1, so `r × v` is the
+   negative of the physical angular momentum. The old `normal × h` therefore
+   produced the physical descending node, and the phase origin was the rotating
+   body-fixed prime meridian. Two changes:
+   - `orbital_elements_from_state_in_reflected_frame` flips the node back with
+     `h × normal`, while keeping the cross-product inclination and true-anomaly
+     sense.
+   - `inertial_equatorial_reference_x_axis` projects ICRF/J2000 `+X` onto the
+     plane normal to the physical rotation axis. It does not rotate with the
+     body.
+   `update_orbital_elements` now stores the reflected-frame elements and the
+   reference basis in `OrbitalElements`.
+
+5. **Debug trajectory applied ω twice and used world +Z.**
+   `debug/trajectory.rs` rotated the perifocal state by ω and then applied the
+   perifocal-to-inertial matrix that already contains ω. It also reconstructed
+   about world +Z rather than the element reference normal. The sampler now uses
+   the perifocal coordinates once and maps them through
+   `(reference_x, normal × reference_x, −normal)`, the reflected image of the
+   element basis.
+
+6. **Patched-conics surface stop measured from the common origin.**
+   `predict_patched_conics_until_radius` compared `r.length()` with the stop
+   radius. It now compares `(r − bodies[current_body].position_m).length()`.
+   The current single-body caller was unaffected; the multi-body API was not.
+
+7. **Orbit prediction recorded a false start epoch.**
+   `predicted_two_body_long_arc` always built a `TdbEpoch::j2000()` request.
+   Two-body geometry is epoch-independent, but provenance and checkpoint epochs
+   were wrong. The function now takes the authoritative `start_epoch`, and the
+   orbit cache supplies `SimulationTime::tdb_epoch()`.
+
+8. **Hyperbolic ascent never triggered the apoapsis cutoff.**
+   `apoapsis_reached` required `apoapsis_m.is_finite()`. For `e >= 1` the
+   apoapsis is infinite, so an over-powered ascent could keep burning. The
+   predicate now treats `eccentricity >= 1.0` as already past the target
+   apoapsis.
+
+9. **Duplicate gravitational constant.**
+   `body_physics` defined a second `6.67430e-11`. It now re-exports the single
+   definition from `gravity.rs`.
+
+## Regression tests added
+
+- `bielliptic_ratio_boundary_and_budget` now checks the independent
+  `1,452,750.700852619 s` half-period sum.
+- `hyperbolic_mean_anomaly_uses_the_hyperbolic_anomaly`
+- `parabolic_mean_anomaly_uses_barkers_equation`
+- `hyperbolic_mean_anomaly_is_signed_before_periapsis`
+- `reflected_elements_recover_standard_inertial_angles`
+- `inertial_equatorial_reference_axis_does_not_rotate_with_the_body`
+- `telemetry_elements_use_the_fixed_inertial_phase_origin`
+- `sampled_orbit_uses_the_element_reference_frame`
+- `surface_stop_radius_is_measured_from_the_central_body`
+- `transfer_phase_classification_walks_burn_coast_burn` now covers lowering.
+
+## Verification
+
+Ran on this checkout with the pinned kernels present:
+
+```text
+cargo fmt --check
+cargo check --features dem
+cargo test --lib --features dem physics_orbital
+cargo test --lib --features dem reference_frames
+cargo test --lib --features dem guidance::
+cargo test --lib --features dem trajectory::
+cargo test --lib --features dem gravity_orbit
+cargo test --lib --features dem rocket::orbit
+cargo test --lib --features dem rocket::debug::trajectory
+cargo test --lib --features dem
+cargo run --bin scientific_validation
+```
+
+- Physics-orbital: 26 passed.
+- Reference frames: 22 passed.
+- Guidance: 58 passed.
+- Trajectory: 9 passed.
+- Gravity/orbit adapter: 7 passed.
+- Rocket orbit prediction: 13 passed.
+- Debug trajectory: 1 passed.
+- Full library suite: 1428 passed, 2 failed, 2 ignored.
+- Scientific validation: 6 passed, 0 failed, 0 unverified.
+
+The two full-suite failures are the pre-existing, unrelated terrain and
+headless deck-landing tests:
+
+- `terrain::streaming::tests::papua_prelaunch_selects_and_requests_scatter_lods`
+- `application::headless_scenario::tests::committed_deck_landing_reproduces_its_verified_touchdown`
+  (records a 25.4 m/s water impact and therefore a crash)
+
+`cargo clippy --features dem -- -D warnings` is still blocked by the
+pre-existing unused `mut`/`vegetation` binding at
+`src/infrastructure/bevy_adapters/terrain/render.rs:2178`.
+
+## Remaining, not changed
+
+- Patched conics still select the central body by instantaneous acceleration
+  dominance, not the documented `a·(m/M)^(2/5)` SOI. For Earth–Sun the two
+  boundaries differ by 3.57×. The current rocket prediction uses one body at the
+  origin, so flight display is unaffected; the multi-body API remains a
+  documented approximation rather than a classic SOI patcher.
+- A selected `EarthHarmonics` tier still falls back to point mass when the
+  package is absent, while telemetry reports the selected tier. This needs a
+  fail-fast or a degraded-term report.
+- Display helpers in `body_physics` still derive `g` and escape speed from
+  `G × catalog_mass`; flight uses DE440 GM. Earth differs by 3.4e-5 relative.
+- The scientific-validation runner still evaluates only two-body gravity and
+  propagation cases. There is no external multi-body, high-eccentricity,
+  hyperbolic, element round-trip, or close-approach validation.
+- Runtime/device verification was not possible here: no Android device is
+  attached and no display is used for this audit.

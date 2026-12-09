@@ -1,7 +1,7 @@
 //! Pure orbit-prediction types and the patched-conics sampling API.
 
 use super::super::components::RocketMissionState;
-use crate::domain::services::ephemeris::NaifBodyId;
+use crate::domain::services::ephemeris::{NaifBodyId, TdbEpoch};
 use crate::domain::services::gravity::{ForceModelConfig, ForceModelTier};
 use crate::domain::services::long_arc_propagation::{
     LongArcIntegrationSettings, LongArcPropagationRequest, LongArcState, TwoBodyAccelerationModel,
@@ -241,6 +241,7 @@ pub fn predicted_two_body_long_arc(
     planet_mu_m3_s2: f64,
     surface_radius_m: f64,
     central_body: NaifBodyId,
+    start_epoch: TdbEpoch,
 ) -> Option<OrbitPrediction> {
     let speed = velocity_mps.length();
     if !position_m.is_finite()
@@ -278,7 +279,7 @@ pub fn predicted_two_body_long_arc(
         .collect();
     let request = LongArcPropagationRequest::new(
         LongArcState::new(position_m, velocity_mps),
-        crate::domain::services::ephemeris::TdbEpoch::j2000(),
+        start_epoch,
         central_body,
         ForceModelConfig::new(ForceModelTier::TwoBody),
         LongArcIntegrationSettings::default(),
