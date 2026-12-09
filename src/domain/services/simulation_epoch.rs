@@ -85,7 +85,11 @@ impl LeapSecondTable {
             .split_once("DELTET/DELTA_AT")
             .ok_or(SimulationEpochError::MissingLskField("DELTET/DELTA_AT"))?;
         let mut entries = Vec::new();
-        for line in delta_at_contents.lines().skip(1) {
+        // NAIF LSK files put the first `DELTA_AT` entry on the same line as the
+        // assignment (for example `DELTET/DELTA_AT = ( 10, @1972-JAN-1`). Keep
+        // that line: skipping the remainder's first line silently drops the
+        // first leap-second interval, which makes valid 1972 UTC dates fail.
+        for line in delta_at_contents.lines() {
             let trimmed = line.trim();
             if trimmed.starts_with(')') {
                 break;
@@ -109,9 +113,10 @@ impl LeapSecondTable {
             });
         }
         if entries.is_empty()
-            || !entries
-                .windows(2)
-                .all(|pair| pair[0].effective_utc_jd < pair[1].effective_utc_jd)
+            || !entries.windows(2).all(|pair| {
+                pair[0].effective_utc_jd < pair[1].effective_utc_jd
+                    && pair[0].tai_minus_utc_seconds <= pair[1].tai_minus_utc_seconds
+            })
         {
             return Err(SimulationEpochError::InvalidLskLeapSecondTable);
         }
@@ -156,14 +161,28 @@ impl LeapSecondTable {
                 - self.tdb_minus_tt_seconds(tt_julian_date) / SECONDS_PER_DAY;
         }
         let tai_julian_date = tt_julian_date - TT_MINUS_TAI_SECONDS / SECONDS_PER_DAY;
-        let mut utc_julian_date = tai_julian_date
-            - self
-                .entries
-                .last()
-                .expect("validated non-empty LSK table")
-                .tai_minus_utc_seconds
-                / SECONDS_PER_DAY;
-        utc_julian_date = tai_julian_date - self.tai_minus_utc(utc_julian_date)? / SECONDS_PER_DAY;
+        // UTC = TAI - (TAI - UTC). The offset is a step function of UTC, so a
+        // single correction seeded from the latest offset selects the previous
+        // interval for the first seconds after a leap second. Find the latest
+        // entry whose TAI interval starts at or before this instant instead.
+        // An inserted leap-second instant has no unambiguous UTC Julian date in
+        // this representation; it resolves to the post-leap label rather than
+        // rejecting an otherwise valid dynamical epoch.
+        let offset_seconds = self
+            .entries
+            .iter()
+            .rev()
+            .find(|entry| {
+                tai_julian_date
+                    >= entry.effective_utc_jd + entry.tai_minus_utc_seconds / SECONDS_PER_DAY
+            })
+            .map(|entry| entry.tai_minus_utc_seconds)
+            .ok_or_else(|| {
+                SimulationEpochError::UtcOutsideLeapSecondCoverage(
+                    tai_julian_date - self.entries[0].tai_minus_utc_seconds / SECONDS_PER_DAY,
+                )
+            })?;
+        let utc_julian_date = tai_julian_date - offset_seconds / SECONDS_PER_DAY;
         Ok(ScientificEpoch {
             utc_julian_date,
             tai_julian_date,
@@ -391,6 +410,114 @@ mod tests {
                 .abs()
                 < 1.0e-4
         );
+    }
+
+    fn assert_utc_round_trip(table: &LeapSecondTable, utc: UtcDateTime) {
+        let source = table.epoch_from_utc(utc).expect("valid UTC instant");
+        let recovered = table
+            .epoch_from_tdb(source.tdb_epoch())
+            .expect("valid TDB instant");
+        let error_s =
+            (recovered.utc_julian_date() - source.utc_julian_date()).abs() * SECONDS_PER_DAY;
+        assert!(
+            error_s < 1.0e-6,
+            "UTC {utc:?} did not round-trip: error {error_s} s"
+        );
+    }
+
+    #[test]
+    fn lsk_keeps_the_first_1972_leap_second_entry() {
+        let table = LeapSecondTable::parse_lsk(NAIF0012).unwrap();
+        let epoch = table
+            .epoch_from_utc(UtcDateTime {
+                year: 1972,
+                month: 1,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0.0,
+            })
+            .expect("the first LSK entry covers 1972-01-01");
+
+        assert!(
+            ((epoch.tai_julian_date() - epoch.utc_julian_date()) * SECONDS_PER_DAY - 10.0).abs()
+                < 1.0e-4
+        );
+        assert_utc_round_trip(
+            &table,
+            UtcDateTime {
+                year: 1972,
+                month: 1,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0.0,
+            },
+        );
+    }
+
+    #[test]
+    fn tdb_to_utc_uses_the_offset_active_at_each_leap_second_boundary() {
+        let table = LeapSecondTable::parse_lsk(NAIF0012).unwrap();
+        for utc in [
+            UtcDateTime {
+                year: 1972,
+                month: 7,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0.0,
+            },
+            UtcDateTime {
+                year: 2006,
+                month: 1,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0.0,
+            },
+            UtcDateTime {
+                year: 2012,
+                month: 7,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0.0,
+            },
+            UtcDateTime {
+                year: 2015,
+                month: 7,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0.0,
+            },
+            UtcDateTime {
+                year: 2017,
+                month: 1,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0.0,
+            },
+        ] {
+            assert_utc_round_trip(&table, utc);
+            let boundary_jd = utc.julian_date().expect("valid calendar instant");
+            for offset_s in [-0.5, 0.5] {
+                let source = table
+                    .epoch_from_utc_julian_date(boundary_jd + offset_s / SECONDS_PER_DAY)
+                    .expect("a UTC instant adjacent to the leap second is valid");
+                let recovered = table
+                    .epoch_from_tdb(source.tdb_epoch())
+                    .expect("a TDB instant adjacent to the leap second is valid");
+                let error_s = (recovered.utc_julian_date() - source.utc_julian_date()).abs()
+                    * SECONDS_PER_DAY;
+                assert!(
+                    error_s < 1.0e-6,
+                    "UTC boundary {utc:?} offset {offset_s} s did not round-trip: error {error_s} s"
+                );
+            }
+        }
     }
 
     #[test]

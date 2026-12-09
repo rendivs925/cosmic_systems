@@ -74,6 +74,13 @@ march boil, paused water/cloud animation, starfield camera lag, and per-frame
 uniform re-extraction. See
 [`2026-12-09-rendering-temporal-stability.md`](2026-12-09-rendering-temporal-stability.md).
 
+**2026-12-09 ephemeris time authority:** the LSK parser no longer skips the
+1972-JAN-1 leap-second entry, TDB-to-UTC now selects the active leap-second
+interval (below 1e-6 s round-trip error at each tested boundary), and Mercury's PCK
+nutation table is merged into the physical body so repeated loads can no longer
+silently drop the 2e-5 rad correction. See
+[`2026-12-09-ephemeris-time-authority.md`](2026-12-09-ephemeris-time-authority.md).
+
 **2026-12-08 terrain preprocessing:** erosion/hydrology tiles for all eight
 launch regions now ship as a read-only pack, and rendered cover at LOD 9 and
 below uses the preprocessed measured base instead of simulating the eroded

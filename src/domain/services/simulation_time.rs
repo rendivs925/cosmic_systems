@@ -339,6 +339,34 @@ mod tests {
     }
 
     #[test]
+    fn selected_utc_start_publishes_the_correct_utc_across_a_leap_second() {
+        let mut sim = SimulationTime::new(60.0);
+        sim.configure_scientific_epoch(
+            LeapSecondTable::parse_lsk(include_str!(
+                "../../../assets/large_files/kernels/de440/naif0012.tls"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let selected = UtcDateTime {
+            year: 2015,
+            month: 7,
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0.0,
+        };
+        sim.set_scientific_epoch_from_utc(selected).unwrap();
+
+        let epoch = sim.scientific_epoch().unwrap();
+        let error_s = (epoch.utc_julian_date() - selected.julian_date().unwrap()).abs() * 86_400.0;
+        assert!(
+            error_s < 1.0e-6,
+            "selected UTC start published an epoch {error_s} s away"
+        );
+    }
+
+    #[test]
     fn high_warp_backlog_is_bounded_without_discarding_simulation_time() {
         let mut sim = SimulationTime::new(0.1);
         sim.set_time_acceleration(100.0);

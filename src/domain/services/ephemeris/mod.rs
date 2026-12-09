@@ -279,22 +279,161 @@ mod tests {
 
     #[test]
     fn embedded_kernel_set_matches_the_manifest_backed_authority() {
-        let ephemeris = SpiceEphemeris::load_embedded().unwrap();
-        let earth = ephemeris
-            .state(
-                NaifBodyId::EARTH,
-                NaifBodyId::SOLAR_SYSTEM_BARYCENTER,
-                TdbEpoch::j2000(),
-            )
-            .unwrap();
+        let embedded = SpiceEphemeris::load_embedded().unwrap();
+        let native = SpiceEphemeris::load("assets/configs/ephemeris/de440.ron").unwrap();
+        let epoch = TdbEpoch::j2000();
 
         assert_eq!(
-            ephemeris.provenance().manifest_id,
+            embedded.provenance().manifest_id,
             "naif-de440-egm2008-primary-v1"
         );
-        assert!(earth.position_m.is_finite());
-        assert!(earth.velocity_mps.is_finite());
-        assert!(LeapSecondTable::parse_lsk(ephemeris.leap_seconds_lsk()).is_ok());
+        assert_eq!(
+            embedded.provenance().manifest_id,
+            native.provenance().manifest_id
+        );
+        assert!(LeapSecondTable::parse_lsk(embedded.leap_seconds_lsk()).is_ok());
+
+        for target in NaifBodyId::kernel_backed_catalog_targets() {
+            let embedded_state = embedded
+                .state(target, NaifBodyId::SOLAR_SYSTEM_BARYCENTER, epoch)
+                .unwrap();
+            let native_state = native
+                .state(target, NaifBodyId::SOLAR_SYSTEM_BARYCENTER, epoch)
+                .unwrap();
+            assert_eq!(
+                embedded_state.position_m.to_array().map(f64::to_bits),
+                native_state.position_m.to_array().map(f64::to_bits),
+                "embedded and native position differ for NAIF {}",
+                target.value()
+            );
+            assert_eq!(
+                embedded_state.velocity_mps.to_array().map(f64::to_bits),
+                native_state.velocity_mps.to_array().map(f64::to_bits),
+                "embedded and native velocity differ for NAIF {}",
+                target.value()
+            );
+            if target.orientation_target().is_some() {
+                assert_eq!(
+                    embedded
+                        .gravitational_parameter_m3_s2(target)
+                        .unwrap()
+                        .to_bits(),
+                    native
+                        .gravitational_parameter_m3_s2(target)
+                        .unwrap()
+                        .to_bits(),
+                    "embedded and native GM differ for NAIF {}",
+                    target.value()
+                );
+                let embedded_orientation = embedded.orientation(target, epoch).unwrap();
+                let native_orientation = native.orientation(target, epoch).unwrap();
+                let component_error = embedded_orientation
+                    .inertial_to_body_fixed
+                    .to_array()
+                    .iter()
+                    .zip(native_orientation.inertial_to_body_fixed.to_array().iter())
+                    .map(|(left, right)| (left - right).abs())
+                    .fold(0.0_f64, f64::max);
+                assert!(
+                    component_error == 0.0,
+                    "embedded and native orientation differ for NAIF {} by {component_error}",
+                    target.value()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn provisioned_mercury_orientation_includes_the_pck_nutation_terms() {
+        let ephemeris = SpiceEphemeris::load("assets/configs/ephemeris/de440.ron").unwrap();
+        let orientation = ephemeris
+            .orientation(NaifBodyId::MERCURY_BARYCENTER, TdbEpoch::j2000())
+            .unwrap();
+
+        // Independent IAU_MERCURY check at J2000 using pck00011:
+        // RA = 281.0103 deg, Dec = 61.4155 deg, W = 329.5988 deg, with the
+        // BODY199_NUT_PREC_PM coefficients applied to the five
+        // BODY1_NUT_PREC_ANGLES. The nutation correction to W is
+        // +0.00114880462420058 deg; omitting it changes the quaternion by
+        // about 2e-5 rad (the defect this test guards).
+        let expected = [
+            -0.230_923_256_057_579_2,
+            -0.087_282_465_921_183_84,
+            0.163_189_055_983_849_17,
+            0.955_209_690_571_438_5,
+        ];
+        let actual = orientation.inertial_to_body_fixed.to_array();
+        for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+            assert!(
+                (actual - expected).abs() < 1.0e-9,
+                "Mercury quaternion component {index} was {actual}, expected {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_authority_loads_evaluate_identical_orientations() {
+        // The PCK parser must not let HashMap iteration order select the
+        // nutation-angle table. Before the single-object system merge, Mercury
+        // alternated between the correct IAU model and one that dropped the
+        // 2e-5 rad nutation correction on separate loads of the same manifest.
+        let first = SpiceEphemeris::load("assets/configs/ephemeris/de440.ron").unwrap();
+        let second = SpiceEphemeris::load("assets/configs/ephemeris/de440.ron").unwrap();
+        let epoch = TdbEpoch::j2000();
+
+        for target in NaifBodyId::kernel_backed_catalog_targets() {
+            if target.orientation_target().is_none() {
+                continue;
+            }
+            let a = first.orientation(target, epoch).unwrap();
+            let b = second.orientation(target, epoch).unwrap();
+            assert_eq!(
+                a.inertial_to_body_fixed.to_array().map(f64::to_bits),
+                b.inertial_to_body_fixed.to_array().map(f64::to_bits),
+                "repeated loads produced different orientation for NAIF {}",
+                target.value()
+            );
+            assert_eq!(
+                a.angular_velocity_inertial_rad_s
+                    .to_array()
+                    .map(f64::to_bits),
+                b.angular_velocity_inertial_rad_s
+                    .to_array()
+                    .map(f64::to_bits),
+                "repeated loads produced different angular velocity for NAIF {}",
+                target.value()
+            );
+        }
+    }
+
+    #[test]
+    fn state_rejects_an_epoch_outside_the_declared_coverage() {
+        let ephemeris = SpiceEphemeris::load("assets/configs/ephemeris/de440.ron").unwrap();
+        let coverage = ephemeris.provenance().coverage;
+        let outside = TdbEpoch::from_julian_date(coverage.end_julian_date_tdb + 1.0).unwrap();
+
+        assert!(matches!(
+            ephemeris.state(
+                NaifBodyId::EARTH,
+                NaifBodyId::SOLAR_SYSTEM_BARYCENTER,
+                outside,
+            ),
+            Err(EphemerisError::EpochOutsideCoverage { .. })
+        ));
+    }
+
+    #[test]
+    fn state_reports_an_unavailable_target_without_substitution() {
+        let ephemeris = SpiceEphemeris::load("assets/configs/ephemeris/de440.ron").unwrap();
+
+        assert!(matches!(
+            ephemeris.state(
+                NaifBodyId::new(999_999),
+                NaifBodyId::SOLAR_SYSTEM_BARYCENTER,
+                TdbEpoch::j2000(),
+            ),
+            Err(EphemerisError::StateEvaluation { .. })
+        ));
     }
 
     #[test]

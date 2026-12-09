@@ -92,6 +92,7 @@ impl SpiceEphemeris {
                     sanitize_mars_iau2000_override(&mut mars_override_items);
                     orientation_items.extend(mars_override_items);
                 }
+                merge_single_object_system_nutation(&mut orientation_items);
                 let gravitational_parameter_items =
                     parse_file::<_, TPCItem>(&gravitational_parameters.path, false).map_err(
                         |error| EphemerisError::KernelLoad {
@@ -248,6 +249,7 @@ impl SpiceEphemeris {
             sanitize_mars_iau2000_override(&mut mars_override);
             orientation.extend(mars_override);
         }
+        merge_single_object_system_nutation(&mut orientation);
         let gravitational_parameters =
             parse_embedded_tpc(&provenance, ScientificDatasetRole::GravitationalParameters)?;
         let planetary_data =
@@ -467,6 +469,37 @@ impl SpiceEphemeris {
             });
         }
         Ok(mu_m3_s2)
+    }
+}
+
+/// Merge single-object system nutation data into the physical body.
+///
+/// PCK files store the nutation/precession angle table under the system ID
+/// (1 for Mercury, 2 for Venus) while the physical body (199/299) carries the
+/// pole and prime-meridian coefficients. ANISE aliases the system ID to the
+/// body for frame lookup. The J2000 orientation ID is also 1, so the parent
+/// lookup can resolve to either body 1 or its alias depending on `HashMap`
+/// iteration order; in one case Mercury's nutation terms are silently dropped.
+/// Copying the system angle data onto the physical body makes both lookups
+/// agree and removes the order dependency.
+fn merge_single_object_system_nutation(items: &mut HashMap<i32, TPCItem>) {
+    for (system_id, body_id) in [(1, 199), (2, 299)] {
+        let angles = items
+            .get(&system_id)
+            .and_then(|system| system.data.get(&Parameter::NutPrecAngles).cloned());
+        let max_phase_degree = items
+            .get(&system_id)
+            .and_then(|system| system.data.get(&Parameter::MaxPhaseDegree).cloned());
+        let Some(body) = items.get_mut(&body_id) else {
+            continue;
+        };
+        if let Some(angles) = angles {
+            body.data.insert(Parameter::NutPrecAngles, angles);
+        }
+        if let Some(max_phase_degree) = max_phase_degree {
+            body.data
+                .insert(Parameter::MaxPhaseDegree, max_phase_degree);
+        }
     }
 }
 
