@@ -144,7 +144,7 @@ mod tests {
             ron::from_str(&source).expect("recorded reference cases should deserialize");
 
         assert_eq!(cases.validate(), Ok(()));
-        assert_eq!(cases.cases.len(), 10);
+        assert_eq!(cases.cases.len(), 13);
         assert!(matches!(
             cases.cases[0],
             ScientificReferenceCase::BodyState(_)
@@ -161,14 +161,14 @@ mod tests {
             cases.cases[3],
             ScientificReferenceCase::SunDirection(_)
         ));
-        assert!(matches!(
-            cases.cases[4],
-            ScientificReferenceCase::Gravity(_)
-        ));
+        // Two-body, J2, Earth-Moon-Sun, and planet-Sun acceleration cases.
+        for case in &cases.cases[4..8] {
+            assert!(matches!(case, ScientificReferenceCase::Gravity(_)));
+        }
         // The remaining cases are the two-body propagation set: the original
         // circular LEO arc plus high-eccentricity, hyperbolic, parabolic and
         // periapsis-passage conics generated with CSPICE.
-        for case in &cases.cases[5..] {
+        for case in &cases.cases[8..] {
             assert!(matches!(case, ScientificReferenceCase::Propagation(_)));
         }
     }

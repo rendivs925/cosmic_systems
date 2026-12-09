@@ -8,9 +8,10 @@ validated this repository.
 orientation, KSC Earth-fixed position, Sun-direction, Earth-GM, and two-body
 propagation values. The propagation set covers a circular one-day LEO arc plus
 high-eccentricity (`e = 0.9`), hyperbolic (`e = 2.0`), parabolic (`e = 1.0`) and
-periapsis-passage conics. It is likewise validation-only. Install SpiceyPy
-outside the repository, provision the pinned kernels, then run from the
-repository root:
+periapsis-passage conics. The acceleration set covers two-body, J2,
+Earth-Moon-Sun and planet-Sun at a 7000 km equatorial position. It is likewise
+validation-only. Install SpiceyPy outside the repository, provision the pinned
+kernels, then run from the repository root:
 
 ```sh
 PYTHONPATH=/tmp/opencode/spiceypy \
@@ -18,9 +19,10 @@ PYTHONPATH=/tmp/opencode/spiceypy \
 ```
 
 The CSPICE script uses `pck00011.tpc`, `gm_de440.tpc`, `de440s.bsp`, and
-`naif0012.tls`. It does not evaluate the project's J2 or Earth-Moon-Sun
-long-arc force tiers; those remain unverified until an approved independent
-propagator export is recorded.
+`naif0012.tls`. It evaluates the J2 and third-body acceleration terms from
+same-epoch CSPICE states, but not the project's J2 or Earth-Moon-Sun long-arc
+propagation; those remain unverified until an approved independent propagator
+export is recorded.
 
 1. Install the reviewed GMAT release for the validation run from the official
    [GMAT releases](https://github.com/GMAT/GMAT/releases). Record the release,

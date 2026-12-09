@@ -8,6 +8,7 @@ provisioned. It neither participates in runtime simulation nor updates cases.
 
 import argparse
 import math
+import re
 
 import spiceypy as spice
 
@@ -35,6 +36,9 @@ CASE_IDS = (
     "earth-two-body-hyperbolic-cspice",
     "earth-two-body-parabolic-cspice",
     "earth-two-body-periapsis-passage-cspice",
+    "earth-j2-7000km-cspice",
+    "earth-moon-sun-7000km-cspice",
+    "planet-sun-7000km-cspice",
 )
 
 # Periapsis radius, eccentricity and starting true anomaly for the propagation
@@ -62,6 +66,49 @@ def conic_state(rp_km, eccentricity, true_anomaly_deg, gm_km3_s2):
         -speed_scale * math.sin(true_anomaly_rad),
         speed_scale * (eccentricity + math.cos(true_anomaly_rad)),
         0.0,
+    ]
+
+
+def point_mass_acceleration(position_km, gm_km3_s2, body_km):
+    offset = [p - b for p, b in zip(position_km, body_km)]
+    distance = math.sqrt(sum(value * value for value in offset))
+    return [-gm_km3_s2 * value / distance**3 for value in offset]
+
+
+def differential_acceleration(position_km, body_km, gm_km3_s2):
+    """Same-epoch tidal acceleration relative to the accelerating Earth origin."""
+    to_body = [b - p for p, b in zip(position_km, body_km)]
+    body_distance = math.sqrt(sum(value * value for value in to_body))
+    origin_distance = math.sqrt(sum(value * value for value in body_km))
+    return [
+        gm_km3_s2 * (offset / body_distance**3 - origin / origin_distance**3)
+        for offset, origin in zip(to_body, body_km)
+    ]
+
+
+def load_earth_j2_model():
+    """Read the pinned EGM2008 degree-two values used by the runtime."""
+    text = open(
+        "assets/large_files/kernels/de440/egm2008_earth_j2.ron", encoding="utf-8"
+    ).read()
+    reference_radius_m = float(
+        re.search(r"reference_radius_m:\s*([0-9_.eE+-]+)", text).group(1).replace("_", "")
+    )
+    j2 = float(re.search(r"j2:\s*([0-9_.eE+-]+)", text).group(1).replace("_", ""))
+    return reference_radius_m / 1000.0, j2
+
+
+def j2_acceleration(position_km, gm_km3_s2, model, pole):
+    reference_radius_km, j2 = model
+    r_sq = sum(value * value for value in position_km)
+    r = math.sqrt(r_sq)
+    pole_norm = math.sqrt(sum(value * value for value in pole))
+    pole = [value / pole_norm for value in pole]
+    z = sum(p * k for p, k in zip(position_km, pole))
+    factor = 1.5 * j2 * gm_km3_s2 * reference_radius_km**2 / (r_sq * r_sq * r)
+    return [
+        factor * (position_km[index] * (5.0 * z * z / r_sq - 1.0) - 2.0 * z * pole[index])
+        for index in range(3)
     ]
 
 
@@ -110,6 +157,52 @@ def main():
         print(f"{case_id} initial_state_m_mps", values(v * 1000.0 for v in initial_km_kmps))
         print(f"{case_id} final_state_m_mps", values(v * 1000.0 for v in final_km_kmps))
         print(f"{case_id} duration_s", format(duration_s, ".17g"))
+
+    vehicle_km = (7000.0, 0.0, 0.0)
+    vehicle_m = [value * 1000.0 for value in vehicle_km]
+    earth_point_km_s2 = point_mass_acceleration(vehicle_km, earth_gm_km3_s2, (0.0, 0.0, 0.0))
+
+    if selected_case in (None, "earth-j2-7000km-cspice"):
+        model = load_earth_j2_model()
+        pole = spice.pxform("IAU_EARTH", "J2000", epoch)[:, 2]
+        acceleration = [
+            point + j2
+            for point, j2 in zip(
+                earth_point_km_s2,
+                j2_acceleration(vehicle_km, earth_gm_km3_s2, model, pole),
+            )
+        ]
+        print(
+            "earth-j2-7000km-cspice acceleration_mps2",
+            values(value * 1000.0 for value in acceleration),
+        )
+
+    if selected_case in (None, "earth-moon-sun-7000km-cspice"):
+        acceleration = earth_point_km_s2[:]
+        for body in ("SUN", "MOON"):
+            mu = spice.bodvrd(body, "GM", 1)[1][0]
+            state, _ = spice.spkezr(body, epoch, "J2000", "NONE", "EARTH")
+            differential = differential_acceleration(vehicle_km, state[:3], mu)
+            acceleration = [a + b for a, b in zip(acceleration, differential)]
+        print(
+            "earth-moon-sun-7000km-cspice acceleration_mps2",
+            values(value * 1000.0 for value in acceleration),
+        )
+
+    if selected_case in (None, "planet-sun-7000km-cspice"):
+        sun_mu = spice.bodvrd("SUN", "GM", 1)[1][0]
+        sun_state, _ = spice.spkezr("SUN", epoch, "J2000", "NONE", "EARTH")
+        acceleration = [
+            point + tidal
+            for point, tidal in zip(
+                earth_point_km_s2,
+                differential_acceleration(vehicle_km, sun_state[:3], sun_mu),
+            )
+        ]
+        print(
+            "planet-sun-7000km-cspice acceleration_mps2",
+            values(value * 1000.0 for value in acceleration),
+        )
 
 
 if __name__ == "__main__":

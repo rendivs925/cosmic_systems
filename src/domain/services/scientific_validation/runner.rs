@@ -2,12 +2,13 @@
 //! contract and the runner that checks reference cases against it.
 
 use super::cases::*;
-use crate::domain::math::DVec3;
+use crate::domain::math::{DQuat, DVec3};
 use std::path::Path;
 
 use crate::domain::services::ephemeris::{NaifBodyId, SpiceEphemeris, TdbEpoch};
 use crate::domain::services::gravity::{
-    gravitational_acceleration_from_mu, ForceModelConfig, ForceModelTier,
+    differential_gravitational_acceleration_from_mu, earth_j2_acceleration,
+    gravitational_acceleration_from_mu, EarthJ2GravityModel, ForceModelConfig, ForceModelTier,
 };
 use crate::domain::services::long_arc_propagation::{
     LongArcIntegrationSettings, LongArcPropagationRequest, LongArcState, TwoBodyAccelerationModel,
@@ -38,6 +39,11 @@ pub trait ScientificStateAuthority {
 
     fn gravitational_parameter_m3_s2(&self, _: NaifBodyId) -> Result<f64, String> {
         Err("the configured authority cannot evaluate gravitational parameters".to_string())
+    }
+
+    /// EGM2008 degree-two model when the authority carries it.
+    fn earth_j2_model(&self) -> Option<EarthJ2GravityModel> {
+        None
     }
 }
 
@@ -89,6 +95,10 @@ impl ScientificStateAuthority for SpiceEphemeris {
     fn gravitational_parameter_m3_s2(&self, target: NaifBodyId) -> Result<f64, String> {
         SpiceEphemeris::gravitational_parameter_m3_s2(self, target)
             .map_err(|error| error.to_string())
+    }
+
+    fn earth_j2_model(&self) -> Option<EarthJ2GravityModel> {
+        Some(SpiceEphemeris::earth_j2_model(self).clone())
     }
 }
 
@@ -262,12 +272,21 @@ where
         case_id: ScientificReferenceCaseId,
         case: &GravityReferenceCase,
     ) -> ScientificValidationCaseResult {
-        if case.force_model != ScientificReferenceForceModel::TwoBody {
+        let coordinate_system = case.header.coordinate_system;
+        if coordinate_system.frame != ScientificReferenceFrame::PlanetCenteredIcrfJ2000
+            || coordinate_system.center != ScientificReferenceCenter::NaifBody(399)
+            || coordinate_system.time_scale != ScientificReferenceTimeScale::Tdb
+            || coordinate_system.units != ScientificReferenceUnits::SiMetersSeconds
+        {
             return ScientificValidationCaseResult::unverified(
                 case_id,
-                "the configured runner only evaluates independent two-body gravity cases",
+                "the gravity case is outside the runner's Earth-centred ICRF/TDB/SI contract",
             );
         }
+        let Ok(epoch) = TdbEpoch::from_julian_date(case.header.julian_date) else {
+            return ScientificValidationCaseResult::unverified(case_id, "the TDB epoch is invalid");
+        };
+        let vehicle_position_m = case.vehicle_position_m.as_dvec3();
         let mu_m3_s2 = match self
             .authority
             .gravitational_parameter_m3_s2(NaifBodyId::EARTH)
@@ -275,17 +294,77 @@ where
             Ok(value) => value,
             Err(error) => return ScientificValidationCaseResult::unverified(case_id, error),
         };
-        let actual = gravitational_acceleration_from_mu(
-            mu_m3_s2,
-            case.vehicle_position_m.as_dvec3(),
-            DVec3::ZERO,
-        );
+        let mut actual =
+            gravitational_acceleration_from_mu(mu_m3_s2, vehicle_position_m, DVec3::ZERO);
+        match case.force_model {
+            ScientificReferenceForceModel::TwoBody => {}
+            ScientificReferenceForceModel::EarthJ2 => {
+                let Some(model) = self.authority.earth_j2_model() else {
+                    return ScientificValidationCaseResult::unverified(
+                        case_id,
+                        "the authority does not carry an Earth J2 model",
+                    );
+                };
+                let orientation = match self.authority.orientation(NaifBodyId::EARTH, epoch) {
+                    Ok((orientation, _)) => orientation,
+                    Err(error) => {
+                        return ScientificValidationCaseResult::unverified(case_id, error)
+                    }
+                };
+                let inertial_to_body =
+                    DQuat::from_xyzw(orientation.x, orientation.y, orientation.z, orientation.w);
+                // IAU body +Z is the pole; rotate it back into the inertial frame.
+                let pole_inertial = inertial_to_body.inverse() * DVec3::Z;
+                actual +=
+                    earth_j2_acceleration(mu_m3_s2, vehicle_position_m, pole_inertial, &model);
+            }
+            ScientificReferenceForceModel::EarthMoonSun => {
+                match self.third_body_acceleration(NaifBodyId::SUN, epoch, vehicle_position_m) {
+                    Ok(acceleration) => actual += acceleration,
+                    Err(error) => {
+                        return ScientificValidationCaseResult::unverified(case_id, error)
+                    }
+                }
+                match self.third_body_acceleration(NaifBodyId::MOON, epoch, vehicle_position_m) {
+                    Ok(acceleration) => actual += acceleration,
+                    Err(error) => {
+                        return ScientificValidationCaseResult::unverified(case_id, error)
+                    }
+                }
+            }
+            ScientificReferenceForceModel::PlanetSun => {
+                match self.third_body_acceleration(NaifBodyId::SUN, epoch, vehicle_position_m) {
+                    Ok(acceleration) => actual += acceleration,
+                    Err(error) => {
+                        return ScientificValidationCaseResult::unverified(case_id, error)
+                    }
+                }
+            }
+        }
         Self::scalar_residual(
             case_id,
             actual.distance(case.expected_acceleration_mps2.as_dvec3()),
             case.maximum_acceleration_residual_mps2,
-            "two-body gravitational-acceleration residual in m/s^2",
+            "gravitational-acceleration residual in m/s^2",
         )
+    }
+
+    /// Same-epoch differential acceleration of one perturbing body relative to
+    /// the Earth-centred inertial origin.
+    fn third_body_acceleration(
+        &self,
+        body: NaifBodyId,
+        epoch: TdbEpoch,
+        vehicle_position_m: DVec3,
+    ) -> Result<DVec3, String> {
+        let state = self.authority.state(body, NaifBodyId::EARTH, epoch)?;
+        let mu_m3_s2 = self.authority.gravitational_parameter_m3_s2(body)?;
+        Ok(differential_gravitational_acceleration_from_mu(
+            mu_m3_s2,
+            vehicle_position_m,
+            DVec3::ZERO,
+            state.position_m.as_dvec3(),
+        ))
     }
 
     fn validate_propagation(

@@ -130,6 +130,78 @@
             expected_acceleration_mps2: (x: -8.13470276544944, y: 0.0, z: 0.0),
             maximum_acceleration_residual_mps2: 1.0e-10,
         )),
+        Gravity((
+            header: (
+                metadata: (
+                    id: ScientificReferenceCaseId("earth-j2-7000km-cspice"),
+                    source: (
+                        provider: NaifSpice,
+                        url: "https://naif.jpl.nasa.gov/naif/toolkit.html",
+                        source_version: "CSPICE_N0067 via SpiceyPy 8.4.0",
+                    ),
+                    generation_command: "PYTHONPATH=/tmp/opencode/spiceypy python3 scripts/scientific_validation/generate_spiceypy_reference_cases.py --case earth-j2-7000km-cspice",
+                    datasets: [
+                        (role: GravityModel, identifier: "gm_de440.tpc", version: "DE440", sha256: None),
+                        (role: Orientation, identifier: "pck00011.tpc", version: "N0067", sha256: None),
+                        (role: LeapSeconds, identifier: "naif0012.tls", version: "N0012", sha256: None),
+                    ],
+                ),
+                coordinate_system: (frame: PlanetCenteredIcrfJ2000, center: NaifBody(399), time_scale: Tdb, units: SiMetersSeconds),
+                julian_date: 2451545.0,
+            ),
+            force_model: EarthJ2,
+            vehicle_position_m: (x: 7.0e6, y: 0.0, z: 0.0),
+            expected_acceleration_mps2: (x: -8.1456701477416189, y: -0.0, z: -0.0),
+            maximum_acceleration_residual_mps2: 1.0e-11,
+        )),
+        Gravity((
+            header: (
+                metadata: (
+                    id: ScientificReferenceCaseId("earth-moon-sun-7000km-cspice"),
+                    source: (
+                        provider: NaifSpice,
+                        url: "https://naif.jpl.nasa.gov/naif/toolkit.html",
+                        source_version: "CSPICE_N0067 via SpiceyPy 8.4.0",
+                    ),
+                    generation_command: "PYTHONPATH=/tmp/opencode/spiceypy python3 scripts/scientific_validation/generate_spiceypy_reference_cases.py --case earth-moon-sun-7000km-cspice",
+                    datasets: [
+                        (role: Ephemeris, identifier: "de440s.bsp", version: "DE440s", sha256: None),
+                        (role: GravityModel, identifier: "gm_de440.tpc", version: "DE440", sha256: None),
+                        (role: LeapSeconds, identifier: "naif0012.tls", version: "N0012", sha256: None),
+                    ],
+                ),
+                coordinate_system: (frame: PlanetCenteredIcrfJ2000, center: NaifBody(399), time_scale: Tdb, units: SiMetersSeconds),
+                julian_date: 2451545.0,
+            ),
+            force_model: EarthMoonSun,
+            vehicle_position_m: (x: 7.0e6, y: 0.0, z: 0.0),
+            expected_acceleration_mps2: (x: -8.1347027226121789, y: 6.0153057980774909e-7, z: 1.5054142368093201e-7),
+            maximum_acceleration_residual_mps2: 1.0e-11,
+        )),
+        Gravity((
+            header: (
+                metadata: (
+                    id: ScientificReferenceCaseId("planet-sun-7000km-cspice"),
+                    source: (
+                        provider: NaifSpice,
+                        url: "https://naif.jpl.nasa.gov/naif/toolkit.html",
+                        source_version: "CSPICE_N0067 via SpiceyPy 8.4.0",
+                    ),
+                    generation_command: "PYTHONPATH=/tmp/opencode/spiceypy python3 scripts/scientific_validation/generate_spiceypy_reference_cases.py --case planet-sun-7000km-cspice",
+                    datasets: [
+                        (role: Ephemeris, identifier: "de440s.bsp", version: "DE440s", sha256: None),
+                        (role: GravityModel, identifier: "gm_de440.tpc", version: "DE440", sha256: None),
+                        (role: LeapSeconds, identifier: "naif0012.tls", version: "N0012", sha256: None),
+                    ],
+                ),
+                coordinate_system: (frame: PlanetCenteredIcrfJ2000, center: NaifBody(399), time_scale: Tdb, units: SiMetersSeconds),
+                julian_date: 2451545.0,
+            ),
+            force_model: PlanetSun,
+            vehicle_position_m: (x: 7.0e6, y: 0.0, z: 0.0),
+            expected_acceleration_mps2: (x: -8.1347030288858502, y: -1.4231586651392822e-7, z: -6.1700765404412928e-8),
+            maximum_acceleration_residual_mps2: 1.0e-11,
+        )),
         Propagation((
             header: (
                 metadata: (
