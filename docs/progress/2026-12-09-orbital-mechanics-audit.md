@@ -199,10 +199,24 @@ pre-existing unused `mut`/`vegetation` binding at
   (`625.55 kg` left, `1.338 m/s`). With the corrected datum the same flight
   reaches powered descent `2.5 m/s` faster, exhausts the recovery-stage
   propellant during the lateral divert, and splashes down `90 m` short at
-  `25.4 m/s`. Moving the drone-ship deck from the mean-radius sphere to the
-  local geoid improves the impact to `10.4 m/s` but does not recover the
-  landing. The datum change is physically correct; the pinned trajectory has
-  too little margin and needs a terminal-guidance/propellant-reserve fix, not a
-  revert of the atmosphere altitude.
+  `25.4 m/s`.
+- Terminal-guidance experiments did not produce a landable profile. Moving the
+  drone-ship deck to the local geoid and raising
+  `TERMINAL_MIN_DESCENT_RATE_MPS` from 10 to 20 m/s gives a soft vertical
+  touchdown (`1.50 m/s`, `388 kg` left) but still a `152 m` lateral miss. A
+  target-velocity divert law made the miss worse (`37.3 m/s` impact), and a
+  pure retrograde divert overshoots the deck laterally (`39 m` error at
+  ignition to `178 m` at terminal handover). A lateral stopping-distance
+  ignition condition, which commits before the predicted lateral overshoot,
+  cuts the miss to `49-63 m`; the earlier commitment then exhausts the
+  propellant and the stage free-falls at `17-43 m/s`. The best combination
+  (geoid deck, 20 m/s terminal floor, 1.25 lateral ignition margin) still
+  splashes `55 m` short at `23.8 m/s`. The missing capability is entry
+  downrange control: `reentry_bank_angle_enhanced` applies at most `±5°` from a
+  `1e6 m` normalization, while the vehicle reaches powered descent about
+  `3.3 km` downrange and the terminal lateral loop cannot close that in the
+  remaining altitude. A correct fix needs a range-to-go bank law coupled to a
+  divert controller, not another terminal gain tweak; all guidance experiments
+  were reverted rather than committed.
 - Runtime/device verification was not possible here: no Android device is
   attached and no display is used for this audit.
