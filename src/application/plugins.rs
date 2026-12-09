@@ -363,8 +363,6 @@ impl Plugin for SharedSimulationPlugin {
         );
         app.add_systems(Update, toggle_video_recording);
         app.add_systems(Update, handle_video_recording);
-
-        app.add_systems(Update, update_starfield_position);
     }
 }
 
@@ -432,6 +430,17 @@ impl Plugin for SolarSystemModePlugin {
             )
                 .chain()
                 .after(rebase_solar_presentation),
+        );
+        // The solar/craft starfield follows the final camera pose, exactly as
+        // the rocket flight starfield follows `apply_capture_pose`. Registering
+        // it in the shared plugin left it unordered against the camera, so it
+        // could still sample the previous frame's Transform even though it no
+        // longer reads a stale GlobalTransform.
+        app.add_systems(
+            Update,
+            update_starfield_position
+                .after(apply_camera_transform)
+                .after(update_craft_camera),
         );
     }
 }

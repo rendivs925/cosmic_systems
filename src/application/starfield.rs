@@ -638,4 +638,40 @@ mod tests {
         let mesh = create_starfield_mesh(6_500.0, 11_000.0, None);
         assert!(mesh.count_vertices() > 0);
     }
+
+    /// Rocket mode uses its own starfield system, but it must follow the same
+    /// contract as the solar/craft one: read the current camera `Transform`
+    /// (not the previous frame's `GlobalTransform`), center the stars on the
+    /// camera, and keep the camera/starfield queries provably disjoint.
+    #[test]
+    fn flight_starfield_tracks_the_current_camera_pose() {
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        app.insert_resource(SolarSystemParameters::for_visualization());
+        app.world_mut().spawn((
+            Camera3d::default(),
+            Camera {
+                is_active: true,
+                ..default()
+            },
+            Transform::from_xyz(4.0, 5.0, 6.0),
+            Projection::Perspective(PerspectiveProjection {
+                far: 100_000.0,
+                ..default()
+            }),
+        ));
+        let starfield = app
+            .world_mut()
+            .spawn((Starfield, FlightStarfield, Transform::default()))
+            .id();
+        app.add_systems(Update, update_flight_starfield);
+
+        app.update();
+        let transform = app
+            .world()
+            .get::<Transform>(starfield)
+            .expect("flight starfield transform");
+        assert_eq!(transform.translation, Vec3::new(4.0, 5.0, 6.0));
+        assert!(transform.scale.x.is_finite() && transform.scale.x > 0.0);
+    }
 }

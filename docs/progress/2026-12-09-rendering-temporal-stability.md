@@ -166,3 +166,35 @@ panics with B0001 if the filters regress and passes with the fix.
 
 Full suite after the fix: **1407 passed, 7 known dataset/budget failures, 2
 ignored**; fmt and clippy clean.
+
+## Cross-mode and cross-platform consistency
+
+The crash fix and the presentation fixes are in shared code with no
+`cfg(target_os)` or `cfg(target_arch)` around them, so solar, craft, rocket,
+Android, desktop and wasm all execute the same logic. The remaining platform
+`cfg`s in the touched files are deliberate quality tiers (shadow cascade count,
+patch upload pacing, Android water-material sharing, Android vegetation caster
+omission), not different behaviour.
+
+The starfield is now consistent by construction:
+
+- Solar and craft use `update_starfield_position`, registered by
+  `SolarSystemModePlugin` and ordered after `apply_camera_transform` and
+  `update_craft_camera`.
+- Rocket uses `update_flight_starfield`, ordered after `apply_capture_pose`.
+- Both read the current camera `Transform` (not the previous frame's
+  `GlobalTransform`) and center the stars on the camera. The rocket system also
+  scales the mesh into the flight far plane.
+- `starfield_tracking_queries_do_not_alias_transform` and
+  `flight_starfield_tracks_the_current_camera_pose` pin the two paths.
+
+`update_planet_reflections` previously updated every 3 frames on native and every
+6 on wasm from a wall-clock frame counter. It now uses the same change-driven
+update on every platform.
+
+Animated presentation follows one pause policy: cloud drift, water waves,
+vegetation sway and the cloud sample budget all freeze while
+`SimulationTime::paused` and resume from the frozen phase.
+
+Full suite after the consistency pass: **1408 passed, 7 known dataset/budget
+failures, 2 ignored**; fmt and clippy clean.
