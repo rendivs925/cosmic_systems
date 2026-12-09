@@ -211,12 +211,19 @@ pre-existing unused `mut`/`vegetation` binding at
   cuts the miss to `49-63 m`; the earlier commitment then exhausts the
   propellant and the stage free-falls at `17-43 m/s`. The best combination
   (geoid deck, 20 m/s terminal floor, 1.25 lateral ignition margin) still
-  splashes `55 m` short at `23.8 m/s`. The missing capability is entry
-  downrange control: `reentry_bank_angle_enhanced` applies at most `±5°` from a
-  `1e6 m` normalization, while the vehicle reaches powered descent about
-  `3.3 km` downrange and the terminal lateral loop cannot close that in the
-  remaining altitude. A correct fix needs a range-to-go bank law coupled to a
-  divert controller, not another terminal gain tweak; all guidance experiments
-  were reverted rather than committed.
+  splashes `55 m` short at `23.8 m/s`. A 30 m/s floor reaches `6.98 m/s`
+  vertical but still lands `62 m` short with `0 kg` left. Moving the entry-burn
+  cutoff from 55 km to 58 km to save propellant made the arrival worse
+  (`70.9 m/s`). The missing capability is entry downrange control:
+  `reentry_bank_angle_enhanced` applies at most `±5°` from a `1e6 m`
+  normalization, while the vehicle reaches powered descent about `3.3 km`
+  downrange and the terminal lateral loop cannot close that in the remaining
+  altitude. The entry attitude command aligns body `+Y` with the local
+  vertical, so the bank angle rotates the horizontal normal force: it steers
+  crossrange, not downrange. Adjusting bank magnitude cannot change range in
+  this attitude model, which is why the existing downrange term is ineffective.
+  A correct fix needs an angle-of-attack or pitch schedule that produces
+  vertical lift, coupled to a divert controller; all guidance experiments were
+  reverted rather than committed.
 - Runtime/device verification was not possible here: no Android device is
   attached and no display is used for this audit.
