@@ -142,3 +142,27 @@ New or extended tests:
   compiled out without a depth prepass and is not enabled on Android.
 - No CPU/GPU frame-time measurement was taken. The log's `perf:` line is the only
   timing evidence available on this host.
+
+## Follow-up: rocket-mode startup crash
+
+The first `2c5a27a` device run aborted on every launch:
+
+```text
+entry: mode Rocket
+PANIC: panicked at bevy_ecs-0.17.3/src/system/system_param.rs:392:5:
+error[B0001]: Query<&mut Transform, (With<Starfield>, Without<FlightStarfield>)>
+in system ...::update_starfield_position accesses component(s) Transform in a way
+that conflicts with a previous system parameter.
+```
+
+The starfield fix above changed the camera query from `&GlobalTransform` to
+`&Transform`, so both parameters of `update_starfield_position` accessed
+`Transform` and Bevy's alias check rejected the system before the first frame.
+The camera query now carries `Without<Starfield>` and the starfield query carries
+`Without<CameraController>` / `Without<CraftCameraTag>`, which makes the pair
+provably disjoint. `starfield_tracking_queries_do_not_alias_transform` builds an
+`App` with a camera and a starfield, adds the system, and runs one update: it
+panics with B0001 if the filters regress and passes with the fix.
+
+Full suite after the fix: **1407 passed, 7 known dataset/budget failures, 2
+ignored**; fmt and clippy clean.

@@ -519,6 +519,53 @@ mod tests {
     fn body_framing_keeps_the_camera_outside_the_close_orbit_range() {
         assert!(fit_body_distance(10.0, std::f32::consts::FRAC_PI_3) >= 35.0);
     }
+
+    /// Regression: the camera query and the starfield query both access
+    /// `Transform`. Without `Without` filters Bevy rejects the system at
+    /// initialization with B0001, which aborted rocket-mode startup on device.
+    #[test]
+    fn starfield_tracking_queries_do_not_alias_transform() {
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        app.world_mut().spawn((
+            Camera {
+                is_active: true,
+                ..default()
+            },
+            Transform::from_xyz(10.0, 20.0, 30.0),
+            CameraController {
+                mode: CameraMode::FreeFlight,
+                speed: 1.0,
+                sensitivity: 1.0,
+                velocity: Vec3::ZERO,
+                target_entity: None,
+                orbit_distance: 1.0,
+                orbit_angle: 0.0,
+                acceleration: 1.0,
+                deceleration: 1.0,
+                adaptive_speed_enabled: false,
+                min_speed: 1.0,
+                max_speed: 1.0,
+                zoom_sensitivity: 1.0,
+            },
+        ));
+        let starfield = app
+            .world_mut()
+            .spawn((Starfield, Transform::default()))
+            .id();
+        app.add_systems(Update, update_starfield_position);
+
+        // System-param validation runs on the first update; an aliasing pair
+        // panics here instead of in the game loop.
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<Transform>(starfield)
+                .expect("starfield transform")
+                .translation,
+            Vec3::new(10.0, 20.0, 30.0)
+        );
+    }
 }
 
 // Get aesthetic viewing parameters for different celestial bodies
@@ -558,8 +605,26 @@ pub fn update_starfield_position(
     // and craft cameras are root entities, so their `Transform` is already the
     // current world position; reading it here keeps the stars from lagging one
     // frame behind the planet and sky during camera motion.
-    camera_query: Query<(&Camera, &Transform), Or<(With<CameraController>, With<CraftCameraTag>)>>,
-    mut starfield_query: Query<&mut Transform, (With<Starfield>, Without<FlightStarfield>)>,
+    // The two queries must be provably disjoint: both access `Transform`, and
+    // Bevy rejects a system whose params can alias the same component (B0001).
+    // A camera is never a `Starfield`, and a starfield is never a camera, so
+    // the `Without` filters make that explicit to the scheduler.
+    camera_query: Query<
+        (&Camera, &Transform),
+        (
+            Or<(With<CameraController>, With<CraftCameraTag>)>,
+            Without<Starfield>,
+        ),
+    >,
+    mut starfield_query: Query<
+        &mut Transform,
+        (
+            With<Starfield>,
+            Without<FlightStarfield>,
+            Without<CameraController>,
+            Without<CraftCameraTag>,
+        ),
+    >,
 ) {
     if let Some((_, camera_transform)) = camera_query.iter().find(|(camera, _)| camera.is_active) {
         let camera_pos = camera_transform.translation;
