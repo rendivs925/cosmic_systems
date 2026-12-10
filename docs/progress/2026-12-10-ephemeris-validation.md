@@ -79,12 +79,12 @@ than through `cargo test`, and `application/rocket_config` reads it to locate
 `cargo sets CARGO_MANIFEST_DIR: NotPresent`; that is a harness artifact, not a
 failure.
 
-Counts measured on this host after the fix:
+Counts measured on this host after both changes (Mars fix and pause reason):
 
 | Suite | Result |
 | --- | --- |
-| Full `--lib` | 1409 passed, 7 failed, 1 ignored |
-| `ephemeris` filter | 31 passed |
+| Full `--lib` | 1413 passed, 7 failed, 1 ignored |
+| `ephemeris` filter | 33 passed |
 | `rocket_config` filter | 22 passed |
 | `inclined_pck_pole` | passed, all four assertions |
 | `scripts/validate_ephemeris.sh` | 6 passed, 0 failed, 0 unverified, exit 0 |
