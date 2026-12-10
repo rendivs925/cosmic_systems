@@ -33,6 +33,23 @@ pub const DEFAULT_SIMULATION_START_UTC: UtcDateTime = UtcDateTime {
     second: 0.0,
 };
 
+/// Why the authoritative clock stopped.
+///
+/// A paused clock is not self-describing: an operator pause and an automatic stop
+/// because the simulation left its scientific basis look identical to every
+/// consumer that only reads a boolean. Recording the reason keeps the two
+/// distinguishable in telemetry and logs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PauseReason {
+    /// Paused deliberately: the flight-control toggle, or a replay session.
+    Operator,
+    /// Stopped automatically because the shared ephemeris could not evaluate the
+    /// authoritative epoch, for example after leaving the declared kernel
+    /// coverage. Resuming would integrate against a body state that does not
+    /// exist, so the clock must not continue on its own.
+    EphemerisUnavailable,
+}
+
 /// Simulation time resource managing real time, simulation time, and time acceleration.
 ///
 /// This is the single authoritative source for time control. Physics systems should
@@ -47,6 +64,10 @@ pub struct SimulationTime {
     pub time_acceleration: f64,
     /// Whether simulation time is paused.
     pub paused: bool,
+    /// Why the clock is paused, when it is. `None` whenever `paused` is `false`;
+    /// mutate both through [`Self::pause`], [`Self::resume`] and
+    /// [`Self::set_pause_reason`].
+    pub pause_reason: Option<PauseReason>,
     /// Fixed physics timestep in seconds (e.g., 1/64 = 64 Hz physics).
     pub fixed_timestep_s: f64,
     /// Simulated seconds accrued from wall time but not yet integrated. This
@@ -69,6 +90,7 @@ impl SimulationTime {
             sim_time_s: 0.0,
             time_acceleration: 1.0,
             paused: false,
+            pause_reason: None,
             fixed_timestep_s,
             pending_simulation_s: 0.0,
             leap_seconds: None,
@@ -112,7 +134,9 @@ impl SimulationTime {
 
     /// Select a UTC simulation start through the same versioned LSK authority.
     /// The elapsed simulation clock is reset because it is measured relative to
-    /// this selected physical instant.
+    /// this selected physical instant. Choosing an epoch inside coverage is the
+    /// way out of an automatic [`PauseReason::EphemerisUnavailable`] stop; an
+    /// operator pause is left untouched.
     pub fn set_scientific_epoch_from_utc(
         &mut self,
         utc: UtcDateTime,
@@ -123,6 +147,9 @@ impl SimulationTime {
             .ok_or(SimulationEpochError::UnconfiguredAuthority)?;
         self.epoch_at_simulation_start = Some(leap_seconds.epoch_from_utc(utc)?);
         self.sim_time_s = 0.0;
+        if self.pause_reason == Some(PauseReason::EphemerisUnavailable) {
+            self.resume();
+        }
         Ok(())
     }
 
@@ -150,6 +177,29 @@ impl SimulationTime {
     /// Set time acceleration factor. Pausing is controlled separately.
     pub fn set_time_acceleration(&mut self, factor: f64) {
         self.time_acceleration = factor.clamp(TIME_ACCELERATION_MIN, Self::ACCEL_10000X);
+    }
+
+    /// Stop the clock and record why it stopped.
+    pub fn pause(&mut self, reason: PauseReason) {
+        self.paused = true;
+        self.pause_reason = Some(reason);
+    }
+
+    /// Restart the clock and clear the recorded reason.
+    pub fn resume(&mut self) {
+        self.paused = false;
+        self.pause_reason = None;
+    }
+
+    /// Restore a recorded pause state verbatim, for replay of a live session.
+    pub fn set_pause_reason(&mut self, reason: Option<PauseReason>) {
+        self.paused = reason.is_some();
+        self.pause_reason = reason;
+    }
+
+    /// Why the clock is stopped, or `None` when it is running.
+    pub fn pause_reason(&self) -> Option<PauseReason> {
+        self.pause_reason
     }
 
     /// Record real time and accrue the corresponding simulation-time demand.
@@ -260,13 +310,39 @@ mod tests {
 
     #[test]
     fn pause_stops_sim_time() {
-        let mut sim = SimulationTime {
-            paused: true,
-            ..Default::default()
-        };
+        let mut sim = SimulationTime::new(DEFAULT_FIXED_TIMESTEP_S);
+        sim.pause(PauseReason::Operator);
         sim.advance(1.0);
         assert_eq!(sim.sim_time_s, 0.0);
         assert_eq!(sim.real_time_s, 1.0);
+    }
+
+    #[test]
+    fn pause_reason_distinguishes_an_operator_pause_from_an_automatic_stop() {
+        let mut sim = SimulationTime::new(DEFAULT_FIXED_TIMESTEP_S);
+        assert_eq!(sim.pause_reason(), None);
+
+        sim.pause(PauseReason::Operator);
+        assert!(sim.paused);
+        assert_eq!(sim.pause_reason(), Some(PauseReason::Operator));
+
+        sim.pause(PauseReason::EphemerisUnavailable);
+        assert_eq!(
+            sim.pause_reason(),
+            Some(PauseReason::EphemerisUnavailable),
+            "an automatic stop must not be reported as an operator pause"
+        );
+
+        sim.resume();
+        assert!(!sim.paused);
+        assert_eq!(sim.pause_reason(), None);
+
+        // Replay restores whatever the live clock held, including its reason.
+        sim.set_pause_reason(Some(PauseReason::EphemerisUnavailable));
+        assert!(sim.paused);
+        sim.set_pause_reason(None);
+        assert!(!sim.paused);
+        assert_eq!(sim.pause_reason(), None);
     }
 
     #[test]
@@ -278,6 +354,50 @@ mod tests {
 
         assert_eq!(sim.real_time_s, 0.0025);
         assert_eq!(sim.sim_time_s, 0.25);
+    }
+
+    #[test]
+    fn selecting_an_epoch_inside_coverage_clears_an_automatic_stop_but_not_an_operator_pause() {
+        let mut sim = SimulationTime::new(DEFAULT_FIXED_TIMESTEP_S);
+        sim.configure_scientific_epoch(
+            LeapSecondTable::parse_lsk(include_str!(
+                "../../../assets/large_files/kernels/de440/naif0012.tls"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+
+        sim.pause(PauseReason::EphemerisUnavailable);
+        sim.set_scientific_epoch_from_utc(UtcDateTime {
+            year: 2005,
+            month: 3,
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0.0,
+        })
+        .expect("2005 is inside leap-second coverage");
+        assert!(
+            !sim.paused,
+            "a valid epoch is the way out of an automatic stop"
+        );
+        assert_eq!(sim.pause_reason(), None);
+
+        sim.pause(PauseReason::Operator);
+        sim.set_scientific_epoch_from_utc(UtcDateTime {
+            year: 2004,
+            month: 1,
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0.0,
+        })
+        .expect("2004 is inside leap-second coverage");
+        assert!(
+            sim.paused,
+            "selecting an epoch must not override an operator pause"
+        );
+        assert_eq!(sim.pause_reason(), Some(PauseReason::Operator));
     }
 
     #[test]
@@ -391,7 +511,7 @@ mod tests {
     #[test]
     fn paused_warp_does_not_create_catch_up_work() {
         let mut sim = SimulationTime::new(0.1);
-        sim.paused = true;
+        sim.pause(PauseReason::Operator);
         sim.accrue_warp(1.0);
         assert_eq!(sim.pending_simulation_s(), 0.0);
         assert_eq!(sim.take_pending_fixed_steps(), 0);

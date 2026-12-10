@@ -12,7 +12,7 @@ use super::components::{
     SpecificForceAcceleration, SpentStage, TerrainCollisionState, ThermalState, TipOverState,
     TorqueAccumulator,
 };
-use crate::domain::services::simulation_time::SimulationTime;
+use crate::domain::services::simulation_time::{PauseReason, SimulationTime};
 use bevy::ecs::query::QueryData;
 use bevy::prelude::*;
 use std::collections::VecDeque;
@@ -79,7 +79,7 @@ struct DroneShipReplaySnapshot {
 #[derive(Debug, Clone)]
 struct ReplaySession {
     live_time_acceleration: f64,
-    live_was_paused: bool,
+    live_pause_reason: Option<PauseReason>,
     live_rockets: ReplayFrame,
     selected_frame: usize,
 }
@@ -486,11 +486,11 @@ pub fn apply_replay_actions_system(
                 };
                 stream.session = Some(ReplaySession {
                     live_time_acceleration: sim_time.time_acceleration,
-                    live_was_paused: sim_time.paused,
+                    live_pause_reason: sim_time.pause_reason(),
                     live_rockets,
                     selected_frame: frame_index,
                 });
-                sim_time.paused = true;
+                sim_time.pause(PauseReason::Operator);
                 sim_time.sim_time_s = frame.timestamp_s;
                 restore_frame(&mut commands, &frame, &mut state.p1());
                 restore_spent_stages(&frame, &mut state.p3());
@@ -530,7 +530,7 @@ pub fn apply_replay_actions_system(
                 restore_drone_ships(&session.live_rockets, &mut state.p5());
                 sim_time.sim_time_s = session.live_rockets.timestamp_s;
                 sim_time.time_acceleration = session.live_time_acceleration;
-                sim_time.paused = session.live_was_paused;
+                sim_time.set_pause_reason(session.live_pause_reason);
             }
         }
     }

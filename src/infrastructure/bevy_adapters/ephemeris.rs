@@ -14,7 +14,7 @@ use crate::domain::services::reference_frames::{
     icrf_j2000_to_solar_inertial,
 };
 use crate::domain::services::simulation_epoch::{LeapSecondTable, UtcDateTime};
-use crate::domain::services::simulation_time::SimulationTime;
+use crate::domain::services::simulation_time::{PauseReason, SimulationTime};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn default_ephemeris_manifest_path() -> std::path::PathBuf {
@@ -456,7 +456,13 @@ fn invalidate_snapshot_and_pause(
     snapshot.orientations.clear();
     snapshot.gravitational_parameters_m3_s2.clear();
     snapshot.earth_j2_model = None;
-    simulation_time.paused = true;
+    // An operator pause and this stop must not be reported as the same state:
+    // resuming an unpaused clock here would integrate against body states that
+    // the authority could not produce.
+    simulation_time.pause(PauseReason::EphemerisUnavailable);
+    bevy::log::error!(
+        "simulation paused: the shared ephemeris could not evaluate the authoritative epoch"
+    );
 }
 
 /// Refresh the presentation snapshot after a completed fixed tick changes the
@@ -611,6 +617,43 @@ mod tests {
         assert!(
             !snapshot.is_current_at(TdbEpoch::from_seconds_since_j2000(1.0).expect("finite epoch"))
         );
+    }
+
+    #[test]
+    fn coverage_exhaustion_pauses_the_clock_without_looking_like_an_operator_pause() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut app = App::new();
+        app.init_resource::<SimulationTime>();
+        app.add_plugins(EphemerisPlugin);
+        app.update();
+        assert!(!app.world().resource::<SimulationTime>().paused);
+
+        // 1.6e9 simulated seconds from the 2000-01-01 start is 2050-09, past the
+        // manifest's declared 2050-01-01 coverage limit.
+        app.world_mut().resource_mut::<SimulationTime>().sim_time_s = 1.6e9;
+        app.world_mut()
+            .run_system_once(update_ephemeris_snapshot)
+            .expect("the snapshot system runs");
+
+        let simulation_time = app.world().resource::<SimulationTime>();
+        assert!(
+            simulation_time.paused,
+            "leaving declared coverage must stop the clock"
+        );
+        assert_eq!(
+            simulation_time.pause_reason(),
+            Some(PauseReason::EphemerisUnavailable),
+            "an automatic stop must be reported as such, not as an operator pause"
+        );
+
+        let snapshot = app.world().resource::<EphemerisSnapshot>();
+        assert_eq!(
+            snapshot.epoch, None,
+            "no evaluable epoch may survive as current"
+        );
+        assert!(snapshot.states.is_empty());
+        assert!(snapshot.orientations.is_empty());
     }
 
     #[test]

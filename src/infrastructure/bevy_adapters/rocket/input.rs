@@ -12,7 +12,9 @@
 
 use crate::domain::game::command_authority::{CommandAxis, CommandSource, FlightControlMode};
 use crate::domain::game::flight_bindings::FlightAction;
-use crate::domain::services::simulation_time::{stepped_time_acceleration, SimulationTime};
+use crate::domain::services::simulation_time::{
+    stepped_time_acceleration, PauseReason, SimulationTime,
+};
 use crate::infrastructure::bevy_adapters::rocket::components::{
     FlightCommandInput, PlayerFlightState, ResolvedFlightCommands, RocketCommandAuthority,
 };
@@ -303,11 +305,22 @@ pub fn desktop_flight_actions_system(
     mut sim_time: ResMut<SimulationTime>,
 ) {
     if keyboard.just_pressed(bindings.key(FlightAction::TogglePause)) {
-        sim_time.paused = !sim_time.paused;
-        info!(
-            "Simulation {}",
-            if sim_time.paused { "paused" } else { "running" }
-        );
+        if sim_time.pause_reason() == Some(PauseReason::EphemerisUnavailable) {
+            // Resuming here would integrate against a body state the authority
+            // could not produce, so the clock would stop again on the next tick.
+            // The exit is selecting an epoch inside coverage, which clears the
+            // stop through `set_scientific_epoch_from_utc`.
+            bevy::log::warn!(
+                "cannot resume: the simulation stopped because the ephemeris cannot cover this \
+                 epoch; select an epoch inside declared coverage"
+            );
+        } else if sim_time.paused {
+            sim_time.resume();
+            info!("Simulation running");
+        } else {
+            sim_time.pause(PauseReason::Operator);
+            info!("Simulation paused");
+        }
     }
 
     let target = if keyboard.just_pressed(bindings.key(FlightAction::TimeWarpUp)) {
@@ -399,6 +412,34 @@ mod tests {
         assert_eq!(bindings.key(FlightAction::ThrottleUp), KeyCode::KeyI);
         bindings.reset_defaults();
         assert_eq!(bindings.key(FlightAction::ThrottleUp), KeyCode::KeyW);
+    }
+
+    #[test]
+    fn pause_toggle_refuses_to_resume_an_automatic_ephemeris_stop() {
+        let mut world = World::new();
+        world.insert_resource(FlightBindings::default());
+        world.insert_resource(ButtonInput::<KeyCode>::default());
+        let mut sim = SimulationTime::default();
+        sim.pause(PauseReason::EphemerisUnavailable);
+        world.insert_resource(sim);
+
+        let key = world
+            .resource::<FlightBindings>()
+            .key(FlightAction::TogglePause);
+        {
+            let mut keyboard = world.resource_mut::<ButtonInput<KeyCode>>();
+            keyboard.press(key);
+        }
+        world
+            .run_system_once(desktop_flight_actions_system)
+            .expect("action system runs");
+
+        let sim = world.resource::<SimulationTime>();
+        assert!(
+            sim.paused,
+            "the pause key must not clear a stop whose cause is still present"
+        );
+        assert_eq!(sim.pause_reason(), Some(PauseReason::EphemerisUnavailable));
     }
 
     #[test]

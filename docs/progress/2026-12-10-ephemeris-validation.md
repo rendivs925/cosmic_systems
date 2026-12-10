@@ -177,6 +177,40 @@ fix its surface was static and mis-phased by 176.63°.
   1.2 mm of Earth orbital displacement. It is the precision floor of the public
   epoch type and is not adequate for sub-millisecond timing.
 
+## Automatic stop is distinguishable from an operator pause
+
+`update_ephemeris_snapshot` already logged the coverage error, but it stopped the
+clock by setting `SimulationTime::paused` — the same flag the flight-control pause
+key sets. Every consumer, log line and any future UI could therefore only say
+"paused", and nothing stopped code from resuming a clock whose scientific basis
+had expired.
+
+`SimulationTime` now records `PauseReason`: `Operator` (the pause key, or a replay
+session) or `EphemerisUnavailable` (the shared ephemeris could not evaluate the
+authoritative epoch). `pause()`, `resume()` and `set_pause_reason()` are the only
+mutation paths for the flag, so the reason cannot silently disagree with it;
+`pause_reason()` reads it. The ephemeris adapter pauses with
+`EphemerisUnavailable` and logs that the simulation stopped because the shared
+ephemeris could not evaluate the epoch. Replay stores and restores the live reason
+instead of a bare boolean.
+
+Two consequences of the distinction:
+
+- The pause key refuses to resume an `EphemerisUnavailable` stop and warns
+  instead. Resuming would integrate one tick against a body state the authority
+  could not produce, then stop again, logging the failure every tick.
+- Selecting a UTC start through `set_scientific_epoch_from_utc` clears an
+  automatic stop, because choosing an epoch inside coverage removes the cause. It
+  leaves an operator pause alone.
+
+Tests: `coverage_exhaustion_pauses_the_clock_without_looking_like_an_operator_pause`
+advances the clock to 2050-09 (1.6e9 s after the 2000-01-01 start), refreshes the
+snapshot, and asserts the clock stopped with the automatic reason and that no
+evaluable epoch survived. `pause_reason_distinguishes_an_operator_pause_from_an_automatic_stop`
+covers the state machine; `selecting_an_epoch_inside_coverage_clears_an_automatic_stop_but_not_an_operator_pause`
+and `pause_toggle_refuses_to_resume_an_automatic_ephemeris_stop` cover the two
+exits.
+
 ## Not verified here
 
 No visual or frame-rate claim is made. This host has no display, no adb and no

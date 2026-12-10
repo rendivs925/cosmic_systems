@@ -45,3 +45,17 @@ out-of-coverage data rather than silently substituting UTC.
 - **WHEN** Earth orientation is requested outside the available EOP coverage
 - **THEN** the system reports that the requested orientation is unavailable and
   does not claim reference-grade Earth-fixed output
+
+### Requirement: An automatic stop is distinguishable from an operator pause
+
+The system SHALL record why the authoritative simulation clock is paused. When the
+shared ephemeris cannot evaluate the authoritative epoch, the clock SHALL stop and
+SHALL report that the stop was automatic, distinguishably from a deliberate
+operator or replay pause.
+
+#### Scenario: Coverage exhaustion
+
+- **WHEN** the authoritative epoch leaves the declared kernel coverage while the
+  shared ephemeris snapshot is refreshed
+- **THEN** the clock pauses with an automatic reason, no evaluable epoch remains in
+  the invalidated snapshot, and the reason is not reported as an operator pause
