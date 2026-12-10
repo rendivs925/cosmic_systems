@@ -3,6 +3,9 @@
     kernel_root: "../../large_files/kernels/de440",
     // The manifest intentionally advertises a conservative subset of DE440s.
     // Requests outside this range fail rather than silently extrapolating.
+    // The TDB range covers 1900-01-01 .. 2050-01-01, but civil time is narrower:
+    // `naif0012.tls` starts at 1972-01-01, so a UTC start before that is
+    // rejected. The leap-second table is pinned at the 2017-01-01 entry.
     coverage: (
         start_julian_date_tdb: 2415020.5,
         end_julian_date_tdb: 2469807.5,
