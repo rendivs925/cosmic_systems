@@ -1,14 +1,17 @@
 # Ephemeris accuracy gate and inclined-pole frame tests — 2026-12-10
 
 Scope: `src/domain/services/ephemeris/`, `simulation_epoch.rs`,
-`body_orientation.rs`, `reference_frames.rs`, `scientific_validation/`,
-`src/bin/scientific_validation.rs`.
+`simulation_time.rs`, `body_orientation.rs`, `reference_frames.rs`,
+`scientific_validation/`, `src/bin/scientific_validation.rs`, and the ephemeris
+snapshot adapter.
 
-No public interface changed. The work turns two claims that were only asserted
-into checks that run — ephemeris accuracy against independent external
-references, and the inertial-frame angular velocity of a body whose pole is not
-the Z axis — and the second check found a real orientation defect on Mars, which
-is fixed here.
+The work turns two claims that were only asserted into checks that run — ephemeris
+accuracy against independent external references, and the inertial-frame angular
+velocity of a body whose pole is not the Z axis — and the second check found a real
+orientation defect on Mars, which is fixed here. A third change makes an automatic
+clock stop self-describing; it adds `PauseReason` and `SimulationTime::pause`,
+`resume`, `set_pause_reason` and `pause_reason`, and it makes the pause key refuse
+to resume a clock whose ephemeris basis has expired.
 
 ## Authority verified before any test ran
 
@@ -27,8 +30,11 @@ correct comparison.
 
 ## Measured residuals
 
-Produced by `scripts/validate_ephemeris.sh` on this host, version 0.3.42, all
-six cases `Passed`, process exit 0.
+Produced by `scripts/validate_ephemeris.sh` on this host, version 0.3.42, on the
+tree that also carries the 2026-12-09 ephemeris and orbital-mechanics work: 13
+cases `Passed`, 0 failed, 0 unverified, process exit 0. The case set grew from 6
+to 13 when the J2, third-body and conic-family references were merged, so this
+table is the integrated state, not the state of the first pass.
 
 | Case | Residual | Budget | Source of reference |
 | --- | --- | --- | --- |
@@ -37,7 +43,14 @@ six cases `Passed`, process exit 0.
 | KSC Earth-fixed @ J2000 | 0.478611 m | 1 m | CSPICE, `sxform("J2000","IAU_EARTH")` |
 | Sun direction from Earth @ J2000 | 0 rad | 1e-7 rad | CSPICE |
 | Two-body acceleration @ 7000 km | 1.776e-15 m/s² | 1e-10 m/s² | CSPICE, `gm_de440.tpc` |
+| Earth J2 acceleration @ 7000 km | 7.306e-17 m/s² | 1e-11 m/s² | CSPICE, `IAU_EARTH` pole plus `egm2008` J2 |
+| Earth + Moon + Sun @ 7000 km | 1.800e-15 m/s² | 1e-11 m/s² | CSPICE, same-epoch Moon/Sun states |
+| Planet + Sun @ 7000 km | 1.785e-15 m/s² | 1e-11 m/s² | CSPICE |
 | Two-body LEO 86400 s | 1.313e-4 m, 1.418e-7 m/s | 1 m, 1e-3 m/s | CSPICE |
+| Two-body `e = 0.9` long arc | 9.037e-7 m, 6.248e-11 m/s | 1 m, 1e-3 m/s | CSPICE |
+| Two-body hyperbolic `e = 2.0` | 8.011e-7 m, 1.412e-11 m/s | 1 m, 1e-3 m/s | CSPICE |
+| Two-body parabolic `e = 1.0` | 3.429e-7 m, 3.916e-11 m/s | 1 m, 1e-3 m/s | CSPICE, Barker's equation |
+| Two-body periapsis passage | 1.462e-7 m, 1.030e-10 m/s | 1 m, 1e-3 m/s | CSPICE, 7000 km periapsis of `e = 0.9` |
 
 Interpretation, kept separate from the numbers:
 
@@ -79,21 +92,37 @@ than through `cargo test`, and `application/rocket_config` reads it to locate
 `cargo sets CARGO_MANIFEST_DIR: NotPresent`; that is a harness artifact, not a
 failure.
 
-Counts measured on this host after both changes (Mars fix and pause reason):
+Counts measured on this host on the merged tree (this change plus the 2026-12-09
+ephemeris and orbital-mechanics work):
 
 | Suite | Result |
 | --- | --- |
-| Full `--lib` | 1413 passed, 7 failed, 1 ignored |
-| `ephemeris` filter | 33 passed |
+| Full `--lib` | 1434 passed, 7 failed, 1 ignored |
+| `ephemeris` filter | 37 passed |
 | `rocket_config` filter | 22 passed |
 | `inclined_pck_pole` | passed, all four assertions |
-| `scripts/validate_ephemeris.sh` | 6 passed, 0 failed, 0 unverified, exit 0 |
+| `scripts/validate_ephemeris.sh` | 13 passed, 0 failed, 0 unverified, exit 0 |
 
-The 7 failures are the missing terrain payload, not a regression:
-`earth_datasets_v1.ron` declares
+The 7 failures are terrain tests on this checkout's absent payload, not a
+regression. `earth_datasets_v1.ron` declares
 `assets/large_files/terrain/earth_etopo2022_30s_ice_surface_cs2048_v3.csdem` and
-this checkout provisions only the older `…_v2.csdem`. Per AGENTS.md this is
-reported as an absent dataset.
+only the older `…_v2.csdem` is provisioned here, so the default Earth source has
+no composed pyramid. Five fail with that message directly (`Earth exposes a
+payload pyramid`, `default Earth source must expose composed payloads`, and the
+albedo overview `NotFound`); the other two assert scatter selection and LOD weight
+continuity on the same absent payload (`papua_prelaunch…` is already listed as a
+pre-existing failure in the 2026-12-09 orbital-mechanics record). Per AGENTS.md
+this is reported as an absent dataset.
+
+**Relink the gate binary after a rebase.** `scripts/validate_ephemeris.sh`
+reported three cases as unverified after this tree was rebased onto the 2026-12-09
+work, because `target/aarch64-linux-android/android/scientific_validation` was
+still the pre-rebase artifact: cargo's mtime fingerprints considered it fresh even
+though `runner.rs` was newer. An explicit
+`sh scripts/cargo_android.sh build --bin scientific_validation` relinked it and the
+same tree then reported 13/13. Check the binary's timestamp before trusting a gate
+verdict, and never read the exit status through a pipe — `sh scripts/… | grep`
+reports grep's status, not the gate's.
 
 ## Defect found and fixed: Mars did not rotate
 
@@ -128,7 +157,9 @@ Measured after the fix: the new test's four assertions pass, so the angular
 velocity is within a relative 1e-6 of the published 7.088218e-5 rad/s (i.e.
 within ~7e-11 rad/s, where the ±1 s central difference contributes 8e-10
 relative), points along the published pole, sweeps the prime meridian 350.89°
-in one day, and maps onto the reflected solar-inertial rotation axis.
+in one day, and maps onto the reflected solar-inertial rotation axis. The test
+still passes after merging the 2026-12-09 Mercury/Venus nutation change, which
+runs over the same parsed PCK items.
 
 Effect on the simulation: Mars rotates at its published rate and phase in the
 solar map and in every consumer of the shared orientation snapshot. Before the
@@ -153,13 +184,18 @@ fix its surface was static and mis-phased by 176.63°.
    caught the frozen planet.
 4. `src/bin/scientific_validation.rs` no longer prints the `f64::MAX` sentinel
    that scalar cases store as a "no velocity budget" marker.
+5. `simulation_time.rs`, the ephemeris snapshot adapter, `rocket/input.rs` and
+   `rocket/replay.rs` record why the clock is paused, so coverage exhaustion stops
+   the simulation instead of merely pausing it. Described below.
 
 ## Limitations confirmed by this pass (documented, not changed)
 
 - **UTC reach is narrower than kernel coverage.** `DE440s` covers 1849–2149 and
   the manifest advertises 1900–2050, but `epoch_from_utc` fails before
   1972-01-01 because that is the first `naif0012.tls` entry. The reachable UTC
-  window is 1972-01-01 … 2050-01-01.
+  window is 1972-01-01 … 2050-01-01. That floor is only exact because the
+  2026-12-09 pass fixed `parse_lsk`, which had been skipping the 1972-JAN-1 entry
+  and rejecting 1972-01-01 … 1972-06-30 as out of coverage.
 - **The leap-second table is pinned at 2017.** A leap second declared after
   2017-01-01 would not be present, and nothing detects the staleness; UTC-based
   epochs would silently keep TAI−UTC = 37 s.

@@ -91,14 +91,16 @@ gravitational constant. See
 
 **2026-12-10 ephemeris accuracy gate:** the JPL Horizons comparison is no longer
 skipped, so `cargo test` fails on a time-scale or frame regression instead of
-passing silently. `scripts/validate_ephemeris.sh` runs the recorded
-Horizons/CSPICE cases and prints their residuals (Earth/SSB 30.52 m against a
-100 m budget, KSC 0.479 m against 1 m). The new inclined-pole test found that
-**Mars did not rotate at all**: its two-coefficient `BODY499_PM` was discarded by
-ANISE's parser, leaving the planet frozen at W = 0 and 176.63° out of phase. The
-Mars sanitizer now pads the polynomial, which is what NAIF defines for an omitted
-coefficient. The same pass made an automatic stop on ephemeris-coverage
-exhaustion distinguishable from an operator pause (`PauseReason`). See
+passing silently. `scripts/validate_ephemeris.sh` runs the 13 recorded
+Horizons/CSPICE cases (translations, orientation, launch site, and the J2,
+third-body and conic-family acceleration cases) and prints their residuals
+(Earth/SSB 30.52 m against a 100 m budget, KSC 0.479 m against 1 m). The new
+inclined-pole test found that **Mars did not rotate at all**: its two-coefficient
+`BODY499_PM` was discarded by ANISE's parser, leaving the planet frozen at W = 0
+and 176.63° out of phase. The Mars sanitizer now pads the polynomial, which is
+what NAIF defines for an omitted coefficient. The same pass made an automatic
+stop on ephemeris-coverage exhaustion distinguishable from an operator pause
+(`PauseReason`). See
 [`2026-12-10-ephemeris-validation.md`](2026-12-10-ephemeris-validation.md).
 **2026-12-08 terrain preprocessing:** erosion/hydrology tiles for all eight
 launch regions now ship as a read-only pack, and rendered cover at LOD 9 and
