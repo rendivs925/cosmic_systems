@@ -112,6 +112,24 @@ Run `cargo fmt --check`, `cargo check`, `cargo clippy`, and `cargo test`, then
 bounded startup validation for normal, craft, and rocket modes. Report any
 headless graphics limitation separately from ephemeris validation.
 
+Accuracy is a separate, mandatory gate: `scripts/validate_ephemeris.sh` builds
+and runs `src/bin/scientific_validation.rs`, which evaluates the recorded
+Horizons and CSPICE cases in
+`assets/configs/scientific_validation/reference_cases_v1.ron` and prints each
+residual. Exit 0 means every case is inside budget; exit 1 is a failed case;
+exit 2 is an unevaluable case. `cargo test` covers provenance, coverage,
+determinism and integration, but only this suite catches a change that still
+produces plausible numbers. It also supplies the extra `LD_LIBRARY_PATH` entry
+the aarch64 test and binary need for `libc++_shared.so`.
+
+When the aarch64 test binary is run directly instead of through `cargo test`,
+export `CARGO_MANIFEST_DIR="$PWD"` as well: the `application::rocket_config`
+tests read it to find `assets/configs/rocket/` and otherwise panic with
+`cargo sets CARGO_MANIFEST_DIR: NotPresent`. Seven terrain tests fail on a
+checkout that provisions `earth_etopo1_ice_surface_cs2048_v2.csdem` but not the
+declared `earth_etopo2022_30s_ice_surface_cs2048_v3.csdem`; report that as an
+absent dataset, not an ephemeris regression.
+
 Reject online runtime queries, f32 ephemeris authority, render transforms as
 state, undocumented kernel provenance, silent coverage fallback, duplicate body
 caches, and mixing epochs across a single presentation or physics tick.

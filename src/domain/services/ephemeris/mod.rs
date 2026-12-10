@@ -761,7 +761,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires scripts/provision_de440_kernels.sh"]
     fn de440_states_match_recorded_horizons_references_across_epochs() {
         let ephemeris = SpiceEphemeris::load("assets/configs/ephemeris/de440.ron").unwrap();
         let references = [

@@ -1940,10 +1940,60 @@ override.
 J2 model, so it does not exercise the production J2 path; the dedicated
 `earth_j2_tier_uses_the_snapshot_orientation_and_model` test does.
 
-## Remaining after SC-18
+## SC-19 — Mars orientation was frozen
+
+**Defect.** `assets/large_files/kernels/de440/mars_iau2000_v1.tpc` declares the
+Martian prime meridian with two coefficients:
+
+```
+BODY499_PM = ( 176.630 350.89198226 )
+```
+
+ANISE 0.10.6 `PhaseAngle::maybe_new` returns `None` for any phase-angle polynomial
+with fewer than three coefficients, and `convert_tpc_items`
+(`src/naif/kpl/parser.rs`) stores whatever it returns. With no prime meridian,
+`PlanetaryData::dcm_to_parent` evaluates `twist_rad` as `0.0`: Mars was left
+frozen at W = 0, neither rotating nor at its published 176.63° phase, while its
+pole still tracked RA/DEC correctly.
+
+**How to recognise this class of bug.** Measured angular velocity was
+`6.764e-13 rad/s` against the published `7.088e-5 rad/s`. The residue is the
+0.1°/century pole-precession term, which is the signature of a missing `Ẇ`: a
+units or scale error would be off by a factor, not by ten orders of magnitude.
+A pole assertion cannot see it either, because a prime-meridian rotation is about
+body Z and does not move Z.
+
+**Fix.** `sanitize_mars_iau2000_override`
+(`src/domain/services/ephemeris/authority.rs`) pads `PoleRa`, `PoleDec` and
+`PrimeMeridian` to three coefficients with zeroes, which is NAIF's own definition
+of an omitted higher-order coefficient. Both the filesystem and the embedded WASM
+loaders call this sanitizer, so both paths are repaired.
+
+**Why it was invisible before.** The only Mars orientation test asserted
+finiteness and a provenance string, and every pseudovector test in
+`reference_frames` used an identity body-fixed rotation, where inertial and
+body-fixed components coincide. The new
+`inclined_pck_pole_keeps_angular_velocity_in_inertial_axes` asserts the pole
+mapping, the rate magnitude and direction, a one-day prime-meridian sweep, and
+the reflected rotation axis.
+
+**Scope.** An audit of all 75 orientation bodies in `pck00011.tpc` found one other
+two-coefficient case, `BODY616` (Hyperion), which is not in the body catalog and
+is never requested. Every catalog body has three coefficients, so Mars was the
+only affected body.
+
+**Effect.** Mars now rotates at its published rate and phase, which is what
+`surface_velocity_in_planet_inertial` and every consumer of the shared orientation
+snapshot depend on. Before the fix its surface was static and mis-phased by
+176.63°.
+
+## Remaining after SC-19
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
   table is required before changing trajectories.
 - Time-warp backlog, live high-order coast integration, closed-form ascent
   targeting, mixture ratio/chamber pressure, wall temperature, sensor noise and
   rendezvous remain open.
+- The ephemeris UTC conversion floor is 1972 while the kernel covers 1900; epochs
+  before the leap-second table are rejected rather than extrapolated. See
+  `docs/progress/2026-12-10-ephemeris-validation.md`.

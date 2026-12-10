@@ -32,6 +32,18 @@ fn main() -> ExitCode {
 
     for case in &report.cases {
         match case.residual {
+            // Scalar cases (orientation, launch site, Sun direction, gravity)
+            // carry no velocity budget; the runner records `f64::MAX` there as
+            // an explicit "not applicable" sentinel. Printing that sentinel
+            // would present a meaningless 1.8e308 budget next to a real one.
+            Some(residual) if residual.budget.velocity_mps == f64::MAX => println!(
+                "{:?} {} residual={} (budget {}): {}",
+                case.status,
+                case.case_id.as_str(),
+                residual.position_m,
+                residual.budget.position_m,
+                case.detail,
+            ),
             Some(residual) => println!(
                 "{:?} {} primary_residual={} (budget {}) secondary_residual={} (budget {}): {}",
                 case.status,

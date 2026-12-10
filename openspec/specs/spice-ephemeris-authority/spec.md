@@ -47,6 +47,22 @@ states evaluated at that same epoch.
 - **THEN** the result uses the same evaluated epoch and preserves both position
   and velocity differences without a display-unit conversion
 
+### Requirement: Body orientation comes from the validated kernel
+
+The system SHALL evaluate body-fixed orientation from the validated orientation
+dataset at the same TDB epoch as the body state, and SHALL expose the body's
+angular velocity in inertial axes. A kernel phase-angle polynomial that omits
+higher-order coefficients SHALL be treated as having zero coefficients rather
+than being discarded.
+
+#### Scenario: Inclined body rotates at its published rate
+
+- **WHEN** a consumer requests the orientation of a body whose pole is not the Z
+  axis, such as Mars
+- **THEN** the body-fixed +Z axis maps onto the kernel's published pole, the
+  orientation advances by the kernel's published rotation rate per day, and the
+  angular velocity is expressed in inertial axes and aligned with that pole
+
 ### Requirement: Ephemeris results are deterministic and independently validated
 
 The system SHALL produce identical states for identical kernel provenance,

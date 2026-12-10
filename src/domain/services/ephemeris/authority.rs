@@ -16,7 +16,7 @@ use anise::frames::Frame;
 use anise::naif::kpl::parser::parse_bytes;
 use anise::naif::kpl::parser::{convert_tpc_items, parse_file};
 use anise::naif::kpl::tpc::TPCItem;
-use anise::naif::kpl::Parameter;
+use anise::naif::kpl::{KPLValue, Parameter};
 #[cfg(any(target_arch = "wasm32", test))]
 use anise::naif::SPK;
 use anise::prelude::Almanac;
@@ -516,6 +516,25 @@ fn sanitize_mars_iau2000_override(items: &mut HashMap<i32, TPCItem>) {
         Parameter::NutPrecPm,
     ] {
         mars.data.remove(&parameter);
+    }
+    // ANISE discards a text-PCK phase-angle polynomial that has fewer than
+    // three coefficients (`PhaseAngle::maybe_new` returns `None`, and
+    // `convert_tpc_items` then stores no angle at all). This override declares
+    // the prime meridian with two: `BODY499_PM = (176.630 350.89198226)`.
+    // Without the third term the whole prime meridian is dropped, `twist_rad`
+    // evaluates to zero, and Mars is left frozen at W = 0 — neither rotating nor
+    // at its published 176.63 degree phase. NAIF defines unspecified
+    // higher-order coefficients as zero, so pad instead of dropping.
+    for parameter in [
+        Parameter::PoleRa,
+        Parameter::PoleDec,
+        Parameter::PrimeMeridian,
+    ] {
+        if let Some(KPLValue::Matrix(coefficients)) = mars.data.get_mut(&parameter) {
+            while coefficients.len() < 3 {
+                coefficients.push(0.0);
+            }
+        }
     }
 }
 

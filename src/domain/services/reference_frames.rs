@@ -990,6 +990,86 @@ mod tests {
     }
 
     #[test]
+    fn inclined_pck_pole_keeps_angular_velocity_in_inertial_axes() {
+        // Every pseudovector test above uses an identity body-fixed rotation, so
+        // body-fixed and inertial components coincide and a frame mix-up stays
+        // invisible. Mars is inclined by 52.9 degrees, which separates them.
+        // Values come from the pinned mars_iau2000_v1.tpc override:
+        //   BODY499_POLE_RA  = (317.68143, -0.1061, 0)      deg, deg/century
+        //   BODY499_POLE_DEC = ( 52.88650, -0.0609, 0)      deg, deg/century
+        //   BODY499_PM       = (176.630, 350.89198226)      deg, deg/day
+        const POLE_RA_DEG: f64 = 317.681_43;
+        const POLE_DEC_DEG: f64 = 52.886_50;
+        const SPIN_DEG_PER_DAY: f64 = 350.891_982_26;
+
+        let ephemeris = SpiceEphemeris::load("assets/configs/ephemeris/de440.ron").unwrap();
+        let orientation = ephemeris
+            .orientation(NaifBodyId::MARS_BARYCENTER, TdbEpoch::j2000())
+            .unwrap();
+
+        let ra = POLE_RA_DEG.to_radians();
+        let dec = POLE_DEC_DEG.to_radians();
+        let pole_icrf = DVec3::new(dec.cos() * ra.cos(), dec.cos() * ra.sin(), dec.sin());
+
+        // The IAU +Z body axis is the pole, so body-fixed -> inertial carries
+        // +Z onto the published pole direction. This also proves the override's
+        // numbers are in effect, not merely recorded in provenance.
+        let pole_from_orientation = orientation.body_fixed_to_inertial * DVec3::Z;
+        assert!(
+            (pole_from_orientation - pole_icrf).length() < 1.0e-6,
+            "Mars body-fixed +Z must map onto the published pole, off by {} rad",
+            (pole_from_orientation - pole_icrf).length()
+        );
+
+        // Angular velocity is documented as ICRF components, so it must point
+        // along the pole rather than along body-fixed +Z.
+        let omega = orientation.angular_velocity_inertial_rad_s;
+        let expected_rate_rad_s = SPIN_DEG_PER_DAY.to_radians() / 86_400.0;
+        assert!(
+            (omega.length() - expected_rate_rad_s).abs() < expected_rate_rad_s * 1.0e-6,
+            "angular-velocity magnitude {:?} rad/s differs from the IAU2000 rate {:?} rad/s \
+             (components {:?})",
+            omega.length(),
+            expected_rate_rad_s,
+            omega.to_array()
+        );
+        assert!(
+            (omega.normalize() - pole_icrf).length() < 1.0e-6,
+            "angular velocity must be expressed in inertial axes, not body-fixed axes"
+        );
+
+        // Independent of how ANISE derives the derivative, the orientation
+        // itself must advance by one sidereal rotation per day. This is the
+        // assertion that catches a discarded prime meridian: the pole test and a
+        // zero angular velocity can both pass while the planet never turns.
+        let next = ephemeris
+            .orientation(
+                NaifBodyId::MARS_BARYCENTER,
+                TdbEpoch::from_seconds_since_j2000(86_400.0).unwrap(),
+            )
+            .unwrap();
+        let meridian_now = orientation.body_fixed_to_inertial * DVec3::X;
+        let meridian_next = next.body_fixed_to_inertial * DVec3::X;
+        let swept_rad = meridian_now
+            .cross(meridian_next)
+            .dot(pole_icrf)
+            .atan2(meridian_now.dot(meridian_next))
+            .rem_euclid(std::f64::consts::TAU);
+        assert!(
+            (swept_rad - SPIN_DEG_PER_DAY.to_radians()).abs() < 1.0e-4,
+            "one day must sweep Mars' prime meridian through {} rad, swept {} rad",
+            SPIN_DEG_PER_DAY.to_radians(),
+            swept_rad
+        );
+
+        // The reflected solar frame turns the pole into the rotation axis's
+        // negative; the inclination reference must follow the same rule.
+        let rotation_axis = planet_inertial_rotation_axis(&orientation);
+        let expected_axis = -icrf_j2000_to_solar_inertial(pole_icrf);
+        assert!((rotation_axis - expected_axis).length() < 1.0e-6);
+    }
+
+    #[test]
     fn terrain_axes_cross_the_explicit_iau_boundary() {
         let planet = earth();
         let site = ksc();
