@@ -154,3 +154,27 @@ ground track.
 - **WHEN** a kernel-backed body has no loaded orientation
 - **THEN** the map omits the ground track rather than substituting a catalog
   rotation with an unrelated phase
+
+### Requirement: Long-arc propagation records its inertial frame
+
+A long-arc request SHALL name the inertial axes of its state, and the
+acceleration-model contract SHALL receive that frame. The flight prediction and
+the external validation runner use different axes, so the frame cannot be
+inferred from the request's other fields.
+
+#### Scenario: Flight prediction
+
+- **WHEN** the rocket orbit adapter propagates the planet-centred flight state
+- **THEN** the request records `PlanetCenteredSolarInertialReflected`
+
+#### Scenario: External validation
+
+- **WHEN** the validation runner propagates an ICRF reference case
+- **THEN** the request records `PlanetCenteredIcrfJ2000`
+
+#### Scenario: Pole-dependent model
+
+- **WHEN** an acceleration model needs the body pole or a perturbing-body
+  position
+- **THEN** it receives the request's frame and interprets those vectors in it
+  rather than assuming ICRF axes

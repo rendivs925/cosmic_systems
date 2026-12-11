@@ -11,7 +11,8 @@ use crate::domain::services::gravity::{
     gravitational_acceleration_from_mu, EarthJ2GravityModel, ForceModelConfig, ForceModelTier,
 };
 use crate::domain::services::long_arc_propagation::{
-    LongArcIntegrationSettings, LongArcPropagationRequest, LongArcState, TwoBodyAccelerationModel,
+    LongArcIntegrationSettings, LongArcPropagationRequest, LongArcReferenceFrame, LongArcState,
+    TwoBodyAccelerationModel,
 };
 use crate::domain::services::planet_factory::PlanetFactory;
 use crate::domain::services::reference_frames::{
@@ -401,6 +402,7 @@ where
             ),
             epoch,
             NaifBodyId::EARTH,
+            LongArcReferenceFrame::PlanetCenteredIcrfJ2000,
             ForceModelConfig::new(ForceModelTier::TwoBody),
             LongArcIntegrationSettings {
                 relative_tolerance: 1.0e-12,

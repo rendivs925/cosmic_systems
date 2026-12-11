@@ -30,14 +30,31 @@ impl LongArcState {
     }
 }
 
-/// The only supported state frame for the initial long-arc implementation.
+/// Inertial frame in which the request's state and any perturbing-body
+/// positions are expressed.
 ///
-/// The central body is recorded separately in the request and provenance. It
-/// is required to evaluate the configured point-mass, J2, and differential
-/// third-body terms without using a render or solar-map frame.
+/// Both variants are planet-centred, but their axes differ by an improper
+/// orthogonal map: the flight frame is the reflected image of ICRF/J2000.
+/// A central two-body acceleration is invariant under that map, while a J2
+/// term (body pole) and a third-body term (perturbing position) are not, so
+/// the frame must be explicit before those models are added.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LongArcReferenceFrame {
-    PlanetCenteredInertial,
+    /// ICRF/J2000 axes, planet-centred. Used by the external validation runner.
+    PlanetCenteredIcrfJ2000,
+    /// Project solar-inertial axes (the reflected image of ICRF/J2000),
+    /// planet-centred. Used by the flight orbit-prediction adapter.
+    PlanetCenteredSolarInertialReflected,
+}
+
+impl LongArcReferenceFrame {
+    /// Stable provenance key.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::PlanetCenteredIcrfJ2000 => "planet-centred-icrf-j2000",
+            Self::PlanetCenteredSolarInertialReflected => "planet-centred-solar-inertial-reflected",
+        }
+    }
 }
 
 /// Deterministic numerical method selected for long-arc propagation.
@@ -59,7 +76,9 @@ pub struct LongArcIntegrationSettings {
     pub absolute_velocity_tolerance_mps: f64,
     /// Largest accepted integration step, seconds.
     pub maximum_step_s: f64,
-    /// Smallest attempted integration step, seconds.
+    /// Smallest step the error controller may retry, seconds. A checkpoint or
+    /// horizon-clipped final segment may be shorter because its size is set by
+    /// the requested output time, not by the controller.
     pub minimum_step_s: f64,
     /// Explicit work bound, independent of render-frame timing.
     pub maximum_steps: usize,
@@ -163,6 +182,9 @@ pub struct LongArcPropagationRequest {
     pub initial_state: LongArcState,
     pub start_epoch: TdbEpoch,
     pub central_body: NaifBodyId,
+    /// Axes of `initial_state` and of any perturbing-body positions supplied to
+    /// the acceleration model.
+    pub reference_frame: LongArcReferenceFrame,
     pub force_model: ForceModelConfig,
     pub settings: LongArcIntegrationSettings,
     /// Propagation duration after `start_epoch`, seconds.
@@ -177,6 +199,7 @@ impl LongArcPropagationRequest {
         initial_state: LongArcState,
         start_epoch: TdbEpoch,
         central_body: NaifBodyId,
+        reference_frame: LongArcReferenceFrame,
         force_model: ForceModelConfig,
         settings: LongArcIntegrationSettings,
         horizon_s: f64,
@@ -186,6 +209,7 @@ impl LongArcPropagationRequest {
             initial_state,
             start_epoch,
             central_body,
+            reference_frame,
             force_model,
             settings,
             horizon_s,
@@ -196,7 +220,7 @@ impl LongArcPropagationRequest {
     }
 
     pub const fn reference_frame(&self) -> LongArcReferenceFrame {
-        LongArcReferenceFrame::PlanetCenteredInertial
+        self.reference_frame
     }
 
     pub fn validate(&self) -> Result<(), LongArcPropagationError> {
@@ -304,14 +328,17 @@ pub enum LongArcPropagationError {
 
 /// Typed source of acceleration for one immutable long-arc request.
 ///
-/// Implementations receive the exact stage epoch and the selected force-model
-/// configuration. They must use the shared domain gravity and ephemeris
-/// authorities; they cannot access or mutate ECS state.
+/// Implementations receive the exact stage epoch, the state's inertial frame,
+/// and the selected force-model configuration. They must use the shared domain
+/// gravity and ephemeris authorities; they cannot access or mutate ECS state.
+/// A term that depends on a body pole or a perturbing-body position must
+/// interpret both in the supplied `reference_frame`.
 pub trait LongArcAccelerationModel {
     fn acceleration_mps2(
         &self,
         epoch: TdbEpoch,
         state: LongArcState,
+        reference_frame: LongArcReferenceFrame,
         force_model: ForceModelConfig,
     ) -> Result<DVec3, LongArcPropagationError>;
 }
@@ -336,6 +363,7 @@ impl LongArcAccelerationModel for TwoBodyAccelerationModel {
         &self,
         _: TdbEpoch,
         state: LongArcState,
+        _: LongArcReferenceFrame,
         force_model: ForceModelConfig,
     ) -> Result<DVec3, LongArcPropagationError> {
         if force_model.tier() != ForceModelTier::TwoBody {
@@ -344,6 +372,8 @@ impl LongArcAccelerationModel for TwoBodyAccelerationModel {
                 actual: force_model.tier(),
             });
         }
+        // The central term is invariant under any orthogonal frame map, so this
+        // model deliberately accepts either inertial frame.
         Ok(
             crate::domain::services::gravity::gravitational_acceleration_from_mu(
                 self.central_mu_m3_s2,

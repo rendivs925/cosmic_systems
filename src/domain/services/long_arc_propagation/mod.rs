@@ -48,6 +48,7 @@ mod tests {
             &self,
             _: TdbEpoch,
             _: LongArcState,
+            _: LongArcReferenceFrame,
             _: ForceModelConfig,
         ) -> Result<DVec3, LongArcPropagationError> {
             Ok(DVec3::ZERO)
@@ -62,6 +63,7 @@ mod tests {
             ),
             TdbEpoch::j2000(),
             NaifBodyId::EARTH,
+            LongArcReferenceFrame::PlanetCenteredIcrfJ2000,
             ForceModelConfig::new(ForceModelTier::EarthMoonSun),
             LongArcIntegrationSettings::default(),
             7_200.0,
@@ -77,7 +79,12 @@ mod tests {
 
         assert_eq!(
             request.reference_frame(),
-            LongArcReferenceFrame::PlanetCenteredInertial
+            LongArcReferenceFrame::PlanetCenteredIcrfJ2000
+        );
+        assert_eq!(provenance.reference_frame, request.reference_frame());
+        assert_eq!(
+            provenance.reference_frame.key(),
+            "planet-centred-icrf-j2000"
         );
         assert_eq!(provenance.start_epoch, TdbEpoch::j2000());
         assert_eq!(provenance.central_body, NaifBodyId::EARTH);
@@ -94,6 +101,40 @@ mod tests {
                 - 3_600.0)
                 .abs()
                 < 1.0e-4
+        );
+    }
+
+    #[test]
+    fn two_body_propagation_records_and_accepts_both_inertial_frames() {
+        let mut request = request();
+        request.force_model = ForceModelConfig::new(ForceModelTier::TwoBody);
+        let two_body =
+            TwoBodyAccelerationModel::new(3.986_004_355_070_227e14).expect("valid Earth GM");
+
+        let icrf = request.propagate_with(&two_body).expect("ICRF propagation");
+        let reflected = LongArcPropagationRequest {
+            reference_frame: LongArcReferenceFrame::PlanetCenteredSolarInertialReflected,
+            ..request.clone()
+        };
+        let reflected_result = reflected
+            .propagate_with(&two_body)
+            .expect("reflected-frame propagation");
+
+        // The central two-body model is invariant under the orthogonal frame
+        // map, so the coordinates evolve identically. What changes is the
+        // recorded frame that a pole- or third-body-dependent model receives.
+        assert_eq!(icrf.final_state, reflected_result.final_state);
+        assert_eq!(
+            icrf.provenance.reference_frame,
+            LongArcReferenceFrame::PlanetCenteredIcrfJ2000
+        );
+        assert_eq!(
+            reflected_result.provenance.reference_frame,
+            LongArcReferenceFrame::PlanetCenteredSolarInertialReflected
+        );
+        assert_eq!(
+            reflected.reference_frame().key(),
+            "planet-centred-solar-inertial-reflected"
         );
     }
 
@@ -117,6 +158,7 @@ mod tests {
             request().initial_state,
             TdbEpoch::j2000(),
             NaifBodyId::EARTH,
+            LongArcReferenceFrame::PlanetCenteredIcrfJ2000,
             ForceModelConfig::default(),
             LongArcIntegrationSettings::default(),
             60.0,
@@ -267,6 +309,7 @@ mod tests {
             initial_state,
             TdbEpoch::j2000(),
             NaifBodyId::EARTH,
+            LongArcReferenceFrame::PlanetCenteredIcrfJ2000,
             ForceModelConfig::new(ForceModelTier::TwoBody),
             LongArcIntegrationSettings {
                 relative_tolerance: 1.0e-12,
@@ -335,6 +378,7 @@ mod tests {
             LongArcState::new(DVec3::X * radius_m, DVec3::Y * circular_speed_mps),
             TdbEpoch::j2000(),
             NaifBodyId::EARTH,
+            LongArcReferenceFrame::PlanetCenteredIcrfJ2000,
             ForceModelConfig::new(ForceModelTier::TwoBody),
             LongArcIntegrationSettings {
                 relative_tolerance: 1.0e-11,
@@ -431,6 +475,7 @@ mod tests {
                 initial_state,
                 TdbEpoch::j2000(),
                 NaifBodyId::EARTH,
+                LongArcReferenceFrame::PlanetCenteredIcrfJ2000,
                 ForceModelConfig::new(budget.force_model),
                 LongArcIntegrationSettings::default(),
                 budget.maximum_horizon_s,
@@ -460,8 +505,14 @@ mod tests {
             &self,
             epoch: TdbEpoch,
             state: LongArcState,
+            reference_frame: LongArcReferenceFrame,
             force_model: ForceModelConfig,
         ) -> Result<DVec3, LongArcPropagationError> {
+            debug_assert_eq!(
+                reference_frame,
+                LongArcReferenceFrame::PlanetCenteredIcrfJ2000,
+                "the synthetic J2 fixture uses the ICRF pole"
+            );
             let scenario = self.scenario;
             if force_model.tier() != scenario.error_budget().force_model {
                 return Err(LongArcPropagationError::ForceModelMismatch {

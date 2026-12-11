@@ -4,7 +4,8 @@ use super::super::components::RocketMissionState;
 use crate::domain::services::ephemeris::{NaifBodyId, TdbEpoch};
 use crate::domain::services::gravity::{ForceModelConfig, ForceModelTier};
 use crate::domain::services::long_arc_propagation::{
-    LongArcIntegrationSettings, LongArcPropagationRequest, LongArcState, TwoBodyAccelerationModel,
+    LongArcIntegrationSettings, LongArcPropagationRequest, LongArcReferenceFrame, LongArcState,
+    TwoBodyAccelerationModel,
 };
 use crate::domain::services::physics_orbital::{
     apsis_endpoints_from_state, conic_periapsis_radius_m, specific_orbital_energy,
@@ -288,6 +289,7 @@ pub fn predicted_two_body_long_arc(
         LongArcState::new(position_m, velocity_mps),
         start_epoch,
         central_body,
+        LongArcReferenceFrame::PlanetCenteredSolarInertialReflected,
         ForceModelConfig::new(ForceModelTier::TwoBody),
         LongArcIntegrationSettings::default(),
         horizon_s,

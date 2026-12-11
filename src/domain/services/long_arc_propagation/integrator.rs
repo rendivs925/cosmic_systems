@@ -390,9 +390,12 @@ impl<'a> Dop853Integrator<'a> {
         state: LongArcState,
         epoch: TdbEpoch,
     ) -> Result<StateDerivative, LongArcPropagationError> {
-        let acceleration_mps2 =
-            self.acceleration_model
-                .acceleration_mps2(epoch, state, self.request.force_model)?;
+        let acceleration_mps2 = self.acceleration_model.acceleration_mps2(
+            epoch,
+            state,
+            self.request.reference_frame,
+            self.request.force_model,
+        )?;
         if !acceleration_mps2.is_finite() {
             return Err(LongArcPropagationError::NonFiniteAcceleration);
         }
