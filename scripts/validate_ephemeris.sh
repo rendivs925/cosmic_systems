@@ -23,7 +23,11 @@ cd "$(dirname "$0")/.."
 # shellcheck source=scripts/android_env.sh
 . scripts/android_env.sh
 
-android_cargo build --bin scientific_validation
+# Build the exact target/profile named by the executed path below. A bare
+# `android_cargo build` writes target/debug/scientific_validation and leaves the
+# Android-profile binary stale, which previously made the gate parse an old case
+# set.
+android_cargo build --bin scientific_validation --target aarch64-linux-android --profile android
 
 # The binary is aarch64-linux-android and needs libc++_shared.so, which is not on
 # Termux's default loader path.

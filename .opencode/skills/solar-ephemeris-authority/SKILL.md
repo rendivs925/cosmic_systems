@@ -130,14 +130,15 @@ checkout that provisions `earth_etopo1_ice_surface_cs2048_v2.csdem` but not the
 declared `earth_etopo2022_30s_ice_surface_cs2048_v3.csdem`; report that as an
 absent dataset, not an ephemeris regression.
 
-After a rebase or a branch switch, check that
-`target/aarch64-linux-android/android/scientific_validation` was actually
-relinked before trusting the gate: cargo's mtime fingerprints can leave a
-pre-rebase binary in place even when `runner.rs` is newer, and the gate then
-prints verdicts for code that no longer exists. Force it with
-`sh scripts/cargo_android.sh build --bin scientific_validation` and compare the
-binary's timestamp. Run the script without a pipe and read its own exit status —
-`sh scripts/validate_ephemeris.sh | grep` reports grep's status, not the gate's.
+The gate wrapper builds the exact target and profile it executes
+(`--target aarch64-linux-android --profile android`). Before that fix, a bare
+`android_cargo build` wrote the host `dev` binary while the script ran the
+Linux/Android-profile path, so the gate could parse an old case set. If you
+invoke `target/aarch64-linux-android/android/scientific_validation` directly,
+check its timestamp and relink with
+`sh scripts/cargo_android.sh build --bin scientific_validation`. Run the script
+without a pipe and read its own exit status — `sh scripts/validate_ephemeris.sh | grep`
+reports grep's status, not the gate's.
 
 Reject online runtime queries, f32 ephemeris authority, render transforms as
 state, undocumented kernel provenance, silent coverage fallback, duplicate body
