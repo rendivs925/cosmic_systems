@@ -125,7 +125,7 @@ target):
 | --- | --- |
 | `cargo fmt --check` | clean, exit 0 |
 | Android `--lib` build | compiled in 6m 23s |
-| Full `--lib` suite | **1445 passed, 7 failed, 1 ignored** (last measured on the 13-case tree; the 14-case count assertion update is a one-line test constant and was not re-run) |
+| Full `--lib` suite | **1445 passed, 7 failed, 1 ignored** (re-run on the 14-case tree after the count assertion update) |
 | `physics_orbital` | 30 passed |
 | `long_arc_propagation` | 13 passed |
 | `gravity_harmonics` | 7 passed |
@@ -134,8 +134,11 @@ target):
 | `scripts/validate_ephemeris.sh` | 14 passed, 0 failed, 0 unverified, exit 0 |
 
 The 7 failures are the same absent-payload terrain tests reported for the
-previous tree (`earth_etopo2022_30s_ice_surface_cs2048_v3.csdem` is not
-provisioned); they are not orbital regressions. The gate binary was rebuilt
+previous tree: `assets/large_files/terrain/` holds
+`earth_etopo1_ice_surface_cs2048_v2.csdem`, while `terrain_source::catalog` and
+`assets/configs/terrain/earth_datasets_v1.ron` require
+`earth_etopo2022_30s_ice_surface_cs2048_v3.csdem`, which is not provisioned.
+They are not orbital regressions. The gate binary was rebuilt
 after the library changed, so the 14/14 result is for this tree rather than a
 stale pre-change artifact.
 
