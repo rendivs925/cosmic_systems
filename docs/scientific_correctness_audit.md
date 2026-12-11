@@ -2066,7 +2066,56 @@ instead of a roundoff-sized finite axis.
 **Test.** `near_escape_prediction_horizon_is_bounded` and the parabolic
 semi-major-axis/period assertions.
 
-## Remaining after SC-23
+## SC-24 — Long-arc frame provenance
+
+**Defect.** `LongArcReferenceFrame::PlanetCenteredInertial` was one variant for
+two different axis sets: the flight prediction supplies a reflected
+solar-inertial state, while the external validation runner supplies an ICRF
+state. The two-body model is invariant under the orthogonal map, so no residual
+was wrong, but the acceleration-model trait had no way to know which axes a J2
+pole or a perturbing-body position would use.
+
+**Fix.** The enum distinguishes `PlanetCenteredIcrfJ2000` and
+`PlanetCenteredSolarInertialReflected`. The request records the frame, provenance
+reports it with a stable key, and `LongArcAccelerationModel::acceleration_mps2`
+receives it. Flight prediction requests the reflected frame; the validation
+runner requests ICRF. The two-body model documents that it accepts either.
+
+**Tests.** The provenance/key test, plus a same-state propagation through both
+frame labels that asserts identical coordinates and different provenance.
+
+## SC-25 — Harmonic interior evaluation
+
+**Defect.** `spherical_harmonic_acceleration` guarded only `r² < 1 m²`.
+The EGM2008 field is an exterior `(a/r)^n` expansion; below the body it diverges
+and can produce enormous finite acceleration.
+
+**Fix.** A documented `0.9·reference_radius` floor rejects a state clearly inside
+the body while still evaluating the legitimate near-surface polar state (whose
+radius is below the equatorial reference radius). Contact normally prevents
+penetration; this fails closed if it happens.
+
+**Test.** A half-radius evaluation returns zero; a 0.997-radius polar evaluation
+is nonzero.
+
+## SC-26 — Latent orbital API traps
+
+**Fixes.**
+- Removed `PredictionPoint::lat_deg/lon_deg`. They were the inertial direction
+  interpreted with the terrain pole convention, not geographic, and no consumer
+  read them; the ground track has its own body-fixed mapper.
+- `circularize_burn_dv` now returns the signed tangential speed change
+  `√(μ/r) − |h|/r`; the old total-speed `max(0, …)` hid a retrograde trim and a
+  tangential deficit behind a large radial component.
+- Documented that `LongArcIntegrationSettings::minimum_step_s` is the error
+  controller's retry floor; a clipped final segment may be shorter.
+- Documented the elapsed SI→TDB approximation at `scientific_epoch` (~3 ms/day).
+- `deorbit_burn_dv` reuses `circular_speed_mps`/`vis_viva_speed_mps` instead of
+  inlining the same formula.
+- Added a one-day production-cadence pin: 1/64 s semi-implicit Euler keeps
+  relative energy drift < 1e-5 and angular-momentum drift < 1e-4.
+
+## Remaining after SC-26
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
   table is required before changing trajectories.

@@ -102,6 +102,10 @@ use the existing mapping between them.
   the planet's spin rate. A consumer that reconstructs an orbit from elements
   must also retain the reference normal and x-axis; reconstructing about world
   `+Z` is wrong in the reflected frame.
+- A `LongArcPropagationRequest` names its inertial frame. Flight prediction uses
+  `PlanetCenteredSolarInertialReflected`; the external validation runner uses
+  `PlanetCenteredIcrfJ2000`. An acceleration model that needs a body pole or a
+  perturbing-body position must use the frame it receives, not assume ICRF.
 
 ## Tests
 

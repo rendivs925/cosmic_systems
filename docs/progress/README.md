@@ -112,7 +112,11 @@ parabolic impacts, the terrain-map history/predicted ground track uses the
 kernel body-fixed orientation at each sample time instead of the legacy catalog
 spin, a parabolic state reports an infinite semi-major axis, and a near-parabolic
 bound prediction is capped at ten local periods instead of sampling a
-multi-year period with multi-day chords. See
+multi-year period with multi-day chords. The same pass made the long-arc
+inertial frame explicit, rejected interior spherical-harmonic evaluation,
+removed the unused inertial latitude/longitude fields, made the circularization
+delta-v signed and tangential, and pinned the production-cadence energy and
+angular-momentum bound. See
 [`2026-12-11-orbital-consumer-audit.md`](2026-12-11-orbital-consumer-audit.md).
 
 **2026-12-08 terrain preprocessing:** erosion/hydrology tiles for all eight

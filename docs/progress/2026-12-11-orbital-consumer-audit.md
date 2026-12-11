@@ -51,6 +51,45 @@ consumer geometry and singular configurations.
    `e > 0.99` display arc is now capped to ten local circular periods; ordinary
    LEO, GTO and lunar-transfer arcs are unchanged.
 
+## Hardening in the same pass
+
+6. **Long-arc frame provenance.** `LongArcReferenceFrame` named only
+   "planet-centred inertial", so the flight prediction (reflected solar-inertial
+   state) and the external validation runner (ICRF state) claimed the same axes.
+   The enum now distinguishes `PlanetCenteredIcrfJ2000` from
+   `PlanetCenteredSolarInertialReflected`, the request records the frame, and
+   `LongArcAccelerationModel::acceleration_mps2` receives it. A two-body model
+   is invariant under either orthogonal map, but a future J2 or third-body model
+   can now interpret the pole and perturbing position correctly.
+
+7. **Harmonic exterior policy.** `spherical_harmonic_acceleration` had no
+   lower-radius guard, although `(a/r)^n` is an exterior expansion. It now
+   rejects a state clearly inside the body (`r < 0.9·reference_radius`), while
+   still evaluating a legitimate near-surface polar state whose radius is below
+   the equatorial reference.
+
+8. **`PredictionPoint::lat_deg/lon_deg` removed.** Those fields were the
+   inertial direction interpreted with the terrain pole convention and no
+   consumer read them. The ground track uses the body-fixed mapper instead, so
+   the latent trap was deleted rather than documented.
+
+9. **`circularize_burn_dv` is a signed tangential speed change.** It used the
+   total speed and clamped to zero, so an eccentric state above circular speed
+   reported no burn and a large radial component could hide a tangential
+   deficit. It now uses `|h|/r` and returns positive/negative.
+
+10. **`LongArc` minimum step clarified.** The field is the error controller's
+    retry floor; a checkpoint- or horizon-clipped final segment may be shorter
+    because its size is set by the requested output time.
+
+11. **Elapsed SI→TDB documented.** `SimulationTime::scientific_epoch` adds an
+    SI duration directly to a TDB coordinate; the ~3 ms/day bound (metres of
+    lunar motion, 0.045″ of Earth rotation) is now stated at the API.
+
+12. **Production-cadence energy/|h| pin.** A new test integrates one day at the
+    real 1/64 s fixed step with the authoritative semi-implicit Euler and bounds
+    relative energy drift below 1e-5 and angular-momentum drift below 1e-4.
+
 ## Definition of Done evidence
 
 - Shared conic periapsis used by elements, apsis markers and surface impact.
@@ -58,8 +97,10 @@ consumer geometry and singular configurations.
   right-handed and reflected entries.
 - Ground track, current marker, launch site and impact point use one body-fixed
   authority.
+- Long-arc requests record their inertial axes and pass them to the acceleration
+  model.
 - Regression tests added for every corrected behavior (listed in the audit
-  entry SC-20 … SC-23 and in the test names below).
+  entry SC-20 … SC-25 and in the test names below).
 
 ## Verification
 
@@ -69,11 +110,13 @@ target):
 | Check | Result |
 | --- | --- |
 | `cargo fmt --check` | clean, exit 0 |
-| Android `--lib` build | compiled in 7m 16s |
-| Full `--lib` suite | **1441 passed, 7 failed, 1 ignored** |
-| `physics_orbital` | 29 passed |
-| `orbit::prediction` | 4 passed |
-| `terrain_map` | 8 passed |
+| Android `--lib` build | compiled in 6m 23s |
+| Full `--lib` suite | **1445 passed, 7 failed, 1 ignored** |
+| `physics_orbital` | 30 passed |
+| `long_arc_propagation` | 13 passed |
+| `gravity_harmonics` | 7 passed |
+| `trajectory` | 10 passed |
+| `rocket_dynamics` one-day cadence | 1 passed |
 | `scripts/validate_ephemeris.sh` | 13 passed, 0 failed, 0 unverified, exit 0 |
 
 The 7 failures are the same absent-payload terrain tests reported for the
@@ -84,15 +127,14 @@ stale pre-change artifact.
 
 ## Remaining
 
-- Long-arc frame provenance is still a single `PlanetCenteredInertial` enum for
-  both ICRF (validation) and the reflected flight frame. The two-body model is
-  frame-agnostic, so there is no wrong value, but a future J2 or third-body
-  long-arc model needs an explicit frame before it can be correct.
-- Spherical harmonics still have no lower-radius policy; the exterior expansion
-  is not valid inside the body. The tier is opt-in and contact normally prevents
-  penetration.
 - The two-body display prediction ignores J2: at 400 km, 28.5° the one-orbit
   RAAN drift is 0.455° (53.8 km) and the apsidal rotation is 0.741°. This is a
   documented display approximation, not a flight error.
-- Elapsed SI seconds are still added directly to TDB; the bound is about 3 ms
-  per day, i.e. metres of Moon motion and 0.045″ of Earth rotation.
+- The elapsed SI→TDB mapping is now stated at `SimulationTime::scientific_epoch`;
+  it is an approximation bounded by ~3 ms per day, not an exact TDB conversion.
+- The spherical-harmonic policy rejects the clearly interior region; it does not
+  model the topographic surface, so an evaluation between 0.9 R and the local
+  terrain radius is still allowed if a vehicle tunnels that deep.
+- The long-arc contract now carries the frame, but no production J2 or
+  third-body long-arc acceleration model exists yet; the external trajectory
+  suite remains two-body only (as recorded in the 2026-12-09 audit).
