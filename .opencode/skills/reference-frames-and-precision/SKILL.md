@@ -31,15 +31,20 @@ or a second floating-origin implementation.
 ```text
 solar-system barycentric:   ICRF/J2000, Solar System Barycenter, f64 SI
 heliocentric display:       derived presentation frame, display units only
-planet-centered inertial:   planet origin, axes parallel to ICRF/J2000, f64 SI
+planet-centered inertial:   planet origin, axes of the project solar-inertial
+                            frame (the reflected image of ICRF/J2000), f64 SI
 planet body-fixed:          rotating planet coordinates, real meters, f64
 local tangent:              East-North-Up at geodetic reference, real meters
 rocket body:                rocket-local orientation, DQuat
 render:                     camera-relative Bevy Vec3/Transform only
 ```
 
-- Body-fixed axes are +Y north, +X longitude 0, +Z longitude +90 degrees.
-- Body-fixed -> inertial applies planetary spin about +Y then axial tilt about +Z.
+- Terrain body-fixed axes are +Y north, +X longitude 0, +Z longitude +90 degrees.
+  The kernel `BodyOrientation` is the only authority for body-fixed <-> inertial
+  conversion. The catalog `Rz(tilt)·Ry(spin)` rotation is a legacy presentation
+  fallback for bodies with no kernel orientation; it is not the Earth-fixed
+  frame and its phase is zero at every mission start, so never use it for a
+  kernel-backed body's ground track.
 - A SPICE/DE state is barycentric ICRF/J2000 at TDB. Do not relabel it as
   heliocentric or use display units as an intermediary.
 - Heliocentric positions, planet-centered states, and render positions are

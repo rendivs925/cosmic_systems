@@ -11,10 +11,12 @@ use super::components::{
 };
 use super::orbit::{update_orbit_prediction_cache, OrbitPrediction, OrbitPredictionCache};
 use super::telemetry::{FlightLogEntry, FlightRecorder};
+use crate::domain::services::body_orientation::BodyOrientation;
 use crate::domain::services::reference_frames::{
-    body_fixed_to_terrain_lat_lon, catalog_body_fixed_to_inertial_rotation,
-    geodetic_to_terrain_lat_lon, planet_inertial_to_body_fixed,
+    body_fixed_to_planet_inertial_rotation_at, body_fixed_to_terrain_lat_lon,
+    geodetic_to_terrain_lat_lon,
 };
+use crate::domain::services::simulation_time::SimulationTime;
 pub use crate::domain::services::terrain_overview::terrain_overview_raster as terrain_map_raster;
 use crate::domain::value_objects::launch_site_coordinates::LaunchSiteCoordinates;
 use crate::infrastructure::bevy_adapters::entity_components::{PlanetComponent, PlanetTerrain};
@@ -336,6 +338,7 @@ fn terrain_overview_asset(body_name: &str) -> Option<&'static str> {
 fn update_terrain_map_panel(
     ephemeris_snapshot: Res<EphemerisSnapshot>,
     real_time: Res<Time>,
+    sim_time: Res<SimulationTime>,
     planet_query: Query<(Entity, &PlanetComponent), With<PlanetTerrain>>,
     rocket_query: Query<
         (
@@ -369,19 +372,20 @@ fn update_terrain_map_panel(
         return;
     };
     let body_radius_m = planet.domain_planet.radius_km as f64 * 1000.0;
-    let to_map = |position_m: DVec3| {
-        let orientation =
-            ephemeris_snapshot.orientation_for_catalog_body(&planet.domain_planet.name)?;
-        let position_bf = planet_inertial_to_body_fixed(position_m, orientation);
-        let direction = position_bf.normalize_or_zero();
-        if direction.length_squared() <= 1e-12 {
-            return None;
-        }
-        let (latitude_deg, longitude_deg) = body_fixed_to_terrain_lat_lon(direction);
-        equirectangular_point(latitude_deg, longitude_deg, MAP_WIDTH_PX, MAP_HEIGHT_PX)
-            .map(|point| (point, latitude_deg))
+    let Some(orientation) =
+        ephemeris_snapshot.orientation_for_catalog_body(&planet.domain_planet.name)
+    else {
+        return;
     };
-    let current = to_map(rocket.dynamics.position_m).map(|point| point.0);
+    // The snapshot orientation is valid at the authoritative simulation
+    // instant. Every historical and predicted sample is converted with the
+    // rigid rotation at its own offset from that instant, so the ground track
+    // is body-fixed instead of a mission-relative catalog spin.
+    let reference_time_s = sim_time.sim_time_s;
+    let to_map = |position_m: DVec3, time_s: f64| {
+        terrain_map_point(position_m, time_s, orientation, reference_time_s)
+    };
+    let current = to_map(rocket.dynamics.position_m, reference_time_s).map(|point| point.0);
     let (launch_latitude_deg, launch_longitude_deg) =
         geodetic_to_terrain_lat_lon(launch_site, &planet.domain_planet);
     let launch = equirectangular_point(
@@ -391,7 +395,7 @@ fn update_terrain_map_panel(
         MAP_HEIGHT_PX,
     );
     let target = (autopilot.target_landing_position_m.length_squared() > 1.0)
-        .then(|| to_map(autopilot.target_landing_position_m))
+        .then(|| to_map(autopilot.target_landing_position_m, reference_time_s))
         .flatten();
     if !terrain_map_update_due(&update_state, real_time.elapsed_secs()) {
         return;
@@ -433,11 +437,12 @@ fn update_terrain_map_panel(
 
     let prediction = prediction_cache.prediction();
     let impact = predicted_impact(prediction, body_radius_m)
-        .and_then(|position| to_map(position).map(|point| point.0));
-    let history = history_track(recorder, &planet.domain_planet);
+        .and_then(|(position, time_s)| to_map(position, time_s).map(|point| point.0));
+    let history = history_track(recorder, orientation, reference_time_s);
     let predicted = prediction_track(
         prediction,
-        &planet.domain_planet,
+        orientation,
+        reference_time_s,
         prediction_cache.prediction_start_sim_time_s(),
     );
     let uncertainty = target
@@ -488,69 +493,82 @@ fn terrain_map_pixel_key(point: TerrainMapPoint) -> (i32, i32) {
     (point.x_px.round() as i32, point.y_px.round() as i32)
 }
 
-fn predicted_impact(prediction: &OrbitPrediction, body_radius_m: f64) -> Option<DVec3> {
-    prediction
-        .planet_frame_points
-        .last()
-        .copied()
-        .filter(|point| point.length() <= body_radius_m + 1e-3)
+/// Convert one planet-centred inertial sample to a terrain-map pixel at the
+/// sample's own simulation time.
+///
+/// The snapshot orientation is authoritative at `reference_time_s`; the rigid
+/// body rotation carries it to any other time without a second kernel lookup.
+/// Precession and nutation over a flight log (hours) are far below the map's
+/// pixel resolution, while the spin phase is exact.
+fn terrain_map_point(
+    position_m: DVec3,
+    time_s: f64,
+    orientation: &BodyOrientation,
+    reference_time_s: f64,
+) -> Option<(TerrainMapPoint, f64)> {
+    let rotation =
+        body_fixed_to_planet_inertial_rotation_at(orientation, time_s - reference_time_s);
+    let position_bf = rotation.inverse() * position_m;
+    let direction = position_bf.normalize_or_zero();
+    if direction.length_squared() <= 1e-12 {
+        return None;
+    }
+    let (latitude_deg, longitude_deg) = body_fixed_to_terrain_lat_lon(direction);
+    equirectangular_point(latitude_deg, longitude_deg, MAP_WIDTH_PX, MAP_HEIGHT_PX)
+        .map(|point| (point, latitude_deg))
+}
+
+fn predicted_impact(prediction: &OrbitPrediction, body_radius_m: f64) -> Option<(DVec3, f64)> {
+    let position_m = *prediction.planet_frame_points.last()?;
+    let time_s = *prediction.planet_frame_times_s.last()?;
+    (position_m.length() <= body_radius_m + 1e-3).then_some((position_m, time_s))
 }
 
 fn history_track(
     recorder: &FlightRecorder,
-    planet: &crate::domain::entities::planet::Planet,
+    orientation: &BodyOrientation,
+    reference_time_s: f64,
 ) -> Vec<TerrainMapPoint> {
     recorder
         .entries()
         .iter()
-        .filter_map(|entry| map_recorded_entry(entry, planet))
+        .filter_map(|entry| map_recorded_entry(entry, orientation, reference_time_s))
         .collect()
 }
 
 fn map_recorded_entry(
     entry: &FlightLogEntry,
-    planet: &crate::domain::entities::planet::Planet,
+    orientation: &BodyOrientation,
+    reference_time_s: f64,
 ) -> Option<TerrainMapPoint> {
-    // Historical points have no matching snapshot orientation. This map is
-    // presentation-only, so it retains the labelled catalog approximation
-    // rather than performing per-sample kernel evaluation.
-    let position_bf = catalog_body_fixed_to_inertial_rotation(planet, entry.time_s / 86_400.0)
-        .inverse()
-        * entry.position_m;
-    let direction = position_bf.normalize_or_zero();
-    (direction.length_squared() > 1e-12)
-        .then(|| {
-            let (latitude_deg, longitude_deg) = body_fixed_to_terrain_lat_lon(direction);
-            equirectangular_point(latitude_deg, longitude_deg, MAP_WIDTH_PX, MAP_HEIGHT_PX)
-        })
-        .flatten()
+    terrain_map_point(
+        entry.position_m,
+        entry.time_s,
+        orientation,
+        reference_time_s,
+    )
+    .map(|(point, _)| point)
 }
 
 fn prediction_track(
     prediction: &OrbitPrediction,
-    planet: &crate::domain::entities::planet::Planet,
+    orientation: &BodyOrientation,
+    reference_time_s: f64,
     start_time_s: f64,
 ) -> Vec<TerrainMapPoint> {
-    // Future predicted points likewise have no shared snapshot orientation;
-    // this non-authoritative overlay must not query kernels independently.
     prediction
         .planet_frame_points
         .iter()
         .zip(&prediction.planet_frame_times_s)
         .filter_map(|(position_m, relative_time_s)| {
-            let position_bf = catalog_body_fixed_to_inertial_rotation(
-                planet,
-                (start_time_s + relative_time_s) / 86_400.0,
+            terrain_map_point(
+                *position_m,
+                start_time_s + relative_time_s,
+                orientation,
+                reference_time_s,
             )
-            .inverse()
-                * *position_m;
-            let direction = position_bf.normalize_or_zero();
-            (direction.length_squared() > 1e-12).then(|| {
-                let (latitude_deg, longitude_deg) = body_fixed_to_terrain_lat_lon(direction);
-                equirectangular_point(latitude_deg, longitude_deg, MAP_WIDTH_PX, MAP_HEIGHT_PX)
-            })
         })
-        .flatten()
+        .map(|(point, _)| point)
         .collect()
 }
 
@@ -734,5 +752,31 @@ mod tests {
                 y_px: 20.49,
             })
         );
+    }
+
+    #[test]
+    fn ground_track_conversion_uses_the_orientation_at_the_sample_time() {
+        use crate::domain::services::ephemeris::{NaifBodyId, TdbEpoch};
+        use bevy::math::DQuat;
+
+        let orientation = BodyOrientation::from_kernel(
+            NaifBodyId::EARTH,
+            TdbEpoch::j2000(),
+            "terrain-map-test".to_string(),
+            DQuat::IDENTITY,
+            DVec3::Z * 7.292_115_0e-5,
+        );
+        let body_fixed = DVec3::new(1.0, 0.0, 0.0);
+        let start = body_fixed_to_planet_inertial_rotation_at(&orientation, 0.0) * body_fixed;
+        let later = body_fixed_to_planet_inertial_rotation_at(&orientation, 3_600.0) * body_fixed;
+
+        let (first, first_latitude_deg) =
+            terrain_map_point(start, 0.0, &orientation, 0.0).expect("first sample is on the map");
+        let (second, second_latitude_deg) = terrain_map_point(later, 3_600.0, &orientation, 0.0)
+            .expect("later sample is on the map");
+
+        assert!((first.x_px - second.x_px).abs() < 1.0e-3);
+        assert!((first.y_px - second.y_px).abs() < 1.0e-3);
+        assert!((first_latitude_deg - second_latitude_deg).abs() < 1.0e-9);
     }
 }
