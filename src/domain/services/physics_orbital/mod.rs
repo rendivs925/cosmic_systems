@@ -14,11 +14,11 @@ pub use solar_map::{
     OrbitalElements, MOON_ORBIT_SCALE,
 };
 pub use state_orbits::{
-    apsis_endpoints_from_state, circular_speed_mps, circularize_burn_dv, hohmann_transfer_dv,
-    orbital_elements_from_state, orbital_elements_from_state_in_reference_frame,
-    orbital_elements_from_state_in_reflected_frame, plane_change_dv, specific_orbital_energy,
-    vis_viva_speed_mps, ApsisEndpoints, LowEarthOrbitTarget, StateVectorOrbitalElements,
-    APSIS_ECCENTRICITY_EPSILON,
+    apsis_endpoints_from_state, circular_speed_mps, circularize_burn_dv, conic_periapsis_radius_m,
+    hohmann_transfer_dv, orbital_elements_from_state,
+    orbital_elements_from_state_in_reference_frame, orbital_elements_from_state_in_reflected_frame,
+    plane_change_dv, specific_orbital_energy, vis_viva_speed_mps, ApsisEndpoints,
+    LowEarthOrbitTarget, StateVectorOrbitalElements, APSIS_ECCENTRICITY_EPSILON,
 };
 
 #[cfg(test)]

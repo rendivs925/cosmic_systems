@@ -21,6 +21,12 @@ pub struct StateVectorOrbitalElements {
 /// Below this eccentricity, an ellipse has no useful unique apsis direction.
 pub const APSIS_ECCENTRICITY_EPSILON: f64 = 1e-6;
 
+/// Relative node magnitude below which an orbit is treated as equatorial.
+///
+/// `|k × h|` is `|h|·sin(i)`, so this is a sine-of-inclination tolerance. A
+/// smaller node direction is floating-point noise and its RAAN is undefined.
+const DEGENERATE_NODE_RATIO: f64 = 1.0e-10;
+
 /// Nominal Earth orbit constraints evaluated from an authoritative f64 state
 /// vector. Altitudes are above the bound body's reference radius in meters.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -158,6 +164,49 @@ pub fn specific_orbital_energy(position_m: DVec3, velocity_mps: DVec3, mu: f64) 
     Some(velocity_mps.length_squared() * 0.5 - mu / radius_m)
 }
 
+/// Periapsis radius of any conic from a planet-centred inertial state, meters.
+///
+/// `r_p = p/(1+e)` with `p = h²/μ` is defined for elliptic, parabolic and
+/// hyperbolic motion. This is the single conic-periapsis authority used by the
+/// element extractor, apsis markers and surface-impact classification; using
+/// the current radius would report a false, moving periapsis for an open orbit.
+///
+/// Returns `None` for a radial state (`h = 0`) or invalid inputs. A radial
+/// state has no orbit plane, so callers that classify surface impacts must
+/// apply their own inbound/escape rule.
+pub fn conic_periapsis_radius_m(
+    position_m: DVec3,
+    velocity_mps: DVec3,
+    mu_m3_s2: f64,
+) -> Option<f64> {
+    let radius_m = position_m.length();
+    if !position_m.is_finite()
+        || !velocity_mps.is_finite()
+        || radius_m <= 0.0
+        || !mu_m3_s2.is_finite()
+        || mu_m3_s2 <= 0.0
+    {
+        return None;
+    }
+
+    let angular_momentum = position_m.cross(velocity_mps);
+    let angular_momentum_magnitude = angular_momentum.length();
+    if !angular_momentum_magnitude.is_finite() || angular_momentum_magnitude <= 0.0 {
+        return None;
+    }
+
+    let eccentricity_vector =
+        velocity_mps.cross(angular_momentum) / mu_m3_s2 - position_m / radius_m;
+    let eccentricity = eccentricity_vector.length();
+    if !eccentricity.is_finite() {
+        return None;
+    }
+
+    let semi_latus_rectum_m = angular_momentum_magnitude * angular_momentum_magnitude / mu_m3_s2;
+    let periapsis_m = semi_latus_rectum_m / (1.0 + eccentricity);
+    (periapsis_m.is_finite() && periapsis_m >= 0.0).then_some(periapsis_m)
+}
+
 /// Derive the exact apsis positions of a bound, non-circular osculating orbit.
 /// The returned vectors remain in the caller's planet-centered inertial frame.
 pub fn apsis_endpoints_from_state(
@@ -186,9 +235,14 @@ pub fn apsis_endpoints_from_state(
     if !semi_major_axis_m.is_finite() || semi_major_axis_m <= 0.0 {
         return None;
     }
-    let periapsis_radius_m = semi_major_axis_m * (1.0 - eccentricity);
+    // The semi-latus-rectum form is the shared conic authority and avoids the
+    // `a·(1−e)` cancellation as an orbit approaches e = 1.
+    let periapsis_radius_m = conic_periapsis_radius_m(position_m, velocity_mps, mu)?;
+    if periapsis_radius_m <= 0.0 {
+        return None;
+    }
     let apoapsis_radius_m = semi_major_axis_m * (1.0 + eccentricity);
-    if periapsis_radius_m <= 0.0 || !apoapsis_radius_m.is_finite() {
+    if !apoapsis_radius_m.is_finite() {
         return None;
     }
 
@@ -215,6 +269,12 @@ pub fn orbital_elements_from_state(
 /// Compute osculating orbital elements in an explicit right-handed inertial
 /// reference frame. `reference_normal` is the reference plane normal and
 /// `reference_x_axis` defines zero longitude within that plane.
+///
+/// At the equatorial singularity (i = 0° or 180°) the ascending node is
+/// undefined, so RAAN is returned as zero and the argument of periapsis is the
+/// longitude of periapsis measured from `reference_x_axis`. A circular
+/// equatorial orbit reports its argument of latitude as the true anomaly. The
+/// pair is chosen so the element set still reconstructs the state.
 pub fn orbital_elements_from_state_in_reference_frame(
     position_m: DVec3,
     velocity_mps: DVec3,
@@ -299,34 +359,50 @@ fn orbital_elements_from_state_in_frame(
     let v_sq = v.length_squared();
     let energy = v_sq / 2.0 - mu / r_mag;
 
-    // Semi-major axis: a = -μ / (2ε)
-    let semi_major_axis = if energy.abs() > 1e-12 {
-        -mu / (2.0 * energy)
+    // Semi-major axis: a = -μ / (2ε). The parabolic boundary is decided by the
+    // energy relative to the local μ/r scale, not by an absolute J/kg value:
+    // a roundoff-sized energy at e = 1 must not become a finite garbage axis.
+    let energy_scale = mu / r_mag;
+    let semi_major_axis = if energy.abs() <= 1.0e-12 * energy_scale {
+        f64::INFINITY // Parabolic within floating-point resolution
     } else {
-        f64::INFINITY // Parabolic orbit
+        -mu / (2.0 * energy)
     };
 
     // Eccentricity vector: e = (v × h)/μ - r/|r|
     let e_vec = v.cross(h) / mu - r / r_mag;
     let eccentricity = e_vec.length();
 
-    // Inclination: i = acos(h·k / |h|)
+    // Inclination: i = atan2(|h × k|, h·k). The atan2 form stays conditioned at
+    // 0° and 180°, where `acos(h·k/|h|)` loses about half the mantissa.
     let inclination = if h_mag > 1e-12 {
-        (h.dot(reference_normal) / h_mag).clamp(-1.0, 1.0).acos()
+        let cosine = (h.dot(reference_normal) / h_mag).clamp(-1.0, 1.0);
+        let sine = h.cross(reference_normal).length() / h_mag;
+        sine.atan2(cosine)
     } else {
         0.0
     };
 
+    // A node shorter than this fraction of |h| is the equatorial singularity:
+    // the node direction and RAAN are undefined. Quote the longitude of
+    // periapsis instead, measured from the fixed reference x-axis, so the
+    // element set still reconstructs the state at i = 0° and i = 180°.
+    let node_defined = n_mag > DEGENERATE_NODE_RATIO * h_mag;
+
     // Longitude of ascending node is measured from the supplied in-plane axis.
-    let longitude_ascending_node = if n_mag > 1e-12 {
+    let longitude_ascending_node = if node_defined {
         positive_angle(reference_x_axis, node, reference_normal)
     } else {
         0.0
     };
 
     // Argument of periapsis is measured from the ascending node around h.
-    let argument_of_periapsis = if n_mag > 1e-12 && eccentricity > 1e-12 {
-        positive_angle(node, e_vec, h)
+    let argument_of_periapsis = if eccentricity > 1e-12 {
+        if node_defined {
+            positive_angle(node, e_vec, h)
+        } else {
+            positive_angle(reference_x_axis, e_vec, h)
+        }
     } else {
         0.0
     };
@@ -334,13 +410,12 @@ fn orbital_elements_from_state_in_frame(
     // True anomaly is measured from periapsis around h.
     let true_anomaly = if eccentricity > 1e-12 {
         positive_angle(e_vec, r, h)
+    } else if node_defined {
+        // Circular inclined orbit: angle from the ascending node.
+        positive_angle(node, r, h)
     } else {
-        // Circular orbit: use angle from ascending node
-        if n_mag > 1e-12 {
-            positive_angle(node, r, h)
-        } else {
-            0.0
-        }
+        // Circular equatorial orbit: angle from the fixed reference x-axis.
+        positive_angle(reference_x_axis, r, h)
     };
 
     // Mean anomaly. Elliptic motion uses Kepler's equation through the
@@ -535,6 +610,12 @@ mod conic_tests {
         assert!((elements.eccentricity - 1.0).abs() < 1e-9);
         assert!(elements.apoapsis_m.is_infinite());
         assert!(
+            elements.semi_major_axis_m.is_infinite(),
+            "parabolic semi-major axis must be infinite, got {}",
+            elements.semi_major_axis_m
+        );
+        assert!(elements.orbital_period_s.is_infinite());
+        assert!(
             (elements.periapsis_m - periapsis_m).abs() < 1.0,
             "parabolic periapsis {} should be {periapsis_m}",
             elements.periapsis_m
@@ -630,6 +711,10 @@ mod conic_tests {
             (0.5_f64, 20.0_f64, 35.0_f64, 55.0_f64, 70.0_f64),
             (0.9, 95.0, 210.0, 300.0, 160.0),
             (2.0, 45.0, 120.0, 10.0, 80.0),
+            // Equatorial singularity: RAAN is undefined, so the extractor must
+            // quote the longitude of periapsis instead of a zero pair.
+            (0.3, 0.0, 40.0, 70.0, 20.0),
+            (0.3, 180.0, 40.0, 70.0, 20.0),
         ];
         for (eccentricity, inclination_deg, raan_deg, aop_deg, true_anomaly_deg) in cases {
             let (position_in_perifocal, velocity_in_perifocal) = perifocal_state(
@@ -719,5 +804,105 @@ mod conic_tests {
         assert!((reflected.longitude_ascending_node_rad - raan_rad).abs() < 1.0e-10);
         assert!((reflected.argument_of_periapsis_rad - arg_periapsis_rad).abs() < 1.0e-10);
         assert!((reflected.true_anomaly_rad - true_anomaly_rad).abs() < 1.0e-10);
+    }
+
+    #[test]
+    fn conic_periapsis_radius_is_defined_for_every_conic() {
+        let periapsis_m = 6_671_000.0;
+        for (eccentricity, true_anomaly_deg) in [(0.5_f64, 30.0_f64), (1.0, 60.0), (2.0, 60.0)] {
+            let (position, velocity) = conic_state(
+                EARTH_MU,
+                periapsis_m,
+                eccentricity,
+                true_anomaly_deg.to_radians(),
+            );
+            let radius = conic_periapsis_radius_m(position, velocity, EARTH_MU)
+                .expect("a non-radial conic has a periapsis");
+            assert!(
+                (radius - periapsis_m).abs() < 1.0e-6,
+                "e={eccentricity} periapsis {radius} should be {periapsis_m}"
+            );
+            let elements = orbital_elements_from_state(position, velocity, EARTH_MU);
+            assert!((radius - elements.periapsis_m).abs() < 1.0e-6);
+        }
+    }
+
+    /// The reflected entry is the flight path. At the equatorial singularity it
+    /// must quote RAAN zero and the longitude of periapsis in the fixed
+    /// reference basis; the reconstructed state then recovers the original for
+    /// both a prograde and a retrograde equatorial plane.
+    #[test]
+    fn reflected_equatorial_elements_reconstruct_the_state() {
+        use crate::domain::math::DQuat;
+        use crate::domain::services::reference_frames::icrf_j2000_to_solar_inertial;
+
+        let a_m = 7_000_000.0;
+        let eccentricity = 0.3;
+        let raan_rad = 40.0_f64.to_radians();
+        let arg_periapsis_rad = 70.0_f64.to_radians();
+        let true_anomaly_rad = 20.0_f64.to_radians();
+        let p_m = a_m * (1.0 - eccentricity * eccentricity);
+        let radius_m = p_m / (1.0 + eccentricity * true_anomaly_rad.cos());
+        let speed_scale = (EARTH_MU / p_m).sqrt();
+        let position_perifocal_m = DVec3::new(
+            radius_m * true_anomaly_rad.cos(),
+            radius_m * true_anomaly_rad.sin(),
+            0.0,
+        );
+        let velocity_perifocal_mps = DVec3::new(
+            -speed_scale * true_anomaly_rad.sin(),
+            speed_scale * (eccentricity + true_anomaly_rad.cos()),
+            0.0,
+        );
+
+        for inclination_deg in [0.0_f64, 180.0] {
+            let inclination_rad = inclination_deg.to_radians();
+            let rotation = DQuat::from_rotation_z(raan_rad)
+                * DQuat::from_rotation_x(inclination_rad)
+                * DQuat::from_rotation_z(arg_periapsis_rad);
+            let position_reflected_m =
+                icrf_j2000_to_solar_inertial(rotation * position_perifocal_m);
+            let velocity_reflected_mps =
+                icrf_j2000_to_solar_inertial(rotation * velocity_perifocal_mps);
+            let reference_normal = -icrf_j2000_to_solar_inertial(DVec3::Z);
+            let reference_x_axis = icrf_j2000_to_solar_inertial(DVec3::X);
+
+            let elements = orbital_elements_from_state_in_reflected_frame(
+                position_reflected_m,
+                velocity_reflected_mps,
+                EARTH_MU,
+                reference_normal,
+                reference_x_axis,
+            );
+
+            assert!(
+                elements.longitude_ascending_node_rad.abs() < 1.0e-12,
+                "i={inclination_deg} RAAN must be zero at the equatorial singularity"
+            );
+            assert!((elements.inclination_rad - inclination_rad).abs() < 1.0e-10);
+
+            // Rebuild through the same element basis the debug sampler uses:
+            // (reference_x, normal × reference_x, −normal).
+            let y_basis = reference_normal.cross(reference_x_axis);
+            let z_basis = -reference_normal;
+            let p_rebuilt = elements.periapsis_m * (1.0 + elements.eccentricity);
+            let r_rebuilt =
+                p_rebuilt / (1.0 + elements.eccentricity * elements.true_anomaly_rad.cos());
+            let perifocal = DQuat::from_rotation_z(elements.longitude_ascending_node_rad)
+                * DQuat::from_rotation_x(elements.inclination_rad)
+                * DQuat::from_rotation_z(elements.argument_of_periapsis_rad)
+                * DVec3::new(
+                    r_rebuilt * elements.true_anomaly_rad.cos(),
+                    r_rebuilt * elements.true_anomaly_rad.sin(),
+                    0.0,
+                );
+            let reconstructed_m =
+                reference_x_axis * perifocal.x + y_basis * perifocal.y + z_basis * perifocal.z;
+            assert!(
+                reconstructed_m.distance(position_reflected_m) < 1.0e-3,
+                "i={inclination_deg} reconstruction error {} m",
+                reconstructed_m.distance(position_reflected_m)
+            );
+        }
     }
 }
