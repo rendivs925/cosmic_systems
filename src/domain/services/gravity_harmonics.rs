@@ -34,6 +34,11 @@ const HEADER_BYTES: usize = 64;
 const RECORD_BYTES: usize = 16;
 /// The maximum degree published by EGM2008. Packages above this are rejected.
 const MAX_DEGREE: u32 = 2_190;
+/// The exterior expansion is rejected clearly inside the body. The topographic
+/// surface of every supported body is above 0.99 of the equatorial reference
+/// radius, so a legitimate launch or flight state is never rejected by this
+/// policy; a state that has tunnelled into the body is.
+const MIN_VALID_RADIUS_RATIO: f64 = 0.9;
 
 /// Failures when validating or decoding a gravity-harmonics package.
 #[derive(Debug)]
@@ -276,6 +281,12 @@ pub fn spherical_harmonic_acceleration(
     if !mu_m3_s2.is_finite() || mu_m3_s2 <= 0.0 || r_sq < 1.0 {
         return DVec3::ZERO;
     }
+    let minimum_valid_radius_m = model.reference_radius_m * MIN_VALID_RADIUS_RATIO;
+    if r_sq < minimum_valid_radius_m * minimum_valid_radius_m {
+        // The (a/r)^n series is an exterior expansion and diverges inside the
+        // body. Contact normally prevents this; fail closed if a state tunnels.
+        return DVec3::ZERO;
+    }
     let r = r_sq.sqrt();
     let sin_phi = (position_body_fixed_m.z / r).clamp(-1.0, 1.0);
     let cos_phi = (1.0 - sin_phi * sin_phi).max(0.0).sqrt();
@@ -425,7 +436,7 @@ mod tests {
         };
         for position in [
             DVec3::new(7_000_000.0, 0.0, 0.0),
-            DVec3::new(4_500_000.0, 3_000_000.0, 1_500_000.0),
+            DVec3::new(5_500_000.0, 3_000_000.0, 2_000_000.0),
             DVec3::new(-2_000_000.0, 1_000_000.0, 6_500_000.0),
         ] {
             let expected = gravitational_acceleration_from_mu(MU, position, DVec3::ZERO)
@@ -442,7 +453,7 @@ mod tests {
     #[test]
     fn zonal_field_is_axisymmetric_about_the_spin_axis() {
         let model = j2_degree_two(1.082_626_173_852_222_7e-3);
-        let base = DVec3::new(4_000_000.0, 2_000_000.0, 3_000_000.0);
+        let base = DVec3::new(5_500_000.0, 3_000_000.0, 2_000_000.0);
         // A quarter turn about the spin axis preserves radius and latitude.
         let rotated = DVec3::new(-base.y, base.x, base.z);
         let a = spherical_harmonic_acceleration(MU, base, &model);
@@ -463,6 +474,31 @@ mod tests {
         let acceleration =
             spherical_harmonic_acceleration(MU, DVec3::new(7_000_000.0, 0.0, 0.0), &model);
         assert_eq!(acceleration, DVec3::ZERO);
+    }
+
+    #[test]
+    fn interior_field_is_rejected_by_the_exterior_validity_policy() {
+        let model = j2_degree_two(1.082_626_173_852_222_7e-3);
+
+        let interior = spherical_harmonic_acceleration(
+            MU,
+            DVec3::X * (model.reference_radius_m() * 0.5),
+            &model,
+        );
+        assert_eq!(interior, DVec3::ZERO);
+
+        // A legitimate near-surface polar state is still evaluated; the
+        // reference radius is equatorial, so the polar radius is below it.
+        let polar_surface = spherical_harmonic_acceleration(
+            MU,
+            DVec3::Z * (model.reference_radius_m() * 0.997),
+            &model,
+        );
+        assert!(
+            polar_surface.length() > 1.0e-7,
+            "near-surface harmonic acceleration {}",
+            polar_surface.length()
+        );
     }
 
     #[test]
