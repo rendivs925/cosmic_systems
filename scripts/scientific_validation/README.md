@@ -20,9 +20,18 @@ PYTHONPATH=/tmp/opencode/spiceypy \
 
 The CSPICE script uses `pck00011.tpc`, `gm_de440.tpc`, `de440s.bsp`, and
 `naif0012.tls`. It evaluates the J2 and third-body acceleration terms from
-same-epoch CSPICE states, but not the project's J2 or Earth-Moon-Sun long-arc
-propagation; those remain unverified until an approved independent propagator
-export is recorded.
+same-epoch CSPICE states. The J2 long-arc propagation is covered separately by
+`generate_j2_trajectory_reference.py`, an independent fixed-step RK4 using the
+pinned EGM2008 field and the CSPICE-validated J2000 pole; the Earth-Moon-Sun
+long-arc still needs an independent numerical propagator export.
+
+`generate_j2_trajectory_reference.py` needs no SpiceyPy: it reads the pinned J2
+RON and GM kernel and prints the `earth-j2-leo-six-hours-rk4` values plus a
+half-step convergence check. Run it from the repository root:
+
+```sh
+python3 scripts/scientific_validation/generate_j2_trajectory_reference.py
+```
 
 1. Install the reviewed GMAT release for the validation run from the official
    [GMAT releases](https://github.com/GMAT/GMAT/releases). Record the release,

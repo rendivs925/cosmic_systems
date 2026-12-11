@@ -144,7 +144,7 @@ mod tests {
             ron::from_str(&source).expect("recorded reference cases should deserialize");
 
         assert_eq!(cases.validate(), Ok(()));
-        assert_eq!(cases.cases.len(), 13);
+        assert_eq!(cases.cases.len(), 14);
         assert!(matches!(
             cases.cases[0],
             ScientificReferenceCase::BodyState(_)

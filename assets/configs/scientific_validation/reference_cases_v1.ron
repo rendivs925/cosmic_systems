@@ -362,5 +362,55 @@
                 budget: (position_m: 1.0, velocity_mps: 1.0e-3),
             )],
         )),
+        Propagation((
+            header: (
+                metadata: (
+                    id: ScientificReferenceCaseId("earth-j2-leo-six-hours-rk4"),
+                    source: (
+                        provider: IndependentTool,
+                        url: "https://naif.jpl.nasa.gov/naif/toolkit.html",
+                        source_version: "fixed-step RK4 0.5 s; pinned EGM2008 J2; CSPICE J2000 pole",
+                    ),
+                    generation_command: "python3 scripts/scientific_validation/generate_j2_trajectory_reference.py",
+                    datasets: [
+                        (role: GravityModel, identifier: "gm_de440.tpc", version: "DE440", sha256: None),
+                        (role: EarthOrientation, identifier: "pck00011.tpc", version: "N0067", sha256: None),
+                    ],
+                ),
+                coordinate_system: (frame: PlanetCenteredIcrfJ2000, center: NaifBody(399), time_scale: Tdb, units: SiMetersSeconds),
+                julian_date: 2451545.0,
+            ),
+            force_model: EarthJ2,
+            initial_state: (
+                position_m: (x: 7.0e6, y: 0.0, z: 0.0),
+                velocity_mps: (x: 0.0, y: 4687.2142140120141, z: 5913.7925454068672),
+            ),
+            checkpoints: [
+                (
+                    offset_s: 3600.0,
+                    expected: (
+                        position_m: (x: -5132932.8677150225, y: -2938868.1946398499, z: -3724020.6153146909),
+                        velocity_mps: (x: 5126.044179581445, y: -3457.2303499253094, z: -4340.8126590535121),
+                    ),
+                    budget: (position_m: 1.0, velocity_mps: 1.0e-3),
+                ),
+                (
+                    offset_s: 10800.0,
+                    expected: (
+                        position_m: (x: 4317485.8140177298, y: -3448665.0756777716, z: -4291794.4506986625),
+                        velocity_mps: (x: 5941.6859420158862, y: 2853.4233185456633, z: 3673.3617654988657),
+                    ),
+                    budget: (position_m: 1.0, velocity_mps: 1.0e-3),
+                ),
+                (
+                    offset_s: 21600.0,
+                    expected: (
+                        position_m: (x: -1671866.8308124468, y: -4200476.9394769669, z: -5332767.8522195965),
+                        velocity_mps: (x: 7328.451044297075, y: -1212.7221182101625, z: -1348.7427779811596),
+                    ),
+                    budget: (position_m: 1.0, velocity_mps: 1.0e-3),
+                ),
+            ],
+        )),
     ],
 )

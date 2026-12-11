@@ -11,8 +11,8 @@ use crate::domain::services::gravity::{
     gravitational_acceleration_from_mu, EarthJ2GravityModel, ForceModelConfig, ForceModelTier,
 };
 use crate::domain::services::long_arc_propagation::{
-    LongArcIntegrationSettings, LongArcPropagationRequest, LongArcReferenceFrame, LongArcState,
-    TwoBodyAccelerationModel,
+    LongArcAccelerationModel, LongArcIntegrationSettings, LongArcPropagationError,
+    LongArcPropagationRequest, LongArcReferenceFrame, LongArcState,
 };
 use crate::domain::services::planet_factory::PlanetFactory;
 use crate::domain::services::reference_frames::{
@@ -106,6 +106,93 @@ impl ScientificStateAuthority for SpiceEphemeris {
 /// Offline evaluator for one versioned scientific-reference case set.
 pub struct ScientificValidationRunner<Authority> {
     authority: Authority,
+}
+
+/// Validation-only acceleration model: shared gravity primitives evaluated in
+/// the request's explicit ICRF frame.
+///
+/// The J2 pole is fixed at the request's start epoch; J2 precession and nutation
+/// over a six-hour reference are far below its budget. Third-body states are
+/// evaluated at each stage epoch through the same authority contract.
+struct ValidationAccelerationModel<'a, Authority> {
+    authority: &'a Authority,
+    central_mu_m3_s2: f64,
+    earth_j2: Option<(EarthJ2GravityModel, DVec3)>,
+}
+
+impl<Authority> ValidationAccelerationModel<'_, Authority>
+where
+    Authority: ScientificStateAuthority,
+{
+    fn third_body_acceleration(
+        &self,
+        body: NaifBodyId,
+        epoch: TdbEpoch,
+        vehicle_position_m: DVec3,
+    ) -> Result<DVec3, LongArcPropagationError> {
+        let state = self
+            .authority
+            .state(body, NaifBodyId::EARTH, epoch)
+            .map_err(|_| LongArcPropagationError::SourceUnavailable)?;
+        let mu_m3_s2 = self
+            .authority
+            .gravitational_parameter_m3_s2(body)
+            .map_err(|_| LongArcPropagationError::SourceUnavailable)?;
+        Ok(differential_gravitational_acceleration_from_mu(
+            mu_m3_s2,
+            vehicle_position_m,
+            DVec3::ZERO,
+            state.position_m.as_dvec3(),
+        ))
+    }
+}
+
+impl<Authority> LongArcAccelerationModel for ValidationAccelerationModel<'_, Authority>
+where
+    Authority: ScientificStateAuthority,
+{
+    fn acceleration_mps2(
+        &self,
+        epoch: TdbEpoch,
+        state: LongArcState,
+        reference_frame: LongArcReferenceFrame,
+        force_model: ForceModelConfig,
+    ) -> Result<DVec3, LongArcPropagationError> {
+        if reference_frame != LongArcReferenceFrame::PlanetCenteredIcrfJ2000 {
+            return Err(LongArcPropagationError::SourceUnavailable);
+        }
+
+        let mut acceleration = gravitational_acceleration_from_mu(
+            self.central_mu_m3_s2,
+            state.position_m,
+            DVec3::ZERO,
+        );
+        match force_model.tier() {
+            ForceModelTier::TwoBody => {}
+            ForceModelTier::EarthJ2 => {
+                let (model, pole) = self
+                    .earth_j2
+                    .as_ref()
+                    .ok_or(LongArcPropagationError::SourceUnavailable)?;
+                acceleration +=
+                    earth_j2_acceleration(self.central_mu_m3_s2, state.position_m, *pole, model);
+            }
+            ForceModelTier::EarthMoonSun => {
+                acceleration +=
+                    self.third_body_acceleration(NaifBodyId::MOON, epoch, state.position_m)?;
+                acceleration +=
+                    self.third_body_acceleration(NaifBodyId::SUN, epoch, state.position_m)?;
+            }
+            ForceModelTier::PlanetSun => {
+                acceleration +=
+                    self.third_body_acceleration(NaifBodyId::SUN, epoch, state.position_m)?;
+            }
+            ForceModelTier::EarthHarmonics => {
+                return Err(LongArcPropagationError::SourceUnavailable)
+            }
+        }
+        Ok(acceleration)
+    }
 }
 
 impl ScientificValidationRunner<SpiceEphemeris> {
@@ -373,12 +460,24 @@ where
         case_id: ScientificReferenceCaseId,
         case: &PropagationReferenceCase,
     ) -> ScientificValidationCaseResult {
-        if case.force_model != ScientificReferenceForceModel::TwoBody {
+        let coordinate_system = case.header.coordinate_system;
+        if coordinate_system.frame != ScientificReferenceFrame::PlanetCenteredIcrfJ2000
+            || coordinate_system.center != ScientificReferenceCenter::NaifBody(399)
+            || coordinate_system.time_scale != ScientificReferenceTimeScale::Tdb
+            || coordinate_system.units != ScientificReferenceUnits::SiMetersSeconds
+        {
             return ScientificValidationCaseResult::unverified(
                 case_id,
-                "the configured runner only evaluates independent two-body propagation cases",
+                "the propagation case is outside the runner's Earth-centred ICRF/TDB/SI contract",
             );
         }
+
+        let tier = match case.force_model {
+            ScientificReferenceForceModel::TwoBody => ForceModelTier::TwoBody,
+            ScientificReferenceForceModel::EarthJ2 => ForceModelTier::EarthJ2,
+            ScientificReferenceForceModel::EarthMoonSun => ForceModelTier::EarthMoonSun,
+            ScientificReferenceForceModel::PlanetSun => ForceModelTier::PlanetSun,
+        };
         let Ok(epoch) = TdbEpoch::from_julian_date(case.header.julian_date) else {
             return ScientificValidationCaseResult::unverified(case_id, "the TDB epoch is invalid");
         };
@@ -389,6 +488,27 @@ where
             Ok(value) => value,
             Err(error) => return ScientificValidationCaseResult::unverified(case_id, error),
         };
+        let earth_j2 = if tier == ForceModelTier::EarthJ2 {
+            let Some(model) = self.authority.earth_j2_model() else {
+                return ScientificValidationCaseResult::unverified(
+                    case_id,
+                    "the authority does not carry an Earth J2 model",
+                );
+            };
+            let Ok((orientation, _)) = self.authority.orientation(NaifBodyId::EARTH, epoch) else {
+                return ScientificValidationCaseResult::unverified(
+                    case_id,
+                    "the authority cannot evaluate Earth orientation",
+                );
+            };
+            let inertial_to_body =
+                DQuat::from_xyzw(orientation.x, orientation.y, orientation.z, orientation.w);
+            // IAU body +Z is the pole; rotate it back into the inertial frame.
+            Some((model, inertial_to_body.inverse() * DVec3::Z))
+        } else {
+            None
+        };
+
         let offsets: Vec<_> = case
             .checkpoints
             .iter()
@@ -403,7 +523,7 @@ where
             epoch,
             NaifBodyId::EARTH,
             LongArcReferenceFrame::PlanetCenteredIcrfJ2000,
-            ForceModelConfig::new(ForceModelTier::TwoBody),
+            ForceModelConfig::new(tier),
             LongArcIntegrationSettings {
                 relative_tolerance: 1.0e-12,
                 absolute_position_tolerance_m: 1.0e-6,
@@ -419,11 +539,11 @@ where
                 return ScientificValidationCaseResult::unverified(case_id, format!("{error:?}"))
             }
         };
-        let model = match TwoBodyAccelerationModel::new(mu_m3_s2) {
-            Ok(model) => model,
-            Err(error) => {
-                return ScientificValidationCaseResult::unverified(case_id, format!("{error:?}"))
-            }
+
+        let model = ValidationAccelerationModel {
+            authority: &self.authority,
+            central_mu_m3_s2: mu_m3_s2,
+            earth_j2,
         };
         let result = match request.propagate_with(&model) {
             Ok(result) => result,
@@ -472,7 +592,7 @@ where
                 ScientificValidationStatus::Failed
             },
             residual: Some(residual),
-            detail: "two-body long-arc maximum checkpoint residual".to_string(),
+            detail: format!("{tier:?} long-arc maximum checkpoint residual"),
         }
     }
 

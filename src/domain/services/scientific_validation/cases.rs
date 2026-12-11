@@ -128,6 +128,10 @@ pub enum ScientificReferenceProvider {
     NaifSpice,
     Iers,
     Nasa,
+    /// A repository validation tool that independently integrates a documented
+    /// force model (for example the fixed-step RK4 J2 trajectory reference). It
+    /// shares validated inputs with the runtime but not its propagation code.
+    IndependentTool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]

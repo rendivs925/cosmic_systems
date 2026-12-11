@@ -321,6 +321,9 @@ pub enum LongArcPropagationError {
         expected: ForceModelTier,
         actual: ForceModelTier,
     },
+    /// An acceleration model could not load a required source state or field
+    /// at a stage epoch.
+    SourceUnavailable,
     NonFiniteAcceleration,
     StepSizeUnderflow,
     StepLimitExceeded,
