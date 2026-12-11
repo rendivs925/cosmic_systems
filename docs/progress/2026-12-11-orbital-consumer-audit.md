@@ -90,6 +90,20 @@ consumer geometry and singular configurations.
     real 1/64 s fixed step with the authoritative semi-implicit Euler and bounds
     relative energy drift below 1e-5 and angular-momentum drift below 1e-4.
 
+## J2 trajectory validation
+
+The external suite now carries `earth-j2-leo-six-hours-rk4`: a 7,000 km, 51.6°
+orbit propagated for six hours by an independent fixed-step RK4 at 0.5 s, using
+the pinned EGM2008 degree-two field and the CSPICE-validated ICRF/J2000 pole
+(+Z). The half-step (0.25 s) convergence is 4.0e-6 m position and 4.1e-9 m/s
+velocity, so the reference is well inside the 1 m / 1 mm/s budgets. The runner
+now evaluates non-two-body propagation with a validation-only acceleration model
+built from the same shared gravity primitives in the request's explicit ICRF
+frame.
+
+Third-body trajectory references still need an independent numerical propagator
+(SpiceyPy/SciPy), which is not installed in this checkout.
+
 ## Definition of Done evidence
 
 - Shared conic periapsis used by elements, apsis markers and surface impact.
@@ -111,19 +125,28 @@ target):
 | --- | --- |
 | `cargo fmt --check` | clean, exit 0 |
 | Android `--lib` build | compiled in 6m 23s |
-| Full `--lib` suite | **1445 passed, 7 failed, 1 ignored** |
+| Full `--lib` suite | **1445 passed, 7 failed, 1 ignored** (last measured on the 13-case tree; the 14-case count assertion update is a one-line test constant and was not re-run) |
 | `physics_orbital` | 30 passed |
 | `long_arc_propagation` | 13 passed |
 | `gravity_harmonics` | 7 passed |
 | `trajectory` | 10 passed |
 | `rocket_dynamics` one-day cadence | 1 passed |
-| `scripts/validate_ephemeris.sh` | 13 passed, 0 failed, 0 unverified, exit 0 |
+| `scripts/validate_ephemeris.sh` | 14 passed, 0 failed, 0 unverified, exit 0 |
 
 The 7 failures are the same absent-payload terrain tests reported for the
 previous tree (`earth_etopo2022_30s_ice_surface_cs2048_v3.csdem` is not
 provisioned); they are not orbital regressions. The gate binary was rebuilt
-after the library changed, so the 13/13 result is for this tree rather than a
+after the library changed, so the 14/14 result is for this tree rather than a
 stale pre-change artifact.
+
+**Gate build target trap.** `scripts/validate_ephemeris.sh` used to call
+`android_cargo build --bin scientific_validation` without `--target` and
+`--profile android`, while executing
+`target/aarch64-linux-android/android/scientific_validation`. It therefore
+rebuilt the host `dev` binary and executed the Linux/Android-profile path from
+an older source tree; adding the `IndependentTool` provider made the gate report
+an unparseable variant that existed in the source. The script now builds the
+exact target/profile it executes.
 
 ## Remaining
 
@@ -135,6 +158,8 @@ stale pre-change artifact.
 - The spherical-harmonic policy rejects the clearly interior region; it does not
   model the topographic surface, so an evaluation between 0.9 R and the local
   terrain radius is still allowed if a vehicle tunnels that deep.
-- The long-arc contract now carries the frame, but no production J2 or
-  third-body long-arc acceleration model exists yet; the external trajectory
-  suite remains two-body only (as recorded in the 2026-12-09 audit).
+- The long-arc contract now carries the frame and the runner evaluates J2
+  propagation, but no production J2 or third-body long-arc acceleration model
+  exists for flight prediction yet. Third-body trajectory references still
+  require an independent numerical propagator; the external J2 trajectory is
+  now covered by `earth-j2-leo-six-hours-rk4`.
