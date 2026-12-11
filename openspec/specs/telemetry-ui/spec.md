@@ -20,6 +20,13 @@ The system SHALL display real-time osculating orbital elements (semi-major axis,
 - **WHEN** a target orbit is set (e.g., by guidance)
 - **THEN** the panel shows current vs. target elements with deltas
 
+#### Scenario: Equatorial element singularity
+
+- **WHEN** the osculating orbit has no defined ascending node (i = 0° or 180°)
+- **THEN** RAAN is reported as zero and the argument of periapsis is the
+  longitude of periapsis measured from the fixed inertial reference x-axis, so
+  the element set still reconstructs the authoritative state
+
 ### Requirement: Trajectory prediction (patched conics)
 
 The system SHALL predict and render the future trajectory using patched-conics propagation through SOI transitions, showing ground track, apoapsis/periapsis markers, and encounter predictions.
@@ -34,6 +41,18 @@ The system SHALL predict and render the future trajectory using patched-conics p
 - **WHEN** the user places a maneuver node
 - **THEN** the predicted trajectory updates to include the impulse
 
+#### Scenario: Near-parabolic display horizon
+
+- **WHEN** a bound osculating orbit is within 1 % of escape
+- **THEN** the displayed arc is bounded to ten local circular periods, so
+  sampling cannot produce multi-day chords or a false closed orbit
+
+#### Scenario: Open-conic impact
+
+- **WHEN** an open conic is still before a periapsis that lies below the surface
+- **THEN** the prediction stops at the impact intersection and does not draw a
+  long arc through the planet
+
 ### Requirement: Terrain map overlay
 
 The system SHALL render a 2D map projection of the current planetary body with terrain coloring, the rocket's ground track, landing site markers, and the predicted impact point.
@@ -47,6 +66,13 @@ The system SHALL render a 2D map projection of the current planetary body with t
 
 - **WHEN** a landing target is active
 - **THEN** the map shows the target with uncertainty ellipse
+
+#### Scenario: Ground track uses the body-fixed authority
+
+- **WHEN** the map renders a historical or predicted ground-track sample
+- **THEN** that sample is converted through the shared kernel body-fixed
+  orientation at its own epoch, not a catalog spin with a mission-relative
+  phase, so it agrees with the current marker and the impact point
 
 ### Requirement: Flight recorder and replay
 

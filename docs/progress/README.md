@@ -102,6 +102,19 @@ what NAIF defines for an omitted coefficient. The same pass made an automatic
 stop on ephemeris-coverage exhaustion distinguishable from an operator pause
 (`PauseReason`). See
 [`2026-12-10-ephemeris-validation.md`](2026-12-10-ephemeris-validation.md).
+
+**2026-12-11 orbital consumer audit:** the flight force model and integrator were
+re-audited and found sound; the confirmed defects were in the consumers. The
+equatorial element singularity now quotes the longitude of periapsis instead of
+a zero RAAN/AOP pair (the old pair reconstructed 11,083 km from the state), the
+open-conic surface classifier uses `r_p = h²/(μ(1+e))` for hyperbolic and
+parabolic impacts, the terrain-map history/predicted ground track uses the
+kernel body-fixed orientation at each sample time instead of the legacy catalog
+spin, a parabolic state reports an infinite semi-major axis, and a near-parabolic
+bound prediction is capped at ten local periods instead of sampling a
+multi-year period with multi-day chords. See
+[`2026-12-11-orbital-consumer-audit.md`](2026-12-11-orbital-consumer-audit.md).
+
 **2026-12-08 terrain preprocessing:** erosion/hydrology tiles for all eight
 launch regions now ship as a read-only pack, and rendered cover at LOD 9 and
 below uses the preprocessed measured base instead of simulating the eroded

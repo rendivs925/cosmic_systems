@@ -1987,7 +1987,86 @@ only affected body.
 snapshot depend on. Before the fix its surface was static and mis-phased by
 176.63°.
 
-## Remaining after SC-19
+## SC-20 — Open-conic surface classification
+
+**Defect.** `trajectory_reaches_surface` asked `apsis_endpoints_from_state`, which
+returns `None` for `specific_energy >= 0`. Every hyperbolic or parabolic state
+was therefore classified as not reaching the surface, even with a sub-surface
+periapsis. A 12 km/s, −60° state at 6,778 km has `e = 1.129` and
+`r_p = 1,949 km < 6,378 km`, yet the classifier said "no impact". The
+`predicted_two_body_long_arc` path was then selected and drew the conic through
+the planet without chord clipping.
+
+**Fix.** `conic_periapsis_radius_m` in `physics_orbital` owns `r_p = h²/(μ(1+e))`
+for every conic. The classifier uses it, plus the direction rule: a bound conic
+always returns to periapsis, an open conic only while still before periapsis
+(`r·v < 0`). The apsis endpoint API reuses the same periapsis formula, removing
+the `a(1−e)` cancellation near `e = 1`.
+
+**Tests.** `open_conic_surface_classification_uses_the_conic_periapsis`
+(inbound hyperbolic, outbound hyperbolic escape, parabolic, bound impact,
+bound clear), `radial_surface_classification_distinguishes_inbound_escape`,
+`hyperbolic_impact_prediction_is_not_a_through_planet_long_arc`, and
+`conic_periapsis_radius_is_defined_for_every_conic`.
+
+## SC-21 — Equatorial orbital-element singularity
+
+**Defect.** At i = 0° or 180° the node is `k × h = 0`, so the extractor returned
+RAAN = 0 and argument of periapsis = 0 while still measuring true anomaly from
+the true periapsis. For an exact equatorial state (`e = 0.3`, Ω = 40°, ω = 70°,
+ν = 20°) the three angles reconstructed a point 11,083 km from the authoritative
+position, and the HUD/CSV RAAN and argument of periapsis were meaningless.
+
+**Fix.** The node is compared to `|h|` (`n_mag ≤ 1e-10·|h|`). At the singularity
+RAAN is zero and the argument of periapsis is the longitude of periapsis
+measured about `h` from the fixed reference x-axis; a circular equatorial orbit
+reports its argument of latitude as the true anomaly. The pair reconstructs the
+state for prograde and retrograde equatorial planes in both the right-handed and
+reflected entry points. Inclination now uses `atan2(|h×k|, h·k)`; `acos` loses
+about half the mantissa at 0° and 180°, which the retrograde round-trip test
+exposed.
+
+**Tests.** The round-trip cases now include i = 0° and 180°;
+`reflected_equatorial_elements_reconstruct_the_state` rebuilds the reflected
+state through the debug sampler basis.
+
+## SC-22 — Ground track used the catalog rotation
+
+**Defect.** The terrain-map history and predicted tracks converted inertial
+positions through `catalog_body_fixed_to_inertial_rotation(planet,
+mission_elapsed_days)`. That legacy rotation is `Rz(axial_tilt)·Ry(spin)` with
+zero phase at mission start; at J2000 its pole is 32.7° from the kernel pole and
+its prime-meridian phase is unrelated to the IAU `W`. The current marker, launch
+site and impact point already used the kernel orientation, so the track was tens
+of degrees away from the elements it was drawn between.
+
+**Fix.** `terrain_map_point` carries the authoritative snapshot orientation to
+each sample time with `body_fixed_to_planet_inertial_rotation_at`, then applies
+the shared inverse body-fixed conversion. History uses each record time;
+prediction and the impact marker use their absolute sample times. The catalog
+rotation remains only for bodies with no kernel orientation.
+
+**Test.** `ground_track_conversion_uses_the_orientation_at_the_sample_time`
+maps the same surface point one hour apart and requires the same pixel.
+
+## SC-23 — Near-parabolic display horizon
+
+**Defect.** A bound state within 1 % of escape has an orbital period of months or
+years. `predicted_orbit` and `predicted_two_body_long_arc` used that period as
+the display horizon with 512 samples: 0.1 % below escape produced 0.5-day RK4
+steps, 0.01 % produced 15.7-day steps, and the long-arc path first exceeded its
+one-million-step bound and then fell back to the coarse patched path.
+
+**Fix.** `near_parabolic_horizon_cap_s` bounds an `e > 0.99` display arc to ten
+local circular periods at the current radius; ordinary LEO, GTO and lunar
+transfer arcs are unchanged. The parabolic semi-major axis is classified against
+`ε` relative to `μ/r` rather than an absolute 1e-12 J/kg, so it reports infinity
+instead of a roundoff-sized finite axis.
+
+**Test.** `near_escape_prediction_horizon_is_bounded` and the parabolic
+semi-major-axis/period assertions.
+
+## Remaining after SC-23
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
   table is required before changing trajectories.

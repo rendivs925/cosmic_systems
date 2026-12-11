@@ -23,3 +23,25 @@ The system SHALL omit a periapsis marker when a predicted trajectory intersects 
 #### Scenario: Ballistic impact
 - **WHEN** a propagated trajectory reaches the planet surface before periapsis
 - **THEN** the trajectory SHALL end at the impact intersection and no periapsis marker SHALL be displayed
+
+### Requirement: Surface impact classification covers every conic
+
+The system SHALL classify a surface impact from the osculating conic periapsis
+`r_p = p/(1+e)` for elliptic, parabolic, and hyperbolic states. A bound conic
+always returns to periapsis; an open conic only reaches it while the vehicle is
+still before periapsis.
+
+#### Scenario: Inbound hyperbolic impact
+- **WHEN** a hyperbolic state is still before a periapsis that lies below the
+  surface
+- **THEN** the trajectory SHALL be classified as surface-intersecting and SHALL
+  end at the impact intersection
+
+#### Scenario: Outbound hyperbolic escape
+- **WHEN** a hyperbolic state is past a periapsis that lies below the surface
+- **THEN** the trajectory SHALL NOT be classified as surface-intersecting and
+  SHALL be presented as an escaping arc
+
+#### Scenario: Parabolic impact
+- **WHEN** a parabolic state is before a sub-surface periapsis
+- **THEN** it SHALL be classified exactly like the hyperbolic case

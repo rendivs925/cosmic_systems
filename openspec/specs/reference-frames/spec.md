@@ -127,3 +127,30 @@ geodetic model.
 - **WHEN** a body has no approved ellipsoid
 - **THEN** its documented spherical conversion remains available and is not
   presented as ellipsoidal geodesy
+
+### Requirement: Body-fixed presentation samples use the shared orientation at their own epoch
+
+The system SHALL convert historical and predicted ground-track positions through
+the authoritative body-fixed rotation at each sample's simulation time. The
+catalog spin approximation SHALL be reserved for presentation-only bodies with
+no kernel-backed orientation, and SHALL NOT be used for a kernel-backed body's
+ground track.
+
+#### Scenario: Historical ground track
+
+- **WHEN** a recorded inertial position is projected onto a kernel-backed body's
+  map
+- **THEN** the conversion uses the body's kernel orientation carried to the
+  record time by the shared rigid-rotation helper
+
+#### Scenario: Predicted ground track
+
+- **WHEN** a future inertial position is projected onto the map
+- **THEN** the conversion uses the same kernel orientation carried to the
+  prediction time, so its starting longitude agrees with the current marker
+
+#### Scenario: Kernel body without an orientation
+
+- **WHEN** a kernel-backed body has no loaded orientation
+- **THEN** the map omits the ground track rather than substituting a catalog
+  rotation with an unrelated phase
