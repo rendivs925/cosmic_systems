@@ -155,6 +155,12 @@ impl SimulationTime {
 
     /// The authoritative physical instant after completed fixed ticks. It has
     /// no dependency on wall-clock or render-frame time.
+    ///
+    /// `sim_time_s` is an SI duration; adding it directly to a TDB coordinate
+    /// omits the TDB-TT rate (`1.55e-8`) and periodic term. The resulting epoch
+    /// error is bounded by roughly 3 ms per day, i.e. metres of lunar motion and
+    /// 0.045 arcsec of Earth rotation; it is well inside the published budgets
+    /// but is an explicit assumption rather than an exact conversion.
     pub fn scientific_epoch(&self) -> Result<ScientificEpoch, SimulationEpochError> {
         let leap_seconds = self
             .leap_seconds

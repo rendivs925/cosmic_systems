@@ -22,7 +22,6 @@
 //! the other domain services) and unit-tested without an app.
 
 use crate::domain::math::DVec3;
-use crate::domain::services::cube_sphere::direction_to_lat_lon;
 use crate::domain::services::gravity::{
     gravitational_acceleration_from_mu, gravitational_parameter,
 };
@@ -95,10 +94,6 @@ pub struct PredictionPoint {
     pub velocity_mps: DVec3,
     /// Index into the body list of the dominant central body at this point.
     pub body_index: usize,
-    /// Body-centred sub-point latitude (deg), [−90, 90].
-    pub lat_deg: f64,
-    /// Body-centred sub-point longitude (deg), [−180, 180].
-    pub lon_deg: f64,
 }
 
 /// A hypothetical instantaneous velocity change applied during a prediction.
@@ -372,17 +367,13 @@ fn make_point(
     r: DVec3,
     v: DVec3,
     body_index: usize,
-    bodies: &[GravityBody],
+    _bodies: &[GravityBody],
 ) -> PredictionPoint {
-    let up = (r - bodies[body_index].position_m).normalize_or_zero();
-    let (lat, lon) = direction_to_lat_lon(up);
     PredictionPoint {
         time_s,
         position_m: r,
         velocity_mps: v,
         body_index,
-        lat_deg: lat,
-        lon_deg: lon,
     }
 }
 
@@ -445,11 +436,11 @@ mod tests {
         );
         // No SOI transition with a single body.
         assert!(pred.body_transitions.is_empty());
-        // Ground track stays on the sphere (finite lat/lon).
+        // Every sample remains a finite inertial state.
         assert!(pred
             .points
             .iter()
-            .all(|p| p.lat_deg.is_finite() && p.lon_deg.is_finite()));
+            .all(|p| p.position_m.is_finite() && p.velocity_mps.is_finite()));
     }
 
     #[test]

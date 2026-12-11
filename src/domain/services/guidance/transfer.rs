@@ -13,8 +13,8 @@ pub fn deorbit_burn_dv(orbit_radius_m: f64, target_periapsis_m: f64, mu_m3_s2: f
     let r1 = orbit_radius_m;
     let r2 = target_periapsis_m;
     let a = (r1 + r2) / 2.0; // semi-major axis of transfer ellipse
-    let v_circular = (mu_m3_s2 / r1).sqrt();
-    let v_transfer = (mu_m3_s2 * (2.0 / r1 - 1.0 / a)).sqrt();
+    let v_circular = circular_speed_mps(mu_m3_s2, r1);
+    let v_transfer = vis_viva_speed_mps(mu_m3_s2, r1, a);
     (v_circular - v_transfer).max(0.0)
 }
 

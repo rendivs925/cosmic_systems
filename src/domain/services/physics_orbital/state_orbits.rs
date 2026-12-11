@@ -522,12 +522,13 @@ pub fn circular_speed_mps(mu_m3_s2: f64, r_m: f64) -> f64 {
     (mu_m3_s2 / r_m).sqrt()
 }
 
-/// Circularize burn delta-v at current altitude to achieve circular orbit.
-/// Returns the prograde delta-v required and the target circular orbit radius.
+/// Tangential speed change along the current velocity direction required to
+/// circularize at the current radius. A positive value accelerates, a negative
+/// value decelerates; this scalar does not remove the radial component.
 pub fn circularize_burn_dv(position_m: DVec3, velocity_mps: DVec3, mu: f64) -> (f64, f64) {
     let r = position_m.length();
-    let v = velocity_mps.length();
-    let dv = (circular_speed_mps(mu, r) - v).max(0.0);
+    let tangential_speed_mps = position_m.cross(velocity_mps).length() / r;
+    let dv = circular_speed_mps(mu, r) - tangential_speed_mps;
     (dv, r)
 }
 

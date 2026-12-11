@@ -538,4 +538,59 @@ mod tests {
         );
         assert_eq!(impulse, 0.0);
     }
+
+    /// Production-cadence pin: one day of the authoritative semi-implicit Euler
+    /// at 1/64 s must stay inside the documented energy and angular-momentum
+    /// bounds. This is the integrator the fixed flight pipeline actually runs,
+    /// not the DOP853 prediction path.
+    #[test]
+    fn one_day_of_fixed_step_coast_preserves_energy_and_angular_momentum() {
+        use crate::domain::services::gravity::{
+            gravitational_acceleration, gravitational_parameter,
+        };
+
+        const EARTH_MASS_KG: f64 = 5.97237e24;
+        const FIXED_TIMESTEP_S: f64 = 1.0 / 64.0;
+        let mu = gravitational_parameter(EARTH_MASS_KG);
+        let radius_m = 6_778_000.0;
+        let speed_mps = (mu / radius_m).sqrt();
+        let mut state = RocketDynamicsState::new(
+            DVec3::new(radius_m, 0.0, 0.0),
+            DVec3::new(0.0, 0.0, speed_mps),
+            DQuat::IDENTITY,
+            1_000.0,
+            DMat3::IDENTITY,
+            DVec3::ZERO,
+        );
+        let energy_j_kg = |state: &RocketDynamicsState| {
+            state.velocity_mps.length_squared() * 0.5 - mu / state.position_m.length()
+        };
+        let energy_before = energy_j_kg(&state);
+        let angular_momentum_before = state.position_m.cross(state.velocity_mps);
+
+        let steps = (86_400.0 / FIXED_TIMESTEP_S) as usize;
+        for _ in 0..steps {
+            let force_n = gravitational_acceleration(EARTH_MASS_KG, state.position_m, DVec3::ZERO)
+                * state.mass_kg;
+            state.integrate_translation(force_n, FIXED_TIMESTEP_S);
+        }
+
+        let energy_after = energy_j_kg(&state);
+        let angular_momentum_after = state.position_m.cross(state.velocity_mps);
+        assert!(
+            ((energy_after - energy_before) / energy_before.abs()).abs() < 1.0e-5,
+            "one-day energy drift {} relative",
+            ((energy_after - energy_before) / energy_before.abs()).abs()
+        );
+        assert!(
+            ((angular_momentum_after.length() - angular_momentum_before.length())
+                / angular_momentum_before.length())
+            .abs()
+                < 1.0e-4,
+            "one-day angular-momentum drift {} relative",
+            ((angular_momentum_after.length() - angular_momentum_before.length())
+                / angular_momentum_before.length())
+            .abs()
+        );
+    }
 }

@@ -385,6 +385,30 @@ mod tests {
     }
 
     #[test]
+    fn circularize_burn_is_signed_and_uses_the_tangential_speed() {
+        let r = 6_771_000.0;
+        let v_circular = (EARTH_MU / r).sqrt();
+        let position = DVec3::new(r, 0.0, 0.0);
+
+        // A state above circular speed at periapsis needs a retrograde trim.
+        let (fast_dv, _) =
+            circularize_burn_dv(position, DVec3::new(0.0, v_circular * 1.1, 0.0), EARTH_MU);
+        assert!(fast_dv < 0.0, "expected a retrograde trim, got {fast_dv}");
+
+        // A large radial component must not hide a tangential deficit: the
+        // total speed exceeds circular speed while the tangential speed does not.
+        let (radial_dv, _) = circularize_burn_dv(
+            position,
+            DVec3::new(v_circular * 0.8, v_circular * 0.8, 0.0),
+            EARTH_MU,
+        );
+        assert!(
+            radial_dv > 0.0,
+            "the tangential deficit must be reported, got {radial_dv}"
+        );
+    }
+
+    #[test]
     fn hohmann_transfer_to_higher_orbit() {
         let r1 = 6_771_000.0; // 400 km
         let r2 = 42_164_000.0; // GEO
