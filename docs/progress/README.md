@@ -124,6 +124,13 @@ the same acceleration composition as flight. Patched-conic body selection now
 follows the declared Laplace sphere of influence. See
 [`2026-12-11-orbital-consumer-audit.md`](2026-12-11-orbital-consumer-audit.md).
 
+**2026-12-12 maneuver node (MVP 6.2):** the pure-domain trajectory module gained
+a maneuver-node value object with the six planned directions, body-relative
+direction resolution (including a moving central body), and a patched-conic
+post-burn prediction that rejects an undefined normal frame instead of
+fabricating one. See
+[`2026-12-12-maneuver-node.md`](2026-12-12-maneuver-node.md).
+
 **2026-12-08 terrain preprocessing:** erosion/hydrology tiles for all eight
 launch regions now ship as a read-only pack, and rendered cover at LOD 9 and
 below uses the preprocessed measured base instead of simulating the eroded

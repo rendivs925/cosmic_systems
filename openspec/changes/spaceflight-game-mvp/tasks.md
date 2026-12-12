@@ -207,7 +207,18 @@
 ## 6. Orbital Planning And Execution
 
 - [ ] 6.1 Complete a dedicated orbital-map presentation using the existing f64 predictor, analytic apsis markers, impact display, and authoritative telemetry.
-- [ ] 6.2 Define one maneuver-node value object and a pure patched-conic post-burn prediction calculation with validation for unavailable trajectories.
+- [x] 6.2 Define one maneuver-node value object and a pure patched-conic post-burn prediction calculation with validation for unavailable trajectories.
+
+  `trajectory::ManeuverNode` carries the execution time, one of the six
+  directions, and the magnitude. `resolve_delta_v_mps` builds the body-relative
+  prograde, retrograde, normal, anti-normal, radial-in, and radial-out axes and
+  returns `None` when the normal frame is undefined.
+  `predict_patched_conics_with_node` resolves at the exact burn state and reuses
+  the impulse loop; an unavailable direction is
+  `ManeuverPredictionError::UnavailableDirection`. `GravityBody` can now carry a
+  frame velocity, so body-relative directions stay correct in a heliocentric
+  prediction. Five tests cover the six directions, a moving body, the
+  radial-state rejection, the post-burn velocity, and invalid/horizon inputs.
 - [ ] 6.3 Add map interactions to place, edit, delete, and inspect one prograde, retrograde, normal, anti-normal, radial-in, or radial-out maneuver.
 - [ ] 6.4 Add burn-window cueing and maneuver assistance that produces physical commands through the command-arbitration pipeline.
 - [ ] 6.5 Gate time warp by command ownership, atmospheric/terrain risk, and active maneuver execution; explain enforced limits in the HUD.
