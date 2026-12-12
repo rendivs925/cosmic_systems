@@ -114,7 +114,7 @@ Kernel-backed accuracy is bounded by the stated manifest coverage and each
 recorded external case's published residual budget.
 
 `reference_cases_v1.ron` records machine-readable JPL Horizons and CSPICE
-references. The current CSPICE set independently covers Earth orientation, KSC
-Earth-fixed position, Earth-to-Sun direction, DE440 Earth two-body gravity, and
-one-day two-body propagation. J2 and Earth-Moon-Sun long-arc comparisons remain
-unverified pending an approved independent propagator export.
+references. The external set covers Earth orientation, KSC Earth-fixed position,
+Earth-to-Sun direction, DE440 Earth gravity and two-body propagation, a J2
+long-arc against an independent RK4 reference, and an Earth-Moon-Sun long-arc
+against JPL Horizons DE441 vectors integrated by an independent fixed-step RK4.

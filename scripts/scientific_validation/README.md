@@ -20,17 +20,28 @@ PYTHONPATH=/tmp/opencode/spiceypy \
 
 The CSPICE script uses `pck00011.tpc`, `gm_de440.tpc`, `de440s.bsp`, and
 `naif0012.tls`. It evaluates the J2 and third-body acceleration terms from
-same-epoch CSPICE states. The J2 long-arc propagation is covered separately by
-`generate_j2_trajectory_reference.py`, an independent fixed-step RK4 using the
-pinned EGM2008 field and the CSPICE-validated J2000 pole; the Earth-Moon-Sun
-long-arc still needs an independent numerical propagator export.
+same-epoch CSPICE states. Long-arc propagation is covered by two independent
+fixed-step RK4 generators: `generate_j2_trajectory_reference.py` (pinned EGM2008
+field and CSPICE-validated J2000 pole) and
+`generate_earth_moon_sun_trajectory_reference.py` (JPL Horizons DE441 Moon and
+Sun vectors relative to the Earth body centre, cubic Hermite interpolation, and
+the pinned GM values).
 
-`generate_j2_trajectory_reference.py` needs no SpiceyPy: it reads the pinned J2
+`generate_j2_trajectory_reference.py` needs no network: it reads the pinned J2
 RON and GM kernel and prints the `earth-j2-leo-six-hours-rk4` values plus a
 half-step convergence check. Run it from the repository root:
 
 ```sh
 python3 scripts/scientific_validation/generate_j2_trajectory_reference.py
+```
+
+`generate_earth_moon_sun_trajectory_reference.py` queries the
+`https://ssd.jpl.nasa.gov/api/horizons.api` endpoint for the two perturbing-body
+tables, then prints the `earth-earth-moon-sun-leo-six-hours-rk4` values and a
+half-step convergence check:
+
+```sh
+python3 scripts/scientific_validation/generate_earth_moon_sun_trajectory_reference.py
 ```
 
 1. Install the reviewed GMAT release for the validation run from the official

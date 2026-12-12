@@ -2125,6 +2125,6 @@ is nonzero.
 - The ephemeris UTC conversion floor is 1972 while the kernel covers 1900; epochs
   before the leap-second table are rejected rather than extrapolated. See
   `docs/progress/2026-12-10-ephemeris-validation.md`.
-- The external suite now validates a J2 trajectory against an independent RK4
-  reference. Third-body trajectory references still require an independent
-  numerical propagator (SpiceyPy/SciPy), which is not installed in this checkout.
+- The external suite validates J2 and Earth-Moon-Sun trajectories against
+  independent fixed-step RK4 references (pinned EGM2008 J2; JPL Horizons DE441
+  perturbers). See `docs/progress/2026-12-11-orbital-consumer-audit.md`.

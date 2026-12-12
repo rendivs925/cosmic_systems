@@ -104,6 +104,20 @@ frame.
 Third-body trajectory references still need an independent numerical propagator
 (SpiceyPy/SciPy), which is not installed in this checkout.
 
+## Earth-Moon-Sun trajectory validation
+
+`earth-earth-moon-sun-leo-six-hours-rk4` propagates the same 7,000 km, 51.6°
+state for six hours with an independent fixed-step RK4 at 2 s. Lunar and solar
+perturbing states are JPL Horizons DE441 geometric ICRF vectors relative to the
+Earth body centre, sampled every ten minutes and interpolated with cubic
+Hermite; the GM values are the pinned `gm_de440.tpc` constants. The
+half-step (1 s) convergence is 8.4e-5 m and 8.8e-8 m/s, so the reference can
+resolve a 1 m budget. Horizons is queried at generation time, not by the gate;
+the checked-in RON holds the resulting states.
+
+Gate result: residual 9.6e-5 m and 1.0e-7 m/s against 1 m / 1 mm/s, which also
+validates the runtime's stage-epoch `SpiceEphemeris` third-body evaluation.
+
 ## Flight prediction uses the flight force model
 
 The presentation orbit prediction previously integrated a hard-coded two-body
@@ -152,7 +166,7 @@ target):
 | `gravity_harmonics` | 7 passed |
 | `trajectory` | 10 passed |
 | `rocket_dynamics` one-day cadence | 1 passed |
-| `scripts/validate_ephemeris.sh` | 14 passed, 0 failed, 0 unverified, exit 0 (re-run after the prediction change; the gate covers the unchanged domain runner) |
+| `scripts/validate_ephemeris.sh` | 15 passed, 0 failed, 0 unverified, exit 0 (includes the independent J2 and Earth-Moon-Sun arcs) |
 
 The 7 failures are the same absent-payload terrain tests reported for the
 previous tree: `assets/large_files/terrain/` holds
@@ -160,7 +174,7 @@ previous tree: `assets/large_files/terrain/` holds
 `assets/configs/terrain/earth_datasets_v1.ron` require
 `earth_etopo2022_30s_ice_surface_cs2048_v3.csdem`, which is not provisioned.
 They are not orbital regressions. The gate binary was rebuilt
-after the library changed, so the 14/14 result is for this tree rather than a
+after the library changed, so the 15/15 result is for this tree rather than a
 stale pre-change artifact.
 
 **Gate build target trap.** `scripts/validate_ephemeris.sh` used to call
@@ -185,7 +199,8 @@ exact target/profile it executes.
 - The spherical-harmonic policy rejects the clearly interior region; it does not
   model the topographic surface, so an evaluation between 0.9 R and the local
   terrain radius is still allowed if a vehicle tunnels that deep.
-- The long-arc contract now carries the frame and the runner evaluates J2
-  propagation. Third-body trajectory references still require an independent
-  numerical propagator; the external J2 trajectory is now covered by
-  `earth-j2-leo-six-hours-rk4`.
+- The long-arc contract carries the frame and the runner evaluates non-two-body
+  propagation. External trajectories now cover both J2 and Earth-Moon-Sun:
+  `earth-j2-leo-six-hours-rk4` (independent RK4 with the pinned J2 field) and
+  `earth-earth-moon-sun-leo-six-hours-rk4` (JPL Horizons DE441 perturbers with
+  an independent RK4).
