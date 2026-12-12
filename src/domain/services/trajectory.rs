@@ -2,16 +2,11 @@
 //! prediction (patched conics)").
 //!
 //! Predicts a future trajectory by propagating two-body motion around a single
-//! dominant body and switching that body when another body's local
-//! gravitational acceleration becomes stronger. This is the pure-domain kernel
-//! behind the trajectory-prediction panel; a Bevy system samples it for
-//! `Gizmo`s and the ground-track overlay.
-//!
-//! **The switch rule is acceleration dominance, not the Laplace
-//! sphere-of-influence boundary.** `sphere_of_influence_radius` is provided for
-//! callers that have the parent/body masses; the predictor cannot derive that
-//! hierarchy from `GravityBody` alone. For Earth–Sun the two boundaries differ
-//! by 3.57× (2.588e8 m versus 9.246e8 m), so the distinction is material.
+//! dominant body and switching that body when the arc crosses a body boundary.
+//! When the body list declares parents (`GravityBody::with_parent`), the switch
+//! is the Laplace sphere-of-influence boundary; otherwise it falls back to
+//! acceleration dominance, which needs no hierarchy but differs materially
+//! (3.57× for Earth–Sun: 9.246e8 m versus 2.588e8 m).
 //!
 //! The integrator is a fixed-step RK4 on `a = -μ r̂ / r²`. It is deliberately
 //! simple and deterministic (AGENTS.md sections 44, 58): prediction is a
@@ -34,6 +29,12 @@ pub struct GravityBody {
     pub position_m: DVec3,
     /// Standard gravitational parameter μ, in m³/s².
     pub mu_m3_s2: f64,
+    /// Index of this body's parent in the same slice, when the caller declares
+    /// a hierarchy. Declaring it switches patched-conic body selection from
+    /// acceleration dominance to the Laplace sphere-of-influence boundary.
+    pub parent: Option<usize>,
+    /// Semi-major axis about the parent, meters. Required when `parent` is set.
+    pub parent_orbit_radius_m: Option<f64>,
 }
 
 impl GravityBody {
@@ -43,6 +44,8 @@ impl GravityBody {
             name: name.into(),
             position_m,
             mu_m3_s2: gravitational_parameter(mass_kg),
+            parent: None,
+            parent_orbit_radius_m: None,
         }
     }
 
@@ -57,7 +60,18 @@ impl GravityBody {
             name: name.into(),
             position_m,
             mu_m3_s2,
+            parent: None,
+            parent_orbit_radius_m: None,
         }
+    }
+
+    /// Declare this body as a satellite of `parent_index` with the given
+    /// semi-major axis. Bodies that declare a parent are switched at their
+    /// Laplace sphere-of-influence boundary rather than by raw acceleration.
+    pub fn with_parent(mut self, parent_index: usize, orbital_semi_major_m: f64) -> Self {
+        self.parent = Some(parent_index);
+        self.parent_orbit_radius_m = Some(orbital_semi_major_m);
+        self
     }
 
     /// Standard gravitational parameter μ = G·M (m³·s⁻²).
@@ -68,9 +82,7 @@ impl GravityBody {
 
 /// Patched-conics sphere-of-influence radius: `a·(m_body/m_parent)^(2/5)`.
 /// `orbital_semi_major_m` is the body's semi-major axis around its parent; the
-/// result is the standard Laplace SOI radius from the body centre. The
-/// fixed-step predictor does not call this: it uses acceleration dominance
-/// because `GravityBody` carries no parent/body mass hierarchy.
+/// result is the standard Laplace SOI radius from the body centre.
 pub fn sphere_of_influence_radius(
     orbital_semi_major_m: f64,
     body_mass_kg: f64,
@@ -81,6 +93,17 @@ pub fn sphere_of_influence_radius(
     }
     let ratio = (body_mass_kg / parent_mass_kg).powf(2.0 / 5.0);
     orbital_semi_major_m * ratio
+}
+
+/// Laplace sphere-of-influence radius from validated standard gravitational
+/// parameters. The μ ratio equals the mass ratio, so this is the same boundary
+/// without requiring catalog masses.
+pub fn sphere_of_influence_radius_from_mu(
+    orbital_semi_major_m: f64,
+    body_mu_m3_s2: f64,
+    parent_mu_m3_s2: f64,
+) -> f64 {
+    sphere_of_influence_radius(orbital_semi_major_m, body_mu_m3_s2, parent_mu_m3_s2)
 }
 
 /// One predicted state along the trajectory.
@@ -133,19 +156,84 @@ pub enum ManeuverPredictionError {
 pub struct TrajectoryPrediction {
     /// One [`PredictionPoint`] per step, starting at t = 0.
     pub points: Vec<PredictionPoint>,
-    /// Indices into `points` at which the acceleration-dominant central body
-    /// changed. The first point is never listed.
+    /// Indices into `points` at which the central body changed. The first point
+    /// is never listed.
     pub body_transitions: Vec<usize>,
     /// Metadata for the hypothetical impulse, when the prediction includes one.
     pub maneuver: Option<ManeuverPrediction>,
 }
 
-/// Index of the body exerting the strongest gravitational acceleration on an
-/// object at `position_m`. This is an acceleration-dominance approximation,
-/// **not** the standard `a·(m/M)^(2/5)` sphere-of-influence boundary; use
-/// [`sphere_of_influence_radius`] when parent/body masses are available.
+/// Index of the body that owns the patched-conic arc at `position_m`.
+///
+/// The rule follows the declared hierarchy:
+/// - When at least one body is declared with [`GravityBody::with_parent`], the
+///   arc belongs to the **smallest Laplace sphere of influence containing the
+///   point**, or to the most massive root body when no satellite SOI contains
+///   it. This is the standard patched-conic boundary.
+/// - When no body declares a parent, selection uses acceleration dominance
+///   (`μ/r²`), which needs no hierarchy but differs materially from the Laplace
+///   boundary (3.57× for Earth–Sun).
 pub fn dominant_body(position_m: DVec3, bodies: &[GravityBody]) -> usize {
     debug_assert!(!bodies.is_empty(), "need at least one gravity body");
+    if has_declared_hierarchy(bodies) {
+        if let Some(index) = innermost_sphere_of_influence(position_m, bodies) {
+            return index;
+        }
+        if let Some(index) = most_massive_root(bodies) {
+            return index;
+        }
+    }
+    acceleration_dominant_body(position_m, bodies)
+}
+
+fn has_declared_hierarchy(bodies: &[GravityBody]) -> bool {
+    bodies.iter().any(|body| {
+        body.parent.is_some_and(|parent| {
+            bodies.get(parent).is_some()
+                && body
+                    .parent_orbit_radius_m
+                    .is_some_and(|radius| radius.is_finite() && radius > 0.0)
+        })
+    })
+}
+
+/// Smallest declared SOI that contains the point, if any.
+fn innermost_sphere_of_influence(position_m: DVec3, bodies: &[GravityBody]) -> Option<usize> {
+    let mut best: Option<(usize, f64)> = None;
+    for (index, body) in bodies.iter().enumerate() {
+        let (Some(parent_index), Some(orbital_semi_major_m)) =
+            (body.parent, body.parent_orbit_radius_m)
+        else {
+            continue;
+        };
+        let Some(parent) = bodies.get(parent_index) else {
+            continue;
+        };
+        let soi_m = sphere_of_influence_radius_from_mu(
+            orbital_semi_major_m,
+            body.mu_m3_s2,
+            parent.mu_m3_s2,
+        );
+        if soi_m <= 0.0 || (position_m - body.position_m).length() > soi_m {
+            continue;
+        }
+        if best.is_none_or(|(_, best_soi_m)| soi_m < best_soi_m) {
+            best = Some((index, soi_m));
+        }
+    }
+    best.map(|(index, _)| index)
+}
+
+fn most_massive_root(bodies: &[GravityBody]) -> Option<usize> {
+    bodies
+        .iter()
+        .enumerate()
+        .filter(|(_, body)| body.parent.is_none())
+        .max_by(|(_, a), (_, b)| a.mu_m3_s2.total_cmp(&b.mu_m3_s2))
+        .map(|(index, _)| index)
+}
+
+fn acceleration_dominant_body(position_m: DVec3, bodies: &[GravityBody]) -> usize {
     let mut best = 0usize;
     let mut best_accel = f64::NEG_INFINITY;
     for (i, body) in bodies.iter().enumerate() {
@@ -456,6 +544,66 @@ mod tests {
         // Object close to the Sun, far from Earth.
         let near_sun = DVec3::new(-9.9e10, 0.0, 0.0);
         assert_eq!(dominant_body(near_sun, &bodies), 0, "expected Sun");
+    }
+
+    #[test]
+    fn declared_hierarchy_switches_at_the_laplace_sphere_of_influence() {
+        // Earth orbits the Sun at 1 AU. Declaring that parent makes the arc
+        // follow Earth's Laplace SOI (9.246e8 m), not the raw
+        // acceleration-dominance boundary (2.588e8 m).
+        let sun =
+            GravityBody::from_catalog_mass("Sun", DVec3::new(-1.496e11, 0.0, 0.0), SUN_MASS_KG);
+        let earth = GravityBody::from_catalog_mass("Earth", DVec3::ZERO, EARTH_MASS_KG)
+            .with_parent(0, 1.496e11);
+        let bodies = [sun, earth];
+        let soi_m = sphere_of_influence_radius(1.496e11, EARTH_MASS_KG, SUN_MASS_KG);
+        let dominance_m = 1.496e11 * (EARTH_MASS_KG / SUN_MASS_KG).sqrt();
+        assert!(soi_m > dominance_m);
+
+        let between = DVec3::new(0.5 * (dominance_m + soi_m), 0.0, 0.0);
+        assert_eq!(
+            dominant_body(between, &bodies),
+            1,
+            "inside Earth's SOI the Earth remains central"
+        );
+        assert_eq!(
+            acceleration_dominant_body(between, &bodies),
+            0,
+            "the dominance rule would already have switched to the Sun"
+        );
+        assert_eq!(
+            dominant_body(DVec3::new(soi_m * 1.01, 0.0, 0.0), &bodies),
+            0,
+            "outside Earth's SOI the Sun owns the arc"
+        );
+    }
+
+    #[test]
+    fn nested_hierarchy_picks_the_innermost_sphere_of_influence() {
+        const MOON_MASS_KG: f64 = 7.342e22;
+        let sun =
+            GravityBody::from_catalog_mass("Sun", DVec3::new(-1.496e11, 0.0, 0.0), SUN_MASS_KG);
+        let earth = GravityBody::from_catalog_mass("Earth", DVec3::ZERO, EARTH_MASS_KG)
+            .with_parent(0, 1.496e11);
+        let moon = GravityBody::from_catalog_mass("Moon", DVec3::X * 3.844e8, MOON_MASS_KG)
+            .with_parent(1, 3.844e8);
+        let bodies = [sun, earth, moon];
+
+        assert_eq!(
+            dominant_body(DVec3::X * (EARTH_RADIUS_M + 400_000.0), &bodies),
+            1,
+            "a LEO state is inside Earth's SOI and far outside the Moon's"
+        );
+        assert_eq!(
+            dominant_body(DVec3::X * (3.844e8 + 1.0e6), &bodies),
+            2,
+            "a near-Moon state is inside both SOIs, so the smaller one wins"
+        );
+        assert_eq!(
+            dominant_body(DVec3::X * 7.5e7, &bodies),
+            1,
+            "between the Moon and Earth SOIs the Earth remains central"
+        );
     }
 
     #[test]

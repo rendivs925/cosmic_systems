@@ -54,6 +54,14 @@ track, apoapsis/periapsis markers, and encounter predictions.
 - **WHEN** the trajectory crosses a planetary SOI boundary
 - **THEN** the prediction switches central bodies and continues propagating
 
+#### Scenario: Hierarchy-aware boundary
+
+- **WHEN** the predicted body set declares parent relationships
+- **THEN** the central body changes at the declared Laplace sphere-of-influence
+  boundary, choosing the innermost declaring body
+- **AND** a body set without declared parents keeps the acceleration-dominance
+  fallback, which differs by 3.57× for Earth–Sun
+
 #### Scenario: Maneuver nodes
 
 - **WHEN** the user places a maneuver node
