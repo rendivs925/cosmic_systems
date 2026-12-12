@@ -213,6 +213,51 @@ impl ManeuverNode {
     }
 }
 
+/// Where the current time sits relative to a planned maneuver's ignition
+/// window. Times are seconds after the prediction start, the same clock as
+/// [`ManeuverNode::execute_after_s`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BurnWindow {
+    /// The ignition window has not opened yet.
+    Waiting { seconds_until_open_s: f64 },
+    /// Inside the ignition window and not past the node time.
+    Open { seconds_until_node_s: f64 },
+    /// The node time has passed.
+    Overdue { seconds_since_node_s: f64 },
+}
+
+impl ManeuverNode {
+    /// Classify `now_s` against this node with an ignition lead of `lead_s`.
+    ///
+    /// A lead longer than the node time opens the window at the prediction
+    /// start. Returns `None` for non-finite times, a non-positive node time, or
+    /// a negative lead, so a caller never displays a fabricated window.
+    pub fn window(&self, now_s: f64, lead_s: f64) -> Option<BurnWindow> {
+        if !self.execute_after_s.is_finite()
+            || self.execute_after_s <= 0.0
+            || !now_s.is_finite()
+            || !lead_s.is_finite()
+            || lead_s < 0.0
+        {
+            return None;
+        }
+        let open_s = (self.execute_after_s - lead_s).max(0.0);
+        if now_s < open_s {
+            Some(BurnWindow::Waiting {
+                seconds_until_open_s: open_s - now_s,
+            })
+        } else if now_s <= self.execute_after_s {
+            Some(BurnWindow::Open {
+                seconds_until_node_s: self.execute_after_s - now_s,
+            })
+        } else {
+            Some(BurnWindow::Overdue {
+                seconds_since_node_s: now_s - self.execute_after_s,
+            })
+        }
+    }
+}
+
 /// Exact state at a planned impulse, retained for UI markers and burn previews.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ManeuverPrediction {
@@ -1087,5 +1132,69 @@ mod tests {
             outside_horizon,
             Err(ManeuverPredictionError::ManeuverOutsideHorizon)
         );
+    }
+
+    #[test]
+    fn burn_window_transitions_from_waiting_to_open_to_overdue() {
+        let node = ManeuverNode {
+            execute_after_s: 100.0,
+            direction: ManeuverDirection::Prograde,
+            magnitude_mps: 10.0,
+        };
+        assert_eq!(
+            node.window(70.0, 10.0),
+            Some(BurnWindow::Waiting {
+                seconds_until_open_s: 20.0
+            })
+        );
+        assert_eq!(
+            node.window(90.0, 10.0),
+            Some(BurnWindow::Open {
+                seconds_until_node_s: 10.0
+            })
+        );
+        assert_eq!(
+            node.window(100.0, 10.0),
+            Some(BurnWindow::Open {
+                seconds_until_node_s: 0.0
+            })
+        );
+        assert_eq!(
+            node.window(103.0, 10.0),
+            Some(BurnWindow::Overdue {
+                seconds_since_node_s: 3.0
+            })
+        );
+    }
+
+    #[test]
+    fn burn_window_opens_at_the_start_when_the_lead_exceeds_the_node_time() {
+        let node = ManeuverNode {
+            execute_after_s: 5.0,
+            direction: ManeuverDirection::Retrograde,
+            magnitude_mps: 1.0,
+        };
+        assert_eq!(
+            node.window(0.0, 30.0),
+            Some(BurnWindow::Open {
+                seconds_until_node_s: 5.0
+            })
+        );
+    }
+
+    #[test]
+    fn burn_window_rejects_invalid_times() {
+        let node = ManeuverNode {
+            execute_after_s: 100.0,
+            direction: ManeuverDirection::Prograde,
+            magnitude_mps: 10.0,
+        };
+        assert_eq!(node.window(f64::NAN, 10.0), None);
+        assert_eq!(node.window(10.0, -1.0), None);
+        let invalid_node = ManeuverNode {
+            execute_after_s: 0.0,
+            ..node
+        };
+        assert_eq!(invalid_node.window(0.0, 10.0), None);
     }
 }
