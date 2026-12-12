@@ -116,8 +116,10 @@ multi-year period with multi-day chords. The same pass made the long-arc
 inertial frame explicit, rejected interior spherical-harmonic evaluation,
 removed the unused inertial latitude/longitude fields, made the circularization
 delta-v signed and tangential, pinned the production-cadence energy and
-angular-momentum bound, and added an independent six-hour J2 trajectory
-reference (4.0e-6 m half-step convergence). See
+angular-momentum bound, added an independent six-hour J2 trajectory
+reference (4.0e-6 m half-step convergence), and made the flight orbit
+prediction integrate the selected force model through the same acceleration
+composition as flight. See
 [`2026-12-11-orbital-consumer-audit.md`](2026-12-11-orbital-consumer-audit.md).
 
 **2026-12-08 terrain preprocessing:** erosion/hydrology tiles for all eight

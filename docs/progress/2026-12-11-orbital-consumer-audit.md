@@ -104,6 +104,25 @@ frame.
 Third-body trajectory references still need an independent numerical propagator
 (SpiceyPy/SciPy), which is not installed in this checkout.
 
+## Flight prediction uses the flight force model
+
+The presentation orbit prediction previously integrated a hard-coded two-body
+field, so a 400 km, 28.5° arc ignored 0.455°/orbit of J2 node drift (53.8 km).
+The acceleration composition is now a single adapter function,
+`gravity_orbit::force_model_acceleration`, called by both
+`update_rocket_gravity` and the predictor's `SnapshotForceModel`. The predicted
+coast therefore integrates the selected tier: point mass, degree-two J2 through
+the snapshot pole, or lunar/solar differential terms. If the selected tier's
+data is absent, `force_model_data_error` makes the predictor return `None` so it
+falls back to patched conics rather than silently integrating a different model.
+
+Limits kept explicit: perturbing-body positions are the start-epoch snapshot the
+fixed flight model last sampled, held across the arc; apsis markers remain
+osculating two-body values. `j2_long_arc_prediction_differs_from_the_two_body_arc`
+pins the separation, `long_arc_model_rejects_a_mismatched_force_tier` pins the
+tier contract, and `long_arc_prediction_defers_when_the_selected_force_model_lacks_data`
+pins the no-silent-degradation rule. No device or visual frame was produced.
+
 ## Definition of Done evidence
 
 - Shared conic periapsis used by elements, apsis markers and surface impact.
@@ -124,14 +143,16 @@ target):
 | Check | Result |
 | --- | --- |
 | `cargo fmt --check` | clean, exit 0 |
-| Android `--lib` build | compiled in 6m 23s |
-| Full `--lib` suite | **1445 passed, 7 failed, 1 ignored** (re-run on the 14-case tree after the count assertion update) |
+| Android `--lib` build | compiled in 6m 52s after the prediction change |
+| Full `--lib` suite | **1448 passed, 7 failed, 1 ignored** (three new prediction tests) |
+| `rocket::orbit` | 20 passed |
+| `rocket::gravity_orbit` | 8 passed |
 | `physics_orbital` | 30 passed |
 | `long_arc_propagation` | 13 passed |
 | `gravity_harmonics` | 7 passed |
 | `trajectory` | 10 passed |
 | `rocket_dynamics` one-day cadence | 1 passed |
-| `scripts/validate_ephemeris.sh` | 14 passed, 0 failed, 0 unverified, exit 0 |
+| `scripts/validate_ephemeris.sh` | 14 passed, 0 failed, 0 unverified, exit 0 (re-run after the prediction change; the gate covers the unchanged domain runner) |
 
 The 7 failures are the same absent-payload terrain tests reported for the
 previous tree: `assets/large_files/terrain/` holds
@@ -153,16 +174,18 @@ exact target/profile it executes.
 
 ## Remaining
 
-- The two-body display prediction ignores J2: at 400 km, 28.5° the one-orbit
-  RAAN drift is 0.455° (53.8 km) and the apsidal rotation is 0.741°. This is a
-  documented display approximation, not a flight error.
+- The flight orbit prediction now integrates the selected force model through the
+  same composition as the flight system (`force_model_acceleration`): J2 uses
+  the snapshot pole, and lunar/solar terms use the start-epoch snapshot. The
+  arc still holds those perturbing-body states fixed across the horizon and the
+  apsis markers remain osculating two-body values, so a multi-day arc is a
+  display approximation rather than a mission-grade ephemeris.
 - The elapsed SI→TDB mapping is now stated at `SimulationTime::scientific_epoch`;
   it is an approximation bounded by ~3 ms per day, not an exact TDB conversion.
 - The spherical-harmonic policy rejects the clearly interior region; it does not
   model the topographic surface, so an evaluation between 0.9 R and the local
   terrain radius is still allowed if a vehicle tunnels that deep.
 - The long-arc contract now carries the frame and the runner evaluates J2
-  propagation, but no production J2 or third-body long-arc acceleration model
-  exists for flight prediction yet. Third-body trajectory references still
-  require an independent numerical propagator; the external J2 trajectory is
-  now covered by `earth-j2-leo-six-hours-rk4`.
+  propagation. Third-body trajectory references still require an independent
+  numerical propagator; the external J2 trajectory is now covered by
+  `earth-j2-leo-six-hours-rk4`.

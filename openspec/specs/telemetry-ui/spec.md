@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Provides a comprehensive flight telemetry UI: orbital elements panel, patched-conics trajectory prediction, terrain map overlay, and flight recorder with replay so operators can monitor, plan, and review missions.
+Provides a comprehensive flight telemetry UI: orbital elements panel, force-model trajectory prediction, terrain map overlay, and flight recorder with replay so operators can monitor, plan, and review missions.
 
 ## Requirements
 
@@ -27,9 +27,27 @@ The system SHALL display real-time osculating orbital elements (semi-major axis,
   longitude of periapsis measured from the fixed inertial reference x-axis, so
   the element set still reconstructs the authoritative state
 
-### Requirement: Trajectory prediction (patched conics)
+### Requirement: Trajectory prediction
 
-The system SHALL predict and render the future trajectory using patched-conics propagation through SOI transitions, showing ground track, apoapsis/periapsis markers, and encounter predictions.
+The system SHALL predict the future trajectory using the same force model as the
+fixed flight integration when that model's data is authoritative, and fall back
+to patched-conics propagation through SOI transitions otherwise, showing ground
+track, apoapsis/periapsis markers, and encounter predictions.
+
+#### Scenario: Force-model-consistent coast
+
+- **WHEN** the vehicle state clears the surface and the selected force model's
+  data is loaded
+- **THEN** the displayed coast integrates that force model (two-body, degree-two
+  J2, or lunar/solar third bodies) instead of a hard-coded two-body field
+- **AND** the perturbing-body states are the start-epoch snapshot the fixed
+  flight model last integrated, not a second stage-epoch ephemeris evaluation
+
+#### Scenario: Missing force-model data
+
+- **WHEN** the selected force model's required dataset is not loaded
+- **THEN** the prediction does not silently integrate a lower-fidelity model
+  under the same label; it falls back to the patched-conics path
 
 #### Scenario: Multi-body propagation
 
