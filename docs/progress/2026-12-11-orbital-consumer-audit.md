@@ -196,6 +196,7 @@ target):
 | `gravity_harmonics` | 7 passed |
 | `trajectory` | 13 passed |
 | `rocket_dynamics` one-day cadence | 1 passed |
+| `cargo_android.sh clippy --lib` | 0 crate warnings after fixing the two new-code warnings |
 | `scripts/validate_ephemeris.sh` | 15 passed, 0 failed, 0 unverified, exit 0 (includes the independent J2 and Earth-Moon-Sun arcs) |
 
 The 7 failures are the same absent-payload terrain tests reported for the
@@ -215,6 +216,12 @@ rebuilt the host `dev` binary and executed the Linux/Android-profile path from
 an older source tree; adding the `IndependentTool` provider made the gate report
 an unparseable variant that existed in the source. The script now builds the
 exact target/profile it executes.
+
+**Clippy on this host.** `sh scripts/cargo_android.sh clippy --lib` reports zero
+crate warnings. Adding `-- -D warnings` makes Cargo re-run the host build script
+through the Termux clippy-driver, which then fails with
+`Unrecognized option: 'profile'`; that is a host tooling failure before any lint
+runs, so the warning count is read from the plain clippy invocation instead.
 
 ## Remaining
 
