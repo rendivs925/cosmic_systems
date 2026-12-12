@@ -132,7 +132,9 @@ fabricating one. The rocket-dynamics module also gained the pure payload release
 handoff (partial MVP 5.4), the maneuver node gained the waiting/open/overdue
 burn-window cue (partial MVP 6.4), and `simulation_time` gained the pure
 hazard-capped time-warp gate (partial MVP 6.5). The maneuver state is now a
-validated, serializable `ManeuverPlan` (partial MVP 6.3). See
+validated, serializable `ManeuverPlan` (partial MVP 6.3), and the profile has
+RON persistence with an atomic write, `.bak` backup and corrupt-save recovery
+(partial MVP 7.1/7.2). See
 [`2026-12-12-maneuver-node.md`](2026-12-12-maneuver-node.md).
 
 **2026-12-08 terrain preprocessing:** erosion/hydrology tiles for all eight

@@ -252,7 +252,19 @@
 ## 7. Persistence, Accessibility, And Release Quality
 
 - [ ] 7.1 Implement versioned local RON profile persistence for settings, unlocked parts, mission history, and vehicle drafts with atomic writes and backup recovery.
+
+  Partial: `application/profile_store.rs` encodes/decodes the validated
+  `PlayerProfile` and writes it through a temporary file plus rename, keeping
+  the previous file as `profile.ron.bak`. `load_or_default` falls back to the
+  backup and reports `recovered_from_backup`; a missing profile yields the
+  domain default. The per-platform directory choice and runtime load/save
+  wiring remain.
 - [ ] 7.2 Add profile migration/default initialization and corrupt-save recovery tests.
+
+  Partial: missing-profile default initialization and corrupt-main/backup
+  recovery are implemented and have tests. Migration is a rejection today
+  because only one schema version exists; a real migration path still needs a
+  second version.
 - [ ] 7.3 Add control sensitivity, rebinding, pause, UI-scale, and motion-reduction settings; persist and validate them.
 - [ ] 7.4 Add the MVP's minimal visual/audio feedback assets for engines, staging, warnings, deployment, impact, and mission results without affecting simulation authority.
 - [ ] 7.5 Add user-facing onboarding that teaches assembly, direct/assisted flight, staging, map use, recovery, and restart behavior across the four missions.

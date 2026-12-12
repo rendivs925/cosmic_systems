@@ -86,6 +86,23 @@ Static verification only for this slice: `cargo fmt --check` clean,
 `check --tests` clean, and `clippy --lib` unchanged at zero crate warnings.
 The three new unit tests compile but were **not executed**.
 
+## Profile persistence (partial MVP 7.1/7.2)
+
+`application/profile_store.rs` encodes and decodes the validated `PlayerProfile`
+as RON. Saving writes `profile.ron.tmp`, copies an existing `profile.ron` to
+`profile.ron.bak`, then renames the temporary file into place, so a crash leaves
+either the old profile or the new one. `load_or_default` uses the backup when
+the main file is missing or cannot be decoded and reports
+`recovered_from_backup`; a completely absent profile yields the domain default.
+A read never deletes or rewrites the corrupt file. Migration is a rejection
+today because only one schema version exists; the per-platform directory and
+runtime load/save wiring remain.
+
+Static verification only for this slice: `cargo fmt --check` clean,
+`check --tests` clean, and `clippy --lib` unchanged at zero crate warnings. The
+five new tests compile but were **not executed**, so the file behavior is
+unverified.
+
 ## Remaining
 
 - Task 6.3: map interactions to place, edit and delete a node.
