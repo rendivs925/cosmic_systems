@@ -99,10 +99,7 @@ the pinned EGM2008 degree-two field and the CSPICE-validated ICRF/J2000 pole
 velocity, so the reference is well inside the 1 m / 1 mm/s budgets. The runner
 now evaluates non-two-body propagation with a validation-only acceleration model
 built from the same shared gravity primitives in the request's explicit ICRF
-frame.
-
-Third-body trajectory references still need an independent numerical propagator
-(SpiceyPy/SciPy), which is not installed in this checkout.
+frame. The third-body arc is covered by the Earth-Moon-Sun case below.
 
 ## Earth-Moon-Sun trajectory validation
 
@@ -147,6 +144,15 @@ mass variants delegating to them. The section header says whether the numbers
 came from DE440 or the catalog-mass fallback. DE440 Earth GM at the catalog
 radius is 9.8202503 m/s² and 11 186.1356 m/s.
 
+## Runtime evidence
+
+The headless scenario binary runs without a display and was executed after the
+acceleration-composition refactor. The default EarthJ2 Papua ascent completed
+6,000 and 200,000 fixed steps; the long run ended at 200.7 km altitude,
+7.788 km/s and 24,193.641 kg, and the Starbase 6,000-step run completed with
+the same vehicle hash. This exercises the flight force model, not the
+presentation prediction, and is not a device or visual frame.
+
 ## Definition of Done evidence
 
 - Shared conic periapsis used by elements, apsis markers and surface impact.
@@ -167,6 +173,7 @@ target):
 | Check | Result |
 | --- | --- |
 | `cargo fmt --check` | clean, exit 0 |
+| Headless ascents (default EarthJ2) | Papua 6,000 and 200,000 steps plus Starbase 6,000 steps; the 200,000-step run reaches 200.7 km at 7.788 km/s with 24,193.641 kg |
 | Android `--lib` build | compiled in 6m 52s after the prediction change |
 | Full `--lib` suite | **1449 passed, 7 failed, 1 ignored** (new prediction and GM tests) |
 | `rocket::orbit` | 20 passed |
