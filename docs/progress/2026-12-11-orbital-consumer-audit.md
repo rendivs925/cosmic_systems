@@ -144,6 +144,18 @@ mass variants delegating to them. The section header says whether the numbers
 came from DE440 or the catalog-mass fallback. DE440 Earth GM at the catalog
 radius is 9.8202503 m/s² and 11 186.1356 m/s.
 
+## Patched-conic body hierarchy
+
+`GravityBody` previously could not express a parent, so `dominant_body` always
+used acceleration dominance even though the Laplace SOI boundary differs by
+3.57× for Earth–Sun (2.588e8 m versus 9.246e8 m). A body may now declare
+`with_parent(parent_index, orbital_semi_major_m)`: the predictor then assigns
+the arc to the smallest declared SOI containing the point, falling back to the
+most massive root. Lists without declared parents keep acceleration dominance,
+so the single-body flight prediction and existing callers are unchanged.
+`sphere_of_influence_radius_from_mu` reuses the same boundary from validated GM
+values.
+
 ## Runtime evidence
 
 The headless scenario binary runs without a display and was executed after the
@@ -175,14 +187,14 @@ target):
 | `cargo fmt --check` | clean, exit 0 |
 | Headless ascents (default EarthJ2) | Papua 6,000 and 200,000 steps plus Starbase 6,000 steps; the 200,000-step run reaches 200.7 km at 7.788 km/s with 24,193.641 kg |
 | Android `--lib` build | compiled in 6m 52s after the prediction change |
-| Full `--lib` suite | **1449 passed, 7 failed, 1 ignored** (new prediction and GM tests) |
+| Full `--lib` suite | **1451 passed, 7 failed, 1 ignored** (new prediction, GM and SOI tests) |
 | `rocket::orbit` | 20 passed |
 | `rocket::gravity_orbit` | 8 passed |
 | `body_physics` | 6 passed |
 | `physics_orbital` | 30 passed |
 | `long_arc_propagation` | 13 passed |
 | `gravity_harmonics` | 7 passed |
-| `trajectory` | 10 passed |
+| `trajectory` | 13 passed |
 | `rocket_dynamics` one-day cadence | 1 passed |
 | `scripts/validate_ephemeris.sh` | 15 passed, 0 failed, 0 unverified, exit 0 (includes the independent J2 and Earth-Moon-Sun arcs) |
 

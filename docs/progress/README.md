@@ -120,7 +120,8 @@ angular-momentum bound, added an independent six-hour J2 trajectory
 reference (4.0e-6 m half-step convergence), added an Earth-Moon-Sun trajectory
 reference from JPL Horizons DE441 vectors (8.4e-5 m half-step convergence),
 and made the flight orbit prediction integrate the selected force model through
-the same acceleration composition as flight. See
+the same acceleration composition as flight. Patched-conic body selection now
+follows the declared Laplace sphere of influence. See
 [`2026-12-11-orbital-consumer-audit.md`](2026-12-11-orbital-consumer-audit.md).
 
 **2026-12-08 terrain preprocessing:** erosion/hydrology tiles for all eight

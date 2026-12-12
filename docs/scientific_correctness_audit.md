@@ -2126,7 +2126,23 @@ variants delegate to them. The panel header records which source was used.
 **Test.** DE440 Earth GM at the catalog radius gives 9.8202503 m/s² and
 11 186.1356 m/s; non-finite and zero GM are rejected.
 
-## Remaining after SC-27
+## SC-28 — Patched-conic selection could not express the Laplace SOI
+
+`GravityBody` carried no parent, so `dominant_body` always used acceleration
+dominance even though the Laplace boundary differs by 3.57× for Earth–Sun
+(2.588e8 m versus 9.246e8 m). A body may now declare
+`with_parent(parent_index, orbital_semi_major_m)`: the predictor chooses the
+smallest declared SOI containing the point and falls back to the most massive
+root. Lists without declared parents keep acceleration dominance, so the
+single-body flight prediction is unchanged.
+`sphere_of_influence_radius_from_mu` reuses the same boundary from validated GM.
+
+**Test.** A point between the two Earth–Sun boundaries stays Earth-centred
+under SOI selection while acceleration dominance already picks the Sun; a
+nested Earth/Moon list picks the Moon inside its SOI and Earth between the
+Moon and Earth SOIs.
+
+## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
   table is required before changing trajectories.
