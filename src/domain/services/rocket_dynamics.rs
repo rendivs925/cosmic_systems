@@ -246,6 +246,63 @@ pub fn rocket_inertia_tensor_with_mass_adjustments(
     )
 }
 
+/// Independent state of a payload released from the parent vehicle.
+///
+/// The caller supplies the payload's mass, inertia and centre of mass, the
+/// release offset in the parent body frame, and the separation velocity in that
+/// same frame. The returned state adds the parent's rotation of the offset and
+/// the tangential velocity from its body angular velocity, so the payload
+/// inherits the parent's motion instead of starting from a duplicated
+/// inertial-frame position.
+///
+/// Returns `None` for non-finite inputs or a non-positive payload mass. This is
+/// a pure handoff calculation; spawning the payload entity and removing its
+/// mass from the parent are adapter decisions.
+pub fn released_payload_state(
+    parent: &RocketDynamicsState,
+    release_offset_body_m: DVec3,
+    separation_velocity_body_mps: DVec3,
+    payload_mass_kg: f64,
+    payload_inertia_body: DMat3,
+    payload_center_of_mass_m: DVec3,
+) -> Option<RocketDynamicsState> {
+    if !parent.position_m.is_finite()
+        || !parent.velocity_mps.is_finite()
+        || !parent.orientation.is_finite()
+        || !parent.angular_velocity_radps.is_finite()
+        || !release_offset_body_m.is_finite()
+        || !separation_velocity_body_mps.is_finite()
+        || !payload_mass_kg.is_finite()
+        || payload_mass_kg <= 0.0
+        || !payload_inertia_body.is_finite()
+        || !payload_center_of_mass_m.is_finite()
+    {
+        return None;
+    }
+
+    let offset_world_m = parent.orientation * release_offset_body_m;
+    let separation_velocity_world_mps = parent.orientation * separation_velocity_body_mps;
+    let angular_velocity_world_radps = parent.orientation * parent.angular_velocity_radps;
+    let position_m = parent.position_m + offset_world_m;
+    let velocity_mps = parent.velocity_mps
+        + angular_velocity_world_radps.cross(offset_world_m)
+        + separation_velocity_world_mps;
+    if !position_m.is_finite() || !velocity_mps.is_finite() {
+        return None;
+    }
+
+    Some(RocketDynamicsState {
+        position_m,
+        velocity_mps,
+        orientation: parent.orientation,
+        angular_velocity_radps: parent.angular_velocity_radps,
+        angular_acceleration_radps2: DVec3::ZERO,
+        mass_kg: payload_mass_kg,
+        inertia_body: payload_inertia_body,
+        center_of_mass_m: payload_center_of_mass_m,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -591,6 +648,67 @@ mod tests {
             ((angular_momentum_after.length() - angular_momentum_before.length())
                 / angular_momentum_before.length())
             .abs()
+        );
+    }
+
+    #[test]
+    fn payload_release_inherits_rotation_and_tangential_speed() {
+        let mut parent = test_state();
+        parent.position_m = DVec3::X * 7_000_000.0;
+        parent.velocity_mps = DVec3::Y * 7_500.0;
+        // Body X maps to world Y and body Y to world -X.
+        parent.orientation = DQuat::from_rotation_z(std::f64::consts::FRAC_PI_2);
+        parent.angular_velocity_radps = DVec3::Z * 0.1;
+
+        let payload = released_payload_state(
+            &parent,
+            DVec3::X * 2.0,
+            DVec3::Y * 0.5,
+            400.0,
+            DMat3::from_diagonal(DVec3::new(100.0, 100.0, 100.0)),
+            DVec3::ZERO,
+        )
+        .expect("a finite release state is valid");
+
+        assert!(
+            (payload.position_m - (parent.position_m + DVec3::Y * 2.0)).length() < 1.0e-12,
+            "the body-frame offset must rotate into the world frame"
+        );
+        // w x r = (Z * 0.1) x (Y * 2) = -X * 0.2; separation body +Y -> -X * 0.5.
+        let expected_velocity_mps = parent.velocity_mps - DVec3::X * 0.7;
+        assert!(
+            (payload.velocity_mps - expected_velocity_mps).length() < 1.0e-12,
+            "payload velocity {} must inherit the parent's motion",
+            payload.velocity_mps
+        );
+        assert_eq!(payload.orientation, parent.orientation);
+        assert_eq!(
+            payload.angular_velocity_radps,
+            parent.angular_velocity_radps
+        );
+        assert_eq!(payload.mass_kg, 400.0);
+    }
+
+    #[test]
+    fn payload_release_rejects_invalid_mass_properties_and_state() {
+        let parent = test_state();
+        let inertia = DMat3::from_diagonal(DVec3::new(100.0, 100.0, 100.0));
+        assert!(
+            released_payload_state(&parent, DVec3::ZERO, DVec3::ZERO, 0.0, inertia, DVec3::ZERO)
+                .is_none(),
+            "a zero-mass payload is not a body"
+        );
+        assert!(
+            released_payload_state(
+                &parent,
+                DVec3::new(f64::NAN, 0.0, 0.0),
+                DVec3::ZERO,
+                400.0,
+                inertia,
+                DVec3::ZERO,
+            )
+            .is_none(),
+            "a non-finite offset must not produce a state"
         );
     }
 }
