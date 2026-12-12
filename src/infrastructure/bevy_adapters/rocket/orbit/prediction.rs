@@ -1,11 +1,13 @@
 //! Pure orbit-prediction types and the patched-conics sampling API.
 
 use super::super::components::RocketMissionState;
+use super::super::gravity_orbit::{force_model_acceleration, force_model_data_error};
 use crate::domain::services::ephemeris::{NaifBodyId, TdbEpoch};
-use crate::domain::services::gravity::{ForceModelConfig, ForceModelTier};
+use crate::domain::services::gravity::ForceModelConfig;
+use crate::domain::services::gravity_harmonics::SphericalHarmonicGravityModel;
 use crate::domain::services::long_arc_propagation::{
-    LongArcIntegrationSettings, LongArcPropagationRequest, LongArcReferenceFrame, LongArcState,
-    TwoBodyAccelerationModel,
+    LongArcAccelerationModel, LongArcIntegrationSettings, LongArcPropagationError,
+    LongArcPropagationRequest, LongArcReferenceFrame, LongArcState,
 };
 use crate::domain::services::physics_orbital::{
     apsis_endpoints_from_state, conic_periapsis_radius_m, specific_orbital_energy,
@@ -15,6 +17,7 @@ use crate::domain::services::trajectory::{
     predict_patched_conics, predict_patched_conics_until_radius,
     predict_patched_conics_with_impulse, GravityBody, ManeuverImpulse, ManeuverPrediction,
 };
+use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 use bevy::math::DVec3;
 
 /// Predicted orbit: planet-centred sample points plus apoapsis/periapsis.
@@ -231,21 +234,73 @@ pub fn predicted_orbit_with_maneuver(
     }
 }
 
-/// Scientific two-body coast prediction for a kernel-mapped bound body.
+/// Long-arc acceleration source for the flight orbit predictor.
+///
+/// It delegates to [`force_model_acceleration`], the same composition the fixed
+/// flight system uses, and rejects a request whose declared frame or tier does
+/// not match what it was built for. Perturbing-body positions are the snapshot
+/// the flight integration last sampled.
+struct SnapshotForceModel<'a> {
+    bound_body: NaifBodyId,
+    bound_mu_m3_s2: f64,
+    force_model: ForceModelConfig,
+    snapshot: &'a EphemerisSnapshot,
+    harmonics: Option<&'a SphericalHarmonicGravityModel>,
+}
+
+impl LongArcAccelerationModel for SnapshotForceModel<'_> {
+    fn acceleration_mps2(
+        &self,
+        _epoch: TdbEpoch,
+        state: LongArcState,
+        reference_frame: LongArcReferenceFrame,
+        force_model: ForceModelConfig,
+    ) -> Result<DVec3, LongArcPropagationError> {
+        if reference_frame != LongArcReferenceFrame::PlanetCenteredSolarInertialReflected {
+            return Err(LongArcPropagationError::SourceUnavailable);
+        }
+        if force_model.tier() != self.force_model.tier() {
+            return Err(LongArcPropagationError::ForceModelMismatch {
+                expected: self.force_model.tier(),
+                actual: force_model.tier(),
+            });
+        }
+        Ok(force_model_acceleration(
+            self.bound_body,
+            self.bound_mu_m3_s2,
+            state.position_m,
+            force_model,
+            self.snapshot,
+            self.harmonics,
+        ))
+    }
+}
+
+/// Force-model-consistent coast prediction for a kernel-mapped bound body.
 ///
 /// This is presentation-only. It receives an owned copy of the current f64
-/// state and reports an explicit `TwoBody` provenance through the long-arc
+/// state and reports the exact selected force model through the long-arc
 /// request; it cannot mutate rocket ECS state or replace the fixed flight
-/// pipeline. Planned impulses and possible surface impacts deliberately retain
-/// the existing patched-conics path until their respective long-arc force and
-/// event contracts are implemented.
-pub fn predicted_two_body_long_arc(
+/// pipeline. The acceleration terms are composed by the same
+/// [`force_model_acceleration`] function that drives the flight integration.
+/// Planned impulses and possible surface impacts deliberately retain the
+/// existing patched-conics path until their respective long-arc force and event
+/// contracts are implemented.
+///
+/// Perturbing-body positions come from `snapshot` and are held at the start
+/// epoch across the arc. The fixed flight model samples the same snapshot once
+/// per tick, so this is the same information the predicted state was produced
+/// from; it is not a second stage-epoch ephemeris evaluation.
+pub fn predicted_force_model_long_arc(
     position_m: DVec3,
     velocity_mps: DVec3,
     planet_mu_m3_s2: f64,
     surface_radius_m: f64,
     central_body: NaifBodyId,
     start_epoch: TdbEpoch,
+    force_model: ForceModelConfig,
+    snapshot: &EphemerisSnapshot,
+    harmonics: Option<&SphericalHarmonicGravityModel>,
 ) -> Option<OrbitPrediction> {
     let speed = velocity_mps.length();
     if !position_m.is_finite()
@@ -258,6 +313,7 @@ pub fn predicted_two_body_long_arc(
         || speed < 1.0
         || position_m.length() <= surface_radius_m
         || trajectory_reaches_surface(position_m, velocity_mps, planet_mu_m3_s2, surface_radius_m)
+        || force_model_data_error(force_model.tier(), snapshot, harmonics).is_some()
     {
         return None;
     }
@@ -290,13 +346,19 @@ pub fn predicted_two_body_long_arc(
         start_epoch,
         central_body,
         LongArcReferenceFrame::PlanetCenteredSolarInertialReflected,
-        ForceModelConfig::new(ForceModelTier::TwoBody),
+        force_model,
         LongArcIntegrationSettings::default(),
         horizon_s,
         checkpoint_offsets_s,
     )
     .ok()?;
-    let acceleration_model = TwoBodyAccelerationModel::new(planet_mu_m3_s2).ok()?;
+    let acceleration_model = SnapshotForceModel {
+        bound_body: central_body,
+        bound_mu_m3_s2: planet_mu_m3_s2,
+        force_model,
+        snapshot,
+        harmonics,
+    };
     let result = request.propagate_with(&acceleration_model).ok()?;
 
     let mut planet_frame_points = Vec::with_capacity(result.checkpoints.len() + 1);
@@ -411,6 +473,7 @@ pub(super) fn segment_surface_intersection(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::services::gravity::ForceModelTier;
 
     const EARTH_MU: f64 = 3.986_004_418e14;
     const EARTH_RADIUS_M: f64 = 6_371_000.0;
@@ -499,16 +562,151 @@ mod tests {
     }
 
     #[test]
+    fn j2_long_arc_prediction_differs_from_the_two_body_arc() {
+        let mu_m3_s2 = EARTH_MU;
+        let radius_m = EARTH_RADIUS_M + 400_000.0;
+        let position_m = DVec3::X * radius_m;
+        let circular_speed_mps = (mu_m3_s2 / radius_m).sqrt();
+        let inclination_rad = 28.5_f64.to_radians();
+        let velocity_mps = DVec3::new(
+            0.0,
+            circular_speed_mps * inclination_rad.cos(),
+            circular_speed_mps * inclination_rad.sin(),
+        );
+        let epoch = TdbEpoch::j2000();
+        let orientation = crate::domain::services::body_orientation::BodyOrientation::from_kernel(
+            NaifBodyId::EARTH,
+            epoch,
+            "prediction-j2-test".to_string(),
+            bevy::math::DQuat::IDENTITY,
+            DVec3::Z,
+        );
+        let snapshot = crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot::from_states_orientations_and_gravitational_parameters(
+            Vec::new(),
+            vec![orientation],
+            vec![(NaifBodyId::EARTH, mu_m3_s2)],
+        )
+        .with_earth_j2_model(crate::domain::services::gravity::EarthJ2GravityModel {
+            model_id: "EGM2008".to_string(),
+            reference_radius_m: 6_378_136.3,
+            j2: 1.082_626_173_852_222_7e-3,
+        });
+
+        let two_body = predicted_force_model_long_arc(
+            position_m,
+            velocity_mps,
+            mu_m3_s2,
+            EARTH_RADIUS_M,
+            NaifBodyId::EARTH,
+            epoch,
+            ForceModelConfig::new(ForceModelTier::TwoBody),
+            &snapshot,
+            None,
+        )
+        .expect("the circular coast has a two-body arc");
+        let j2_arc = predicted_force_model_long_arc(
+            position_m,
+            velocity_mps,
+            mu_m3_s2,
+            EARTH_RADIUS_M,
+            NaifBodyId::EARTH,
+            epoch,
+            ForceModelConfig::new(ForceModelTier::EarthJ2),
+            &snapshot,
+            None,
+        )
+        .expect("the same coast has a J2 arc");
+
+        assert_eq!(
+            two_body.planet_frame_points.len(),
+            j2_arc.planet_frame_points.len()
+        );
+        let maximum_separation_m = two_body
+            .planet_frame_points
+            .iter()
+            .zip(&j2_arc.planet_frame_points)
+            .map(|(two_body_m, j2_m)| two_body_m.distance(*j2_m))
+            .fold(0.0_f64, f64::max);
+        assert!(
+            maximum_separation_m > 1_000.0,
+            "one orbit of 400 km, 28.5 deg J2 drift must separate the arcs by more than a kilometre, got {maximum_separation_m} m"
+        );
+    }
+
+    #[test]
+    fn long_arc_model_rejects_a_mismatched_force_tier() {
+        let snapshot =
+            crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot::from_states_with_gravitational_parameters(
+                Vec::new(),
+                vec![(NaifBodyId::EARTH, EARTH_MU)],
+            );
+        let model = SnapshotForceModel {
+            bound_body: NaifBodyId::EARTH,
+            bound_mu_m3_s2: EARTH_MU,
+            force_model: ForceModelConfig::new(ForceModelTier::EarthJ2),
+            snapshot: &snapshot,
+            harmonics: None,
+        };
+        let error = model
+            .acceleration_mps2(
+                TdbEpoch::j2000(),
+                LongArcState::new(DVec3::X * 7_000_000.0, DVec3::ZERO),
+                LongArcReferenceFrame::PlanetCenteredSolarInertialReflected,
+                ForceModelConfig::new(ForceModelTier::TwoBody),
+            )
+            .expect_err("a request for another tier must not be silently integrated");
+        assert!(matches!(
+            error,
+            LongArcPropagationError::ForceModelMismatch {
+                expected: ForceModelTier::EarthJ2,
+                actual: ForceModelTier::TwoBody,
+            }
+        ));
+    }
+
+    #[test]
+    fn long_arc_prediction_defers_when_the_selected_force_model_lacks_data() {
+        let snapshot =
+            crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot::from_states_with_gravitational_parameters(
+                Vec::new(),
+                vec![(NaifBodyId::EARTH, EARTH_MU)],
+            );
+        let radius_m = EARTH_RADIUS_M + 400_000.0;
+        let prediction = predicted_force_model_long_arc(
+            DVec3::X * radius_m,
+            DVec3::Y * (EARTH_MU / radius_m).sqrt(),
+            EARTH_MU,
+            EARTH_RADIUS_M,
+            NaifBodyId::EARTH,
+            TdbEpoch::j2000(),
+            ForceModelConfig::new(ForceModelTier::EarthJ2),
+            &snapshot,
+            None,
+        );
+        assert!(
+            prediction.is_none(),
+            "a J2 request without a J2 model must fall back rather than integrate a different model"
+        );
+    }
+
+    #[test]
     fn hyperbolic_impact_prediction_is_not_a_through_planet_long_arc() {
+        let snapshot = crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot::from_states_with_gravitational_parameters(
+            Vec::new(),
+            vec![(NaifBodyId::EARTH, EARTH_MU)],
+        );
         let (r, v) = conic_state(EARTH_MU, 5_000_000.0, 2.0, (-60.0_f64).to_radians());
         assert!(
-            predicted_two_body_long_arc(
+            predicted_force_model_long_arc(
                 r,
                 v,
                 EARTH_MU,
                 EARTH_RADIUS_M,
                 NaifBodyId::EARTH,
                 TdbEpoch::j2000(),
+                ForceModelConfig::new(ForceModelTier::TwoBody),
+                &snapshot,
+                None,
             )
             .is_none(),
             "the long-arc presentation must defer an impacting open conic to the clipping path"

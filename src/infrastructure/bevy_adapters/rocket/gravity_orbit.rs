@@ -129,6 +129,82 @@ pub fn validate_selected_force_model(
     }
 }
 
+/// Compose every acceleration term selected by `force_model` for one
+/// planet-centred inertial state.
+///
+/// This is the single force-model composition in the flight adapter. The fixed
+/// integration system and the long-arc orbit predictor both call it, so a
+/// predicted arc cannot silently integrate a different model than the flight it
+/// describes. Positions and perturbing-body states are in project
+/// planet-centred inertial axes; the J2 pole and harmonic field are transformed
+/// through the same snapshot orientation the flight uses.
+pub fn force_model_acceleration(
+    bound_body: NaifBodyId,
+    bound_mu_m3_s2: f64,
+    position_planet_inertial_m: DVec3,
+    force_model: ForceModelConfig,
+    snapshot: &EphemerisSnapshot,
+    harmonics: Option<&SphericalHarmonicGravityModel>,
+) -> DVec3 {
+    let terms = force_model.active_terms();
+    let mut acceleration =
+        gravitational_acceleration_from_mu(bound_mu_m3_s2, position_planet_inertial_m, DVec3::ZERO);
+
+    if bound_body == NaifBodyId::EARTH && terms.contains(&ForceModelTerm::EarthJ2) {
+        if let (Some(orientation), Some(j2_model)) = (
+            snapshot.orientation(NaifBodyId::EARTH),
+            snapshot.earth_j2_model(),
+        ) {
+            acceleration += earth_j2_acceleration(
+                bound_mu_m3_s2,
+                position_planet_inertial_m,
+                planet_inertial_spin_axis(orientation),
+                j2_model,
+            );
+        }
+    }
+
+    if bound_body == NaifBodyId::EARTH && terms.contains(&ForceModelTerm::EarthSphericalHarmonics) {
+        if let (Some(orientation), Some(model)) =
+            (snapshot.orientation(NaifBodyId::EARTH), harmonics)
+        {
+            acceleration += earth_spherical_harmonic_acceleration(
+                bound_mu_m3_s2,
+                position_planet_inertial_m,
+                orientation,
+                model,
+            );
+        }
+    }
+
+    // The state is planet-centered inertial, so every perturbing body
+    // contributes only its acceleration relative to the bound planet. Adding its
+    // full barycentric acceleration would double-count the frame origin's own
+    // acceleration and eject local flights incorrectly.
+    for (term, perturbing_body) in [
+        (ForceModelTerm::LunarThirdBody, NaifBodyId::MOON),
+        (ForceModelTerm::SolarThirdBody, NaifBodyId::SUN),
+    ] {
+        if !terms.contains(&term) {
+            continue;
+        }
+        let relative_state = snapshot.solar_inertial_relative_state(perturbing_body, bound_body);
+        let perturbing_mu_m3_s2 = snapshot.gravitational_parameter_m3_s2(perturbing_body);
+        if let (Some(relative_state), Some(perturbing_mu_m3_s2)) =
+            (relative_state, perturbing_mu_m3_s2)
+        {
+            acceleration += differential_gravitational_acceleration_from_mu(
+                perturbing_mu_m3_s2,
+                position_planet_inertial_m,
+                DVec3::ZERO,
+                relative_state.position_m,
+            );
+        }
+    }
+
+    acceleration
+}
+
 /// Compute the authoritative gravitational acceleration from each rocket's
 /// typed dominant-body binding.
 pub fn update_rocket_gravity(
@@ -160,78 +236,14 @@ pub fn update_rocket_gravity(
             gravity.value = DVec3::ZERO;
             continue;
         };
-        let mut acceleration = gravitational_acceleration_from_mu(
+        gravity.value = force_model_acceleration(
+            bound_body,
             bound_mu_m3_s2,
             rocket.dynamics.position_m,
-            DVec3::ZERO,
+            force_model.0,
+            &ephemeris_snapshot,
+            harmonics.as_ref().and_then(|harmonics| harmonics.model()),
         );
-
-        if bound_body == NaifBodyId::EARTH
-            && force_model
-                .0
-                .active_terms()
-                .contains(&ForceModelTerm::EarthJ2)
-        {
-            if let (Some(orientation), Some(j2_model)) = (
-                ephemeris_snapshot.orientation(NaifBodyId::EARTH),
-                ephemeris_snapshot.earth_j2_model(),
-            ) {
-                acceleration += earth_j2_acceleration(
-                    bound_mu_m3_s2,
-                    rocket.dynamics.position_m,
-                    planet_inertial_spin_axis(orientation),
-                    j2_model,
-                );
-            }
-        }
-
-        if bound_body == NaifBodyId::EARTH
-            && force_model
-                .0
-                .active_terms()
-                .contains(&ForceModelTerm::EarthSphericalHarmonics)
-        {
-            if let (Some(orientation), Some(model)) = (
-                ephemeris_snapshot.orientation(NaifBodyId::EARTH),
-                harmonics.as_ref().and_then(|harmonics| harmonics.model()),
-            ) {
-                acceleration += earth_spherical_harmonic_acceleration(
-                    bound_mu_m3_s2,
-                    rocket.dynamics.position_m,
-                    orientation,
-                    model,
-                );
-            }
-        }
-
-        // The rocket state is planet-centered inertial, so every perturbing
-        // body contributes only its acceleration relative to the bound planet.
-        // Adding its full barycentric acceleration would double-count the
-        // frame origin's own acceleration and eject local flights incorrectly.
-        for (term, perturbing_body) in [
-            (ForceModelTerm::LunarThirdBody, NaifBodyId::MOON),
-            (ForceModelTerm::SolarThirdBody, NaifBodyId::SUN),
-        ] {
-            if !force_model.0.active_terms().contains(&term) {
-                continue;
-            }
-            let relative_state =
-                ephemeris_snapshot.solar_inertial_relative_state(perturbing_body, bound_body);
-            let perturbing_mu_m3_s2 =
-                ephemeris_snapshot.gravitational_parameter_m3_s2(perturbing_body);
-            if let (Some(relative_state), Some(perturbing_mu_m3_s2)) =
-                (relative_state, perturbing_mu_m3_s2)
-            {
-                acceleration += differential_gravitational_acceleration_from_mu(
-                    perturbing_mu_m3_s2,
-                    rocket.dynamics.position_m,
-                    DVec3::ZERO,
-                    relative_state.position_m,
-                );
-            }
-        }
-
-        gravity.value = acceleration;
     }
 }
 

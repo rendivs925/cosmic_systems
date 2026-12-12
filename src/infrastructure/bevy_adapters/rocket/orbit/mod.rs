@@ -1,9 +1,12 @@
 //! Rocket orbit prediction (feature: orbit prediction).
 //!
-//! Samples the patched-conics propagator ([`predict_patched_conics`], Phase 21)
-//! over one orbital period. The prediction is presentation data for the HUD and
-//! terrain map, not a rendered flight-path claim. The pure
-//! [`predicted_orbit`] function remains independently testable.
+//! Produces roughly one orbital period of planet-centred presentation samples
+//! for the HUD and terrain map. When the state clears the surface and its force
+//! model has authoritative data, the arc integrates that same force model
+//! through the long-arc propagator; otherwise the patched-conics sampler clips
+//! the arc at the surface. The prediction is presentation data, not a rendered
+//! flight-path claim, and the pure [`predicted_orbit`] function remains
+//! independently testable.
 
 use super::components::{
     GroundRest, PrimaryVehicle, RocketMissionState, RocketPhysicsState, RocketPlanetBinding,
@@ -13,8 +16,10 @@ use crate::domain::services::ephemeris::NaifBodyId;
 use crate::domain::services::simulation_time::SimulationTime;
 use crate::infrastructure::bevy_adapters::entity_components::PlanetComponent;
 use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
+use crate::infrastructure::bevy_adapters::gravity_harmonics::MeasuredGravityHarmonics;
 #[cfg(test)]
 use crate::infrastructure::bevy_adapters::physical_scale::PhysicalScale;
+use crate::infrastructure::bevy_adapters::rocket::gravity_orbit::ActiveForceModel;
 
 /// Cached presentation prediction shared by the flight gizmo and terrain map.
 /// The cache is deliberately non-authoritative: simulation continues to own the
@@ -74,8 +79,8 @@ mod prediction;
 use bevy::math::DVec3;
 use bevy::prelude::*;
 pub use prediction::{
-    orbit_prediction_allowed, predicted_orbit, predicted_orbit_with_maneuver,
-    predicted_two_body_long_arc, OrbitPrediction, MIN_ORBIT_PREDICTION_ALTITUDE_M,
+    orbit_prediction_allowed, predicted_force_model_long_arc, predicted_orbit,
+    predicted_orbit_with_maneuver, OrbitPrediction, MIN_ORBIT_PREDICTION_ALTITUDE_M,
 };
 
 #[cfg(test)]
@@ -106,6 +111,8 @@ impl Plugin for RocketOrbitPlugin {
 #[allow(clippy::type_complexity)]
 pub fn update_orbit_prediction_cache(
     ephemeris_snapshot: Res<EphemerisSnapshot>,
+    force_model: Res<ActiveForceModel>,
+    harmonics: Option<Res<MeasuredGravityHarmonics>>,
     planet_query: Query<&PlanetComponent>,
     rocket_query: Query<
         (
@@ -167,13 +174,16 @@ pub fn update_orbit_prediction_cache(
         let central_body = NaifBodyId::for_catalog_name(&planet.domain_planet.name);
         central_body
             .and_then(|central_body| {
-                predicted_two_body_long_arc(
+                predicted_force_model_long_arc(
                     position_m,
                     velocity_mps,
                     planet_mu_m3_s2,
                     surface_radius_m,
                     central_body,
                     start_epoch,
+                    force_model.0,
+                    &ephemeris_snapshot,
+                    harmonics.as_ref().and_then(|harmonics| harmonics.model()),
                 )
             })
             .unwrap_or_else(|| {
@@ -201,7 +211,9 @@ fn dvec3_bits(value: DVec3) -> [u64; 3] {
 mod tests {
     use super::prediction::{segment_surface_intersection, IMPACT_PREDICTION_MAX_STEP_S};
     use super::*;
-    use crate::domain::services::gravity::gravitational_parameter;
+    use crate::domain::services::gravity::{
+        gravitational_parameter, ForceModelConfig, ForceModelTier,
+    };
     use crate::domain::services::terrain_collision::GroundContact;
     use crate::domain::services::trajectory::ManeuverImpulse;
 
@@ -372,23 +384,35 @@ mod tests {
         let radius_m = EARTH_RADIUS_M + 400_000.0;
         let position_m = DVec3::X * radius_m;
         let velocity_mps = DVec3::Y * (earth_mu_m3_s2() / radius_m).sqrt();
+        let epoch = crate::domain::services::ephemeris::TdbEpoch::j2000();
+        let snapshot =
+            crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot::from_states_with_gravitational_parameters(
+                Vec::new(),
+                vec![(NaifBodyId::EARTH, earth_mu_m3_s2())],
+            );
 
-        let first = predicted_two_body_long_arc(
+        let first = predicted_force_model_long_arc(
             position_m,
             velocity_mps,
             earth_mu_m3_s2(),
             EARTH_RADIUS_M,
             NaifBodyId::EARTH,
-            crate::domain::services::ephemeris::TdbEpoch::j2000(),
+            epoch,
+            ForceModelConfig::new(ForceModelTier::TwoBody),
+            &snapshot,
+            None,
         )
         .expect("valid orbital coast has a long-arc prediction");
-        let second = predicted_two_body_long_arc(
+        let second = predicted_force_model_long_arc(
             position_m,
             velocity_mps,
             earth_mu_m3_s2(),
             EARTH_RADIUS_M,
             NaifBodyId::EARTH,
-            crate::domain::services::ephemeris::TdbEpoch::j2000(),
+            epoch,
+            ForceModelConfig::new(ForceModelTier::TwoBody),
+            &snapshot,
+            None,
         )
         .expect("identical request remains valid");
 
