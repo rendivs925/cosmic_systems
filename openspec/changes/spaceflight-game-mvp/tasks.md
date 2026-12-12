@@ -202,6 +202,14 @@
   `record_payload_deployed` for it. Three adapter tests plus the domain run
   tests cover completion, reward, failure, restart and the outcome message.
 - [ ] 5.4 Add a payload component, deployment action, independent orbital-state handoff, and accepted-orbit evaluation for the satellite mission.
+
+  Partial: `rocket_dynamics::released_payload_state` now computes the
+  independent handoff state — the body-frame release offset is rotated into the
+  world, the parent's angular velocity contributes the tangential speed, and
+  the separation velocity is applied in the body frame. It validates the mass
+  properties and returns `None` for non-finite input. The payload component,
+  deploy action, and entity spawn remain; they need the assembled-vehicle
+  payload mass, which the fixed vehicle files do not carry.
 - [ ] 5.5 Add deterministic success/failure tests for all four missions and an end-to-end headless Earth vertical-slice harness.
 
 ## 6. Orbital Planning And Execution

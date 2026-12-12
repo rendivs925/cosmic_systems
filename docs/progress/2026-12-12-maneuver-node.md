@@ -34,6 +34,20 @@ payload, unchanged from the previous tree. The five new tests cover the six
 directions, a moving central body, the radial-state normal rejection, the
 post-burn velocity, and invalid/out-of-horizon nodes.
 
+## Payload release handoff (partial MVP 5.4)
+
+`rocket_dynamics::released_payload_state` computes the independent state of a
+payload released from the parent: the body-frame offset is rotated into the
+world, the parent's angular velocity adds the tangential speed, and the
+separation velocity is applied in the parent body frame. It returns `None` for
+non-finite input or a non-positive payload mass. This is the pure handoff only;
+the component, deploy action, and entity spawn are still open because the fixed
+vehicle files carry a fairing mass rather than an assembled payload mass.
+
+Static verification only for this slice: `cargo fmt --check` clean,
+`check --tests` clean, and `clippy --lib` unchanged at zero crate warnings.
+The two new unit tests compile but were **not executed**.
+
 ## Remaining
 
 - Task 6.3: map interactions to place, edit and delete a node.
