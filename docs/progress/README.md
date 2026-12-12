@@ -129,7 +129,8 @@ a maneuver-node value object with the six planned directions, body-relative
 direction resolution (including a moving central body), and a patched-conic
 post-burn prediction that rejects an undefined normal frame instead of
 fabricating one. The rocket-dynamics module also gained the pure payload release
-handoff (partial MVP 5.4). See
+handoff (partial MVP 5.4), and the maneuver node gained the waiting/open/overdue
+burn-window cue (partial MVP 6.4). See
 [`2026-12-12-maneuver-node.md`](2026-12-12-maneuver-node.md).
 
 **2026-12-08 terrain preprocessing:** erosion/hydrology tiles for all eight

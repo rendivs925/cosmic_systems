@@ -229,6 +229,11 @@
   radial-state rejection, the post-burn velocity, and invalid/horizon inputs.
 - [ ] 6.3 Add map interactions to place, edit, delete, and inspect one prograde, retrograde, normal, anti-normal, radial-in, or radial-out maneuver.
 - [ ] 6.4 Add burn-window cueing and maneuver assistance that produces physical commands through the command-arbitration pipeline.
+
+  Partial: `ManeuverNode::window(now_s, lead_s)` classifies the current time as
+  waiting, open, or overdue with a caller-supplied ignition lead and returns
+  `None` for invalid times. Physical execution through propulsion and the
+  assistance controller remain.
 - [ ] 6.5 Gate time warp by command ownership, atmospheric/terrain risk, and active maneuver execution; explain enforced limits in the HUD.
 - [ ] 6.6 Add f64 domain regressions for maneuver predictions, marker geometry, unsafe impact handling, and physical maneuver execution.
 

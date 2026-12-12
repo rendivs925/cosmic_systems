@@ -48,6 +48,18 @@ Static verification only for this slice: `cargo fmt --check` clean,
 `check --tests` clean, and `clippy --lib` unchanged at zero crate warnings.
 The two new unit tests compile but were **not executed**.
 
+## Burn-window cue (partial MVP 6.4)
+
+`ManeuverNode::window(now_s, lead_s)` classifies the prediction-relative time as
+`Waiting`, `Open`, or `Overdue`, with a caller-supplied ignition lead. A lead
+longer than the node time opens the window at the prediction start, and
+non-finite or negative inputs return `None`. This is the cue only; physical
+execution through propulsion and the assistance controller remain.
+
+Static verification only for this slice: `cargo fmt --check` clean,
+`check --tests` clean, and `clippy --lib` unchanged at zero crate warnings.
+The three new unit tests compile but were **not executed**.
+
 ## Remaining
 
 - Task 6.3: map interactions to place, edit and delete a node.
