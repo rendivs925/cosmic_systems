@@ -137,6 +137,16 @@ pins the separation, `long_arc_model_rejects_a_mismatched_force_tier` pins the
 tier contract, and `long_arc_prediction_defers_when_the_selected_force_model_lacks_data`
 pins the no-silent-degradation rule. No device or visual frame was produced.
 
+## Info-panel gravity uses the flight GM
+
+The info card computed surface gravity and escape velocity from
+`G × catalog_mass`, while flight integrates the DE440 parameter (3.4e-5
+relative for Earth). `update_info_card` now passes the snapshot's validated GM
+to `build_info_body`, and `body_physics` exposes GM-based functions with the
+mass variants delegating to them. The section header says whether the numbers
+came from DE440 or the catalog-mass fallback. DE440 Earth GM at the catalog
+radius is 9.8202503 m/s² and 11 186.1356 m/s.
+
 ## Definition of Done evidence
 
 - Shared conic periapsis used by elements, apsis markers and surface impact.
@@ -158,9 +168,10 @@ target):
 | --- | --- |
 | `cargo fmt --check` | clean, exit 0 |
 | Android `--lib` build | compiled in 6m 52s after the prediction change |
-| Full `--lib` suite | **1448 passed, 7 failed, 1 ignored** (three new prediction tests) |
+| Full `--lib` suite | **1449 passed, 7 failed, 1 ignored** (new prediction and GM tests) |
 | `rocket::orbit` | 20 passed |
 | `rocket::gravity_orbit` | 8 passed |
+| `body_physics` | 6 passed |
 | `physics_orbital` | 30 passed |
 | `long_arc_propagation` | 13 passed |
 | `gravity_harmonics` | 7 passed |

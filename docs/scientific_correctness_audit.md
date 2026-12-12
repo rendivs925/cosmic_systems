@@ -2115,7 +2115,18 @@ is nonzero.
 - Added a one-day production-cadence pin: 1/64 s semi-implicit Euler keeps
   relative energy drift < 1e-5 and angular-momentum drift < 1e-4.
 
-## Remaining after SC-26
+## SC-27 — Info-panel gravity used catalog mass
+
+The panel's surface gravity and escape velocity came from `G × catalog_mass`
+while flight integrates the DE440 GM (about 3.4e-5 relative for Earth).
+`update_info_card` now passes the snapshot's validated DE440 parameter to
+`build_info_body`; `body_physics` exposes GM-based functions and the mass
+variants delegate to them. The panel header records which source was used.
+
+**Test.** DE440 Earth GM at the catalog radius gives 9.8202503 m/s² and
+11 186.1356 m/s; non-finite and zero GM are rejected.
+
+## Remaining after SC-27
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
   table is required before changing trajectories.
