@@ -289,6 +289,76 @@ pub fn stepped_time_acceleration(current: f64, direction: i32) -> f64 {
     }
 }
 
+/// Unsafe conditions that forbid accelerated simulation.
+///
+/// The flags are observations owned by their authoritative systems; this type
+/// only combines them so the warp decision has one rule.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TimeWarpHazards {
+    /// The player currently owns a flight axis or attitude command.
+    pub piloting: bool,
+    /// The vehicle is inside a meaningful atmosphere.
+    pub inside_atmosphere: bool,
+    /// The vehicle is close enough to terrain that a warped step could tunnel.
+    pub near_terrain: bool,
+    /// A planned maneuver is executing.
+    pub executing_maneuver: bool,
+}
+
+/// The first hazard that limits time warp, in reporting priority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeWarpConstraint {
+    ManeuverExecution,
+    TerrainProximity,
+    Atmosphere,
+    Piloting,
+}
+
+impl TimeWarpConstraint {
+    /// Stable identifier for the HUD and diagnostics.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::ManeuverExecution => "maneuver-execution",
+            Self::TerrainProximity => "terrain-proximity",
+            Self::Atmosphere => "atmosphere",
+            Self::Piloting => "piloting",
+        }
+    }
+}
+
+impl TimeWarpHazards {
+    /// The highest-priority active hazard, if any.
+    pub fn constraint(self) -> Option<TimeWarpConstraint> {
+        if self.executing_maneuver {
+            Some(TimeWarpConstraint::ManeuverExecution)
+        } else if self.near_terrain {
+            Some(TimeWarpConstraint::TerrainProximity)
+        } else if self.inside_atmosphere {
+            Some(TimeWarpConstraint::Atmosphere)
+        } else if self.piloting {
+            Some(TimeWarpConstraint::Piloting)
+        } else {
+            None
+        }
+    }
+}
+
+/// Highest acceleration allowed under `hazards`.
+///
+/// Every unsafe condition caps the simulation at real time; without a hazard
+/// the request passes through unchanged. A non-finite request falls back to
+/// real time instead of propagating `NaN` into the clock.
+pub fn gated_time_acceleration(requested: f64, hazards: TimeWarpHazards) -> f64 {
+    if !requested.is_finite() {
+        return SimulationTime::REALTIME;
+    }
+    if hazards.constraint().is_some() {
+        requested.min(SimulationTime::REALTIME)
+    } else {
+        requested
+    }
+}
+
 impl Default for SimulationTime {
     fn default() -> Self {
         Self::new(DEFAULT_FIXED_TIMESTEP_S)
@@ -555,5 +625,96 @@ mod tests {
         assert_eq!(maxed, SimulationTime::ACCEL_10000X);
         // Direction 0 clamps the current value without stepping.
         assert_eq!(stepped_time_acceleration(0.05, 0), TIME_ACCELERATION_MIN);
+    }
+
+    #[test]
+    fn time_warp_gate_caps_each_hazard_at_real_time() {
+        for hazards in [
+            TimeWarpHazards {
+                piloting: true,
+                ..TimeWarpHazards::default()
+            },
+            TimeWarpHazards {
+                inside_atmosphere: true,
+                ..TimeWarpHazards::default()
+            },
+            TimeWarpHazards {
+                near_terrain: true,
+                ..TimeWarpHazards::default()
+            },
+            TimeWarpHazards {
+                executing_maneuver: true,
+                ..TimeWarpHazards::default()
+            },
+        ] {
+            assert_eq!(
+                gated_time_acceleration(SimulationTime::ACCEL_10000X, hazards),
+                SimulationTime::REALTIME,
+                "{hazards:?} must cap acceleration at real time"
+            );
+        }
+    }
+
+    #[test]
+    fn time_warp_gate_passes_through_without_hazards() {
+        let hazards = TimeWarpHazards::default();
+        assert_eq!(
+            gated_time_acceleration(SimulationTime::ACCEL_10000X, hazards),
+            SimulationTime::ACCEL_10000X
+        );
+        assert_eq!(
+            gated_time_acceleration(SimulationTime::REALTIME, hazards),
+            SimulationTime::REALTIME
+        );
+        assert_eq!(
+            gated_time_acceleration(f64::NAN, hazards),
+            SimulationTime::REALTIME
+        );
+    }
+
+    #[test]
+    fn time_warp_constraint_reports_the_first_hazard() {
+        let all = TimeWarpHazards {
+            piloting: true,
+            inside_atmosphere: true,
+            near_terrain: true,
+            executing_maneuver: true,
+        };
+        assert_eq!(
+            all.constraint(),
+            Some(TimeWarpConstraint::ManeuverExecution)
+        );
+        assert_eq!(
+            TimeWarpHazards {
+                near_terrain: true,
+                inside_atmosphere: true,
+                piloting: true,
+                ..TimeWarpHazards::default()
+            }
+            .constraint(),
+            Some(TimeWarpConstraint::TerrainProximity)
+        );
+        assert_eq!(
+            TimeWarpHazards {
+                inside_atmosphere: true,
+                piloting: true,
+                ..TimeWarpHazards::default()
+            }
+            .constraint(),
+            Some(TimeWarpConstraint::Atmosphere)
+        );
+        assert_eq!(
+            TimeWarpHazards {
+                piloting: true,
+                ..TimeWarpHazards::default()
+            }
+            .constraint(),
+            Some(TimeWarpConstraint::Piloting)
+        );
+        assert_eq!(TimeWarpHazards::default().constraint(), None);
+        assert_eq!(
+            TimeWarpConstraint::ManeuverExecution.key(),
+            "maneuver-execution"
+        );
     }
 }
