@@ -276,6 +276,16 @@ impl LongArcAccelerationModel for SnapshotForceModel<'_> {
     }
 }
 
+/// Selected force model plus the same-epoch data its terms consume.
+///
+/// The snapshot and optional harmonic package are borrowed so the predictor
+/// evaluates exactly the data the fixed flight model last sampled.
+pub struct PredictionForceModel<'a> {
+    pub config: ForceModelConfig,
+    pub snapshot: &'a EphemerisSnapshot,
+    pub harmonics: Option<&'a SphericalHarmonicGravityModel>,
+}
+
 /// Force-model-consistent coast prediction for a kernel-mapped bound body.
 ///
 /// This is presentation-only. It receives an owned copy of the current f64
@@ -287,7 +297,7 @@ impl LongArcAccelerationModel for SnapshotForceModel<'_> {
 /// existing patched-conics path until their respective long-arc force and event
 /// contracts are implemented.
 ///
-/// Perturbing-body positions come from `snapshot` and are held at the start
+/// Perturbing-body positions come from the snapshot and are held at the start
 /// epoch across the arc. The fixed flight model samples the same snapshot once
 /// per tick, so this is the same information the predicted state was produced
 /// from; it is not a second stage-epoch ephemeris evaluation.
@@ -298,9 +308,7 @@ pub fn predicted_force_model_long_arc(
     surface_radius_m: f64,
     central_body: NaifBodyId,
     start_epoch: TdbEpoch,
-    force_model: ForceModelConfig,
-    snapshot: &EphemerisSnapshot,
-    harmonics: Option<&SphericalHarmonicGravityModel>,
+    force_model: PredictionForceModel<'_>,
 ) -> Option<OrbitPrediction> {
     let speed = velocity_mps.length();
     if !position_m.is_finite()
@@ -313,7 +321,12 @@ pub fn predicted_force_model_long_arc(
         || speed < 1.0
         || position_m.length() <= surface_radius_m
         || trajectory_reaches_surface(position_m, velocity_mps, planet_mu_m3_s2, surface_radius_m)
-        || force_model_data_error(force_model.tier(), snapshot, harmonics).is_some()
+        || force_model_data_error(
+            force_model.config.tier(),
+            force_model.snapshot,
+            force_model.harmonics,
+        )
+        .is_some()
     {
         return None;
     }
@@ -346,7 +359,7 @@ pub fn predicted_force_model_long_arc(
         start_epoch,
         central_body,
         LongArcReferenceFrame::PlanetCenteredSolarInertialReflected,
-        force_model,
+        force_model.config,
         LongArcIntegrationSettings::default(),
         horizon_s,
         checkpoint_offsets_s,
@@ -355,9 +368,9 @@ pub fn predicted_force_model_long_arc(
     let acceleration_model = SnapshotForceModel {
         bound_body: central_body,
         bound_mu_m3_s2: planet_mu_m3_s2,
-        force_model,
-        snapshot,
-        harmonics,
+        force_model: force_model.config,
+        snapshot: force_model.snapshot,
+        harmonics: force_model.harmonics,
     };
     let result = request.propagate_with(&acceleration_model).ok()?;
 
@@ -437,9 +450,8 @@ fn trajectory_reaches_surface(
     // A bound conic returns to periapsis on every revolution. An open conic
     // reaches its periapsis only while the vehicle is still before it; after
     // periapsis it escapes and cannot impact.
-    specific_orbital_energy(position_m, velocity_mps, mu).map_or(false, |energy| {
-        energy < 0.0 || position_m.dot(velocity_mps) < 0.0
-    })
+    specific_orbital_energy(position_m, velocity_mps, mu)
+        .is_some_and(|energy| energy < 0.0 || position_m.dot(velocity_mps) < 0.0)
 }
 
 /// Find the first intersection between an outside trajectory chord and the
@@ -599,9 +611,11 @@ mod tests {
             EARTH_RADIUS_M,
             NaifBodyId::EARTH,
             epoch,
-            ForceModelConfig::new(ForceModelTier::TwoBody),
-            &snapshot,
-            None,
+            PredictionForceModel {
+                config: ForceModelConfig::new(ForceModelTier::TwoBody),
+                snapshot: &snapshot,
+                harmonics: None,
+            },
         )
         .expect("the circular coast has a two-body arc");
         let j2_arc = predicted_force_model_long_arc(
@@ -611,9 +625,11 @@ mod tests {
             EARTH_RADIUS_M,
             NaifBodyId::EARTH,
             epoch,
-            ForceModelConfig::new(ForceModelTier::EarthJ2),
-            &snapshot,
-            None,
+            PredictionForceModel {
+                config: ForceModelConfig::new(ForceModelTier::EarthJ2),
+                snapshot: &snapshot,
+                harmonics: None,
+            },
         )
         .expect("the same coast has a J2 arc");
 
@@ -679,9 +695,11 @@ mod tests {
             EARTH_RADIUS_M,
             NaifBodyId::EARTH,
             TdbEpoch::j2000(),
-            ForceModelConfig::new(ForceModelTier::EarthJ2),
-            &snapshot,
-            None,
+            PredictionForceModel {
+                config: ForceModelConfig::new(ForceModelTier::EarthJ2),
+                snapshot: &snapshot,
+                harmonics: None,
+            },
         );
         assert!(
             prediction.is_none(),
@@ -704,9 +722,11 @@ mod tests {
                 EARTH_RADIUS_M,
                 NaifBodyId::EARTH,
                 TdbEpoch::j2000(),
-                ForceModelConfig::new(ForceModelTier::TwoBody),
-                &snapshot,
-                None,
+                PredictionForceModel {
+                    config: ForceModelConfig::new(ForceModelTier::TwoBody),
+                    snapshot: &snapshot,
+                    harmonics: None,
+                },
             )
             .is_none(),
             "the long-arc presentation must defer an impacting open conic to the clipping path"

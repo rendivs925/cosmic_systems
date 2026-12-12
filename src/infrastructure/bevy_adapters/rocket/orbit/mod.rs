@@ -80,7 +80,8 @@ use bevy::math::DVec3;
 use bevy::prelude::*;
 pub use prediction::{
     orbit_prediction_allowed, predicted_force_model_long_arc, predicted_orbit,
-    predicted_orbit_with_maneuver, OrbitPrediction, MIN_ORBIT_PREDICTION_ALTITUDE_M,
+    predicted_orbit_with_maneuver, OrbitPrediction, PredictionForceModel,
+    MIN_ORBIT_PREDICTION_ALTITUDE_M,
 };
 
 #[cfg(test)]
@@ -181,9 +182,11 @@ pub fn update_orbit_prediction_cache(
                     surface_radius_m,
                     central_body,
                     start_epoch,
-                    force_model.0,
-                    &ephemeris_snapshot,
-                    harmonics.as_ref().and_then(|harmonics| harmonics.model()),
+                    PredictionForceModel {
+                        config: force_model.0,
+                        snapshot: &ephemeris_snapshot,
+                        harmonics: harmonics.as_ref().and_then(|harmonics| harmonics.model()),
+                    },
                 )
             })
             .unwrap_or_else(|| {
@@ -398,9 +401,11 @@ mod tests {
             EARTH_RADIUS_M,
             NaifBodyId::EARTH,
             epoch,
-            ForceModelConfig::new(ForceModelTier::TwoBody),
-            &snapshot,
-            None,
+            PredictionForceModel {
+                config: ForceModelConfig::new(ForceModelTier::TwoBody),
+                snapshot: &snapshot,
+                harmonics: None,
+            },
         )
         .expect("valid orbital coast has a long-arc prediction");
         let second = predicted_force_model_long_arc(
@@ -410,9 +415,11 @@ mod tests {
             EARTH_RADIUS_M,
             NaifBodyId::EARTH,
             epoch,
-            ForceModelConfig::new(ForceModelTier::TwoBody),
-            &snapshot,
-            None,
+            PredictionForceModel {
+                config: ForceModelConfig::new(ForceModelTier::TwoBody),
+                snapshot: &snapshot,
+                harmonics: None,
+            },
         )
         .expect("identical request remains valid");
 
