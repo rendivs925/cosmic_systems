@@ -9,6 +9,7 @@ pub mod modes;
 pub mod offscreen_capture;
 pub mod part_catalog;
 pub mod plugins;
+pub mod profile_store;
 pub mod rocket_config;
 pub mod rocket_spawning;
 pub mod solar_system_startup;

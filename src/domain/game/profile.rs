@@ -150,6 +150,8 @@ impl fmt::Display for PlayerProfileError {
     }
 }
 
+impl std::error::Error for PlayerProfileError {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
