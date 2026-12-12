@@ -235,6 +235,13 @@
   `None` for invalid times. Physical execution through propulsion and the
   assistance controller remain.
 - [ ] 6.5 Gate time warp by command ownership, atmospheric/terrain risk, and active maneuver execution; explain enforced limits in the HUD.
+
+  Partial: `simulation_time` now carries `TimeWarpHazards` (piloting,
+  atmosphere, terrain proximity, maneuver execution) and
+  `gated_time_acceleration`, which caps every active hazard at real time and
+  reports the first constraint through `TimeWarpConstraint::key`. The input
+  binding and HUD explanation remain, and the maneuver flag needs 6.4's
+  execution state.
 - [ ] 6.6 Add f64 domain regressions for maneuver predictions, marker geometry, unsafe impact handling, and physical maneuver execution.
 
 ## 7. Persistence, Accessibility, And Release Quality

@@ -60,6 +60,19 @@ Static verification only for this slice: `cargo fmt --check` clean,
 `check --tests` clean, and `clippy --lib` unchanged at zero crate warnings.
 The three new unit tests compile but were **not executed**.
 
+## Time-warp safety gate (partial MVP 6.5)
+
+`simulation_time` now carries `TimeWarpHazards` (piloting, atmosphere, terrain
+proximity, maneuver execution) and `gated_time_acceleration`. Every active
+hazard caps the simulation at real time, the first constraint is available for
+the HUD through `TimeWarpConstraint::key`, and a non-finite request falls back
+to real time instead of entering the clock. The input binding and HUD
+explanation remain, and the maneuver flag needs 6.4's execution state.
+
+Static verification only for this slice: `cargo fmt --check` clean,
+`check --tests` clean, and `clippy --lib` unchanged at zero crate warnings.
+The three new unit tests compile but were **not executed**.
+
 ## Remaining
 
 - Task 6.3: map interactions to place, edit and delete a node.
