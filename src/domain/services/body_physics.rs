@@ -114,8 +114,9 @@ mod tests {
 
     #[test]
     fn de440_earth_gm_surface_values_use_the_flight_parameter() {
-        // BODY399_GM from the pinned gm_de440.tpc, converted to SI.
-        let earth_de440_mu_m3_s2 = 3.986_004_355_070_226_6e14;
+        // BODY399_GM (3.9860043550702266E+05 km^3/s^2) converted to SI and
+        // rounded to the nearest f64 literal.
+        let earth_de440_mu_m3_s2 = 3.986_004_355_070_227e14;
         let g = surface_gravity_from_mu_mps2(earth_de440_mu_m3_s2, EARTH_RADIUS_KM).unwrap();
         assert!((g - 9.820_250_3).abs() < 1.0e-6, "g = {g}");
         let v = escape_velocity_from_mu_mps(earth_de440_mu_m3_s2, EARTH_RADIUS_KM).unwrap();

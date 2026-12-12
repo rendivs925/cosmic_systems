@@ -222,6 +222,9 @@ crate warnings. Adding `-- -D warnings` makes Cargo re-run the host build script
 through the Termux clippy-driver, which then fails with
 `Unrecognized option: 'profile'`; that is a host tooling failure before any lint
 runs, so the warning count is read from the plain clippy invocation instead.
+`clippy --lib --tests` additionally reports five pre-existing test-target
+warnings (unnecessary `f64` casts and one `chunks_exact` suggestion) outside the
+changed modules; the library and all code added in this pass are clean.
 
 ## Remaining
 
