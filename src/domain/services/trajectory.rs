@@ -27,6 +27,10 @@ pub struct GravityBody {
     pub name: String,
     /// Body centre in the common inertial frame, meters.
     pub position_m: DVec3,
+    /// Body velocity in the common inertial frame, m/s. Zero for a frame in
+    /// which the body is at rest; supply it when the frame is heliocentric so
+    /// prograde/radial maneuver directions are body-relative.
+    pub velocity_mps: DVec3,
     /// Standard gravitational parameter μ, in m³/s².
     pub mu_m3_s2: f64,
     /// Index of this body's parent in the same slice, when the caller declares
@@ -43,6 +47,7 @@ impl GravityBody {
         Self {
             name: name.into(),
             position_m,
+            velocity_mps: DVec3::ZERO,
             mu_m3_s2: gravitational_parameter(mass_kg),
             parent: None,
             parent_orbit_radius_m: None,
@@ -59,10 +64,17 @@ impl GravityBody {
         Self {
             name: name.into(),
             position_m,
+            velocity_mps: DVec3::ZERO,
             mu_m3_s2,
             parent: None,
             parent_orbit_radius_m: None,
         }
+    }
+
+    /// Supply the body's velocity in the prediction frame.
+    pub fn with_velocity(mut self, velocity_mps: DVec3) -> Self {
+        self.velocity_mps = velocity_mps;
+        self
     }
 
     /// Declare this body as a satellite of `parent_index` with the given
@@ -129,6 +141,78 @@ pub struct ManeuverImpulse {
     pub delta_v_mps: DVec3,
 }
 
+/// Local orbital direction of a planned maneuver, in the central body's frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManeuverDirection {
+    Prograde,
+    Retrograde,
+    Normal,
+    AntiNormal,
+    RadialIn,
+    RadialOut,
+}
+
+/// One planned maneuver at a future point of a predicted trajectory.
+///
+/// `magnitude_mps` is the delta-v along `direction`. The direction is resolved
+/// against the body-relative state at the burn point, so the same node means
+/// the same physical burn for a different initial state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ManeuverNode {
+    pub execute_after_s: f64,
+    pub direction: ManeuverDirection,
+    pub magnitude_mps: f64,
+}
+
+impl ManeuverNode {
+    /// Resolve the node into an inertial delta-v at the burn state.
+    ///
+    /// The local frame is built from the vehicle's state relative to the
+    /// central body. A normal/anti-normal direction needs a defined orbit plane;
+    /// a radial state with no angular momentum returns `None` instead of
+    /// fabricating an axis.
+    pub fn resolve_delta_v_mps(
+        &self,
+        central_body_position_m: DVec3,
+        central_body_velocity_mps: DVec3,
+        position_m: DVec3,
+        velocity_mps: DVec3,
+    ) -> Option<DVec3> {
+        if !self.magnitude_mps.is_finite() || self.magnitude_mps < 0.0 {
+            return None;
+        }
+        let relative_position = position_m - central_body_position_m;
+        let relative_velocity = velocity_mps - central_body_velocity_mps;
+        let radius_m = relative_position.length();
+        let speed_mps = relative_velocity.length();
+        if !radius_m.is_finite() || radius_m <= 0.0 || !speed_mps.is_finite() || speed_mps <= 0.0 {
+            return None;
+        }
+
+        let prograde = relative_velocity / speed_mps;
+        let radial = relative_position / radius_m;
+        let unit = match self.direction {
+            ManeuverDirection::Prograde => prograde,
+            ManeuverDirection::Retrograde => -prograde,
+            ManeuverDirection::RadialOut => radial,
+            ManeuverDirection::RadialIn => -radial,
+            ManeuverDirection::Normal | ManeuverDirection::AntiNormal => {
+                let normal = relative_position.cross(relative_velocity);
+                if normal.length() <= radius_m * speed_mps * 1.0e-9 {
+                    return None;
+                }
+                let normal = normal.normalize();
+                if self.direction == ManeuverDirection::Normal {
+                    normal
+                } else {
+                    -normal
+                }
+            }
+        };
+        Some(unit * self.magnitude_mps)
+    }
+}
+
 /// Exact state at a planned impulse, retained for UI markers and burn previews.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ManeuverPrediction {
@@ -149,6 +233,9 @@ pub enum ManeuverPredictionError {
     InvalidStep,
     InvalidManeuver,
     ManeuverOutsideHorizon,
+    /// The selected direction has no defined local frame at the burn state
+    /// (for example a normal burn on a purely radial trajectory).
+    UnavailableDirection,
 }
 
 /// The result of a patched-conics prediction.
@@ -335,6 +422,103 @@ pub fn predict_patched_conics_with_impulse(
     step_s: f64,
     maneuver: ManeuverImpulse,
 ) -> Result<TrajectoryPrediction, ManeuverPredictionError> {
+    validate_patched_conics_inputs(bodies, position_m, velocity_mps, horizon_s, step_s)?;
+    if !maneuver.execute_after_s.is_finite()
+        || maneuver.execute_after_s <= 0.0
+        || !maneuver.delta_v_mps.is_finite()
+    {
+        return Err(ManeuverPredictionError::InvalidManeuver);
+    }
+    if maneuver.execute_after_s > horizon_s {
+        return Err(ManeuverPredictionError::ManeuverOutsideHorizon);
+    }
+    predict_patched_conics_with_burn(
+        bodies,
+        position_m,
+        velocity_mps,
+        horizon_s,
+        step_s,
+        PlannedBurn::Fixed(maneuver),
+    )
+}
+
+/// Propagate a patched-conics trajectory with one planned maneuver node.
+///
+/// The node's local direction is resolved from the body-relative state at the
+/// burn point, so prograde means along the current velocity even when the
+/// caller supplies a moving central body. Returns
+/// [`ManeuverPredictionError::UnavailableDirection`] when the selected direction
+/// has no defined frame at that state.
+pub fn predict_patched_conics_with_node(
+    bodies: &[GravityBody],
+    position_m: DVec3,
+    velocity_mps: DVec3,
+    horizon_s: f64,
+    step_s: f64,
+    node: ManeuverNode,
+) -> Result<TrajectoryPrediction, ManeuverPredictionError> {
+    validate_patched_conics_inputs(bodies, position_m, velocity_mps, horizon_s, step_s)?;
+    if !node.execute_after_s.is_finite()
+        || node.execute_after_s <= 0.0
+        || !node.magnitude_mps.is_finite()
+        || node.magnitude_mps < 0.0
+    {
+        return Err(ManeuverPredictionError::InvalidManeuver);
+    }
+    if node.execute_after_s > horizon_s {
+        return Err(ManeuverPredictionError::ManeuverOutsideHorizon);
+    }
+    predict_patched_conics_with_burn(
+        bodies,
+        position_m,
+        velocity_mps,
+        horizon_s,
+        step_s,
+        PlannedBurn::Node(node),
+    )
+}
+
+#[derive(Debug, Clone, Copy)]
+enum PlannedBurn {
+    Fixed(ManeuverImpulse),
+    Node(ManeuverNode),
+}
+
+impl PlannedBurn {
+    fn execute_after_s(self) -> f64 {
+        match self {
+            Self::Fixed(impulse) => impulse.execute_after_s,
+            Self::Node(node) => node.execute_after_s,
+        }
+    }
+
+    fn delta_v_mps(
+        self,
+        central_body: &GravityBody,
+        position_m: DVec3,
+        velocity_mps: DVec3,
+    ) -> Result<DVec3, ManeuverPredictionError> {
+        match self {
+            Self::Fixed(impulse) => Ok(impulse.delta_v_mps),
+            Self::Node(node) => node
+                .resolve_delta_v_mps(
+                    central_body.position_m,
+                    central_body.velocity_mps,
+                    position_m,
+                    velocity_mps,
+                )
+                .ok_or(ManeuverPredictionError::UnavailableDirection),
+        }
+    }
+}
+
+fn validate_patched_conics_inputs(
+    bodies: &[GravityBody],
+    position_m: DVec3,
+    velocity_mps: DVec3,
+    horizon_s: f64,
+    step_s: f64,
+) -> Result<(), ManeuverPredictionError> {
     if bodies.is_empty() {
         return Err(ManeuverPredictionError::EmptyBodies);
     }
@@ -347,16 +531,18 @@ pub fn predict_patched_conics_with_impulse(
     if !step_s.is_finite() || step_s <= 0.0 {
         return Err(ManeuverPredictionError::InvalidStep);
     }
-    if !maneuver.execute_after_s.is_finite()
-        || maneuver.execute_after_s <= 0.0
-        || !maneuver.delta_v_mps.is_finite()
-    {
-        return Err(ManeuverPredictionError::InvalidManeuver);
-    }
-    if maneuver.execute_after_s > horizon_s {
-        return Err(ManeuverPredictionError::ManeuverOutsideHorizon);
-    }
+    Ok(())
+}
 
+fn predict_patched_conics_with_burn(
+    bodies: &[GravityBody],
+    position_m: DVec3,
+    velocity_mps: DVec3,
+    horizon_s: f64,
+    step_s: f64,
+    burn: PlannedBurn,
+) -> Result<TrajectoryPrediction, ManeuverPredictionError> {
+    let execute_after_s = burn.execute_after_s();
     let mut time_s = 0.0;
     let mut position = position_m;
     let mut velocity = velocity_mps;
@@ -365,8 +551,8 @@ pub fn predict_patched_conics_with_impulse(
     let mut transitions = Vec::new();
 
     while time_s < horizon_s {
-        let next_boundary_s = if time_s < maneuver.execute_after_s {
-            maneuver.execute_after_s
+        let next_boundary_s = if time_s < execute_after_s {
+            execute_after_s
         } else {
             horizon_s
         };
@@ -386,12 +572,12 @@ pub fn predict_patched_conics_with_impulse(
             points.push(make_point(time_s, position, velocity, body_index, bodies));
         }
 
-        if (time_s - maneuver.execute_after_s).abs() <= f64::EPSILON {
+        if (time_s - execute_after_s).abs() <= f64::EPSILON {
             let pre_burn_point_index = points.len() - 1;
             let pre_burn_velocity_mps = velocity;
-            velocity += maneuver.delta_v_mps;
+            velocity += burn.delta_v_mps(&bodies[body_index], position, velocity)?;
             let prediction = ManeuverPrediction {
-                execute_after_s: maneuver.execute_after_s,
+                execute_after_s,
                 position_m: position,
                 pre_burn_velocity_mps,
                 post_burn_velocity_mps: velocity,
@@ -743,6 +929,158 @@ mod tests {
             ManeuverImpulse {
                 execute_after_s: 601.0,
                 delta_v_mps: DVec3::Y,
+            },
+        );
+        assert_eq!(
+            outside_horizon,
+            Err(ManeuverPredictionError::ManeuverOutsideHorizon)
+        );
+    }
+
+    #[test]
+    fn maneuver_directions_resolve_in_the_body_relative_frame() {
+        let position_m = DVec3::X * 7_000_000.0;
+        let velocity_mps = DVec3::Y * 7_500.0;
+        let node = |direction| ManeuverNode {
+            execute_after_s: 100.0,
+            direction,
+            magnitude_mps: 10.0,
+        };
+        let resolve = |direction| {
+            node(direction)
+                .resolve_delta_v_mps(DVec3::ZERO, DVec3::ZERO, position_m, velocity_mps)
+                .expect("the circular frame is defined")
+        };
+
+        let assert_close = |actual: DVec3, expected: DVec3| {
+            assert!(
+                (actual - expected).length() < 1.0e-12,
+                "{actual:?} != {expected:?}"
+            );
+        };
+        assert_close(resolve(ManeuverDirection::Prograde), DVec3::Y * 10.0);
+        assert_close(resolve(ManeuverDirection::Retrograde), -DVec3::Y * 10.0);
+        assert_close(resolve(ManeuverDirection::RadialOut), DVec3::X * 10.0);
+        assert_close(resolve(ManeuverDirection::RadialIn), -DVec3::X * 10.0);
+        // r × v = +Z for this prograde equatorial state.
+        assert_close(resolve(ManeuverDirection::Normal), DVec3::Z * 10.0);
+        assert_close(resolve(ManeuverDirection::AntiNormal), -DVec3::Z * 10.0);
+    }
+
+    #[test]
+    fn maneuver_directions_use_the_supplied_body_velocity() {
+        // The body moves at 30 km/s along +X; the vehicle's inertial velocity
+        // adds 1 km/s along +Y. Prograde must still be the body-relative +Y.
+        let body_velocity_mps = DVec3::X * 30_000.0;
+        let position_m = DVec3::X * 7_000_000.0;
+        let velocity_mps = body_velocity_mps + DVec3::Y * 1_000.0;
+        let node = ManeuverNode {
+            execute_after_s: 100.0,
+            direction: ManeuverDirection::Prograde,
+            magnitude_mps: 5.0,
+        };
+        assert_eq!(
+            node.resolve_delta_v_mps(DVec3::ZERO, body_velocity_mps, position_m, velocity_mps),
+            Some(DVec3::Y * 5.0)
+        );
+    }
+
+    #[test]
+    fn normal_direction_on_a_radial_state_is_unavailable() {
+        let node = ManeuverNode {
+            execute_after_s: 100.0,
+            direction: ManeuverDirection::Normal,
+            magnitude_mps: 10.0,
+        };
+        assert_eq!(
+            node.resolve_delta_v_mps(
+                DVec3::ZERO,
+                DVec3::ZERO,
+                DVec3::X * 7_000_000.0,
+                DVec3::X * 1_000.0,
+            ),
+            None,
+            "a radial state has no orbit plane to define a normal"
+        );
+    }
+
+    #[test]
+    fn node_prediction_applies_the_direction_at_the_burn_state() {
+        let radius_m = EARTH_RADIUS_M + 300_000.0;
+        let speed_mps = circular_orbit_speed_mps(EARTH_MASS_KG, radius_m);
+        let prediction = predict_patched_conics_with_node(
+            &[earth_at_origin()],
+            DVec3::new(radius_m, 0.0, 0.0),
+            DVec3::new(0.0, 0.0, speed_mps),
+            600.0,
+            30.0,
+            ManeuverNode {
+                execute_after_s: 100.0,
+                direction: ManeuverDirection::Prograde,
+                magnitude_mps: 10.0,
+            },
+        )
+        .expect("valid node prediction");
+
+        let maneuver = prediction.maneuver.expect("node metadata");
+        let pre = &prediction.points[maneuver.pre_burn_point_index];
+        let post = &prediction.points[maneuver.pre_burn_point_index + 1];
+        let expected_delta_v_mps = pre.velocity_mps.normalize() * 10.0;
+        assert!(
+            (post.velocity_mps - pre.velocity_mps - expected_delta_v_mps).length() < 1.0e-9,
+            "post-burn velocity must add the prograde node delta-v"
+        );
+        assert_eq!(maneuver.post_burn_velocity_mps, post.velocity_mps);
+    }
+
+    #[test]
+    fn node_prediction_rejects_invalid_or_unavailable_nodes() {
+        let radius_m = EARTH_RADIUS_M + 300_000.0;
+        let speed_mps = circular_orbit_speed_mps(EARTH_MASS_KG, radius_m);
+        let position_m = DVec3::new(radius_m, 0.0, 0.0);
+        let velocity_mps = DVec3::new(0.0, 0.0, speed_mps);
+
+        let invalid = predict_patched_conics_with_node(
+            &[earth_at_origin()],
+            position_m,
+            velocity_mps,
+            600.0,
+            30.0,
+            ManeuverNode {
+                execute_after_s: 0.0,
+                direction: ManeuverDirection::Prograde,
+                magnitude_mps: 10.0,
+            },
+        );
+        assert_eq!(invalid, Err(ManeuverPredictionError::InvalidManeuver));
+
+        let unavailable = predict_patched_conics_with_node(
+            &[earth_at_origin()],
+            DVec3::X * 7_000_000.0,
+            DVec3::X * 1_000.0,
+            600.0,
+            30.0,
+            ManeuverNode {
+                execute_after_s: 100.0,
+                direction: ManeuverDirection::Normal,
+                magnitude_mps: 10.0,
+            },
+        );
+        assert_eq!(
+            unavailable,
+            Err(ManeuverPredictionError::UnavailableDirection)
+        );
+
+        let outside_horizon = predict_patched_conics_with_node(
+            &[earth_at_origin()],
+            position_m,
+            velocity_mps,
+            600.0,
+            30.0,
+            ManeuverNode {
+                execute_after_s: 601.0,
+                direction: ManeuverDirection::Prograde,
+                magnitude_mps: 10.0,
             },
         );
         assert_eq!(
