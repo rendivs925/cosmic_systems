@@ -20,6 +20,7 @@ use crate::domain::math::DVec3;
 use crate::domain::services::gravity::{
     gravitational_acceleration_from_mu, gravitational_parameter,
 };
+use serde::{Deserialize, Serialize};
 
 /// A gravity source (planet / moon / star) in the shared prediction frame.
 #[derive(Debug, Clone)]
@@ -142,7 +143,7 @@ pub struct ManeuverImpulse {
 }
 
 /// Local orbital direction of a planned maneuver, in the central body's frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ManeuverDirection {
     Prograde,
     Retrograde,
@@ -157,11 +158,69 @@ pub enum ManeuverDirection {
 /// `magnitude_mps` is the delta-v along `direction`. The direction is resolved
 /// against the body-relative state at the burn point, so the same node means
 /// the same physical burn for a different initial state.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ManeuverNode {
     pub execute_after_s: f64,
     pub direction: ManeuverDirection,
     pub magnitude_mps: f64,
+}
+
+/// The MVP's single maneuver plan.
+///
+/// Validating here keeps persistence and the map UI from storing a node the
+/// predictor would reject. Multiple nodes are deliberately not modelled yet.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ManeuverPlan {
+    node: ManeuverNode,
+}
+
+/// A plan that could never be predicted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManeuverPlanError {
+    InvalidNode,
+}
+
+impl std::fmt::Display for ManeuverPlanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("maneuver plan has an invalid node")
+    }
+}
+
+impl ManeuverPlan {
+    /// Validate and store one node.
+    pub fn new(node: ManeuverNode) -> Result<Self, ManeuverPlanError> {
+        if !node.execute_after_s.is_finite()
+            || node.execute_after_s <= 0.0
+            || !node.magnitude_mps.is_finite()
+            || node.magnitude_mps < 0.0
+        {
+            return Err(ManeuverPlanError::InvalidNode);
+        }
+        Ok(Self { node })
+    }
+
+    pub const fn node(&self) -> ManeuverNode {
+        self.node
+    }
+
+    /// Predict the trajectory with this plan's burn.
+    pub fn predict(
+        &self,
+        bodies: &[GravityBody],
+        position_m: DVec3,
+        velocity_mps: DVec3,
+        horizon_s: f64,
+        step_s: f64,
+    ) -> Result<TrajectoryPrediction, ManeuverPredictionError> {
+        predict_patched_conics_with_node(
+            bodies,
+            position_m,
+            velocity_mps,
+            horizon_s,
+            step_s,
+            self.node,
+        )
+    }
 }
 
 impl ManeuverNode {
@@ -1196,5 +1255,67 @@ mod tests {
             ..node
         };
         assert_eq!(invalid_node.window(0.0, 10.0), None);
+    }
+
+    #[test]
+    fn maneuver_plan_rejects_invalid_nodes() {
+        for node in [
+            ManeuverNode {
+                execute_after_s: 0.0,
+                direction: ManeuverDirection::Prograde,
+                magnitude_mps: 10.0,
+            },
+            ManeuverNode {
+                execute_after_s: f64::NAN,
+                direction: ManeuverDirection::Prograde,
+                magnitude_mps: 10.0,
+            },
+            ManeuverNode {
+                execute_after_s: 100.0,
+                direction: ManeuverDirection::Prograde,
+                magnitude_mps: -1.0,
+            },
+        ] {
+            assert_eq!(ManeuverPlan::new(node), Err(ManeuverPlanError::InvalidNode));
+        }
+    }
+
+    #[test]
+    fn maneuver_plan_round_trips_through_ron() {
+        let plan = ManeuverPlan::new(ManeuverNode {
+            execute_after_s: 540.0,
+            direction: ManeuverDirection::Normal,
+            magnitude_mps: 12.5,
+        })
+        .expect("valid node");
+        let text = ron::to_string(&plan).expect("plan serializes");
+        let restored: ManeuverPlan = ron::from_str(&text).expect("plan deserializes");
+        assert_eq!(restored, plan);
+        assert_eq!(restored.node().direction, ManeuverDirection::Normal);
+    }
+
+    #[test]
+    fn maneuver_plan_predicts_with_its_own_node() {
+        let radius_m = EARTH_RADIUS_M + 300_000.0;
+        let speed_mps = circular_orbit_speed_mps(EARTH_MASS_KG, radius_m);
+        let plan = ManeuverPlan::new(ManeuverNode {
+            execute_after_s: 120.0,
+            direction: ManeuverDirection::Prograde,
+            magnitude_mps: 5.0,
+        })
+        .expect("valid node");
+        let prediction = plan
+            .predict(
+                &[earth_at_origin()],
+                DVec3::new(radius_m, 0.0, 0.0),
+                DVec3::new(0.0, 0.0, speed_mps),
+                600.0,
+                30.0,
+            )
+            .expect("plan predicts");
+        assert_eq!(
+            prediction.maneuver.expect("plan metadata").execute_after_s,
+            120.0
+        );
     }
 }
