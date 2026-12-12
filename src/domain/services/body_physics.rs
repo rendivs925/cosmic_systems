@@ -1,9 +1,9 @@
-//! Bulk physical properties derived from a body's mass, radius and orbit.
+//! Bulk physical properties derived from a body's GM, mass, radius and orbit.
 //!
-//! These are presentation-facing educational quantities: they are computed from
-//! the same authoritative constants the simulation integrates (mass, radius,
-//! orbital radius, orbital period), so the numbers shown in the info panel
-//! cannot drift away from what the simulation actually uses.
+//! These are presentation-facing educational quantities. Gravity and escape
+//! speed use the validated DE440 gravitational parameter when the caller has
+//! one, so the panel matches the quantity flight integrates; the catalog-mass
+//! variants remain as a fallback and for density.
 //!
 //! All functions are pure and unit-tested without Bevy.
 //!
@@ -14,23 +14,46 @@
 /// single gravity authority rather than duplicated here.
 pub use crate::domain::services::gravity::GRAVITATIONAL_CONSTANT;
 
-/// Mean surface gravity, m/s^2, from `g = GM/r^2` using the catalog mass.
+use crate::domain::services::gravity::gravitational_parameter;
+
+/// Mean surface gravity, m/s^2, from a validated standard gravitational
+/// parameter and the catalog radius: `g = GM/r^2`.
 ///
-/// This is a display approximation: flight gravity uses the DE440 gravitational
-/// parameter, which differs from `G × catalog_mass` by about 3.4e-5 relative
-/// for Earth. Returns `None` for a non-positive radius.
-pub fn surface_gravity_mps2(mass_kg: f64, radius_km: f32) -> Option<f64> {
+/// This is the same quantity flight dynamics integrates; pass the body's
+/// DE440 value when the ephemeris snapshot carries one. Returns `None` for a
+/// non-positive or non-finite radius or parameter.
+pub fn surface_gravity_from_mu_mps2(mu_m3_s2: f64, radius_km: f32) -> Option<f64> {
     let radius_m = f64::from(radius_km) * 1_000.0;
-    if radius_m <= 0.0 || mass_kg <= 0.0 {
+    if radius_m <= 0.0 || !mu_m3_s2.is_finite() || mu_m3_s2 <= 0.0 {
         return None;
     }
-    Some(GRAVITATIONAL_CONSTANT * mass_kg / (radius_m * radius_m))
+    Some(mu_m3_s2 / (radius_m * radius_m))
+}
+
+/// Escape velocity from the surface, m/s, from `v = sqrt(2 GM/r)`.
+pub fn escape_velocity_from_mu_mps(mu_m3_s2: f64, radius_km: f32) -> Option<f64> {
+    surface_gravity_from_mu_mps2(mu_m3_s2, radius_km)
+        .map(|g| (2.0 * g * f64::from(radius_km) * 1_000.0).sqrt())
+}
+
+/// Mean surface gravity, m/s^2, from `g = GM/r^2` using the catalog mass.
+///
+/// This is a display fallback for callers without a validated DE440 parameter.
+/// It differs from flight gravity by about 3.4e-5 relative for Earth because
+/// `G × catalog_mass` is not the DE440 GM.
+pub fn surface_gravity_mps2(mass_kg: f64, radius_km: f32) -> Option<f64> {
+    if mass_kg <= 0.0 {
+        return None;
+    }
+    surface_gravity_from_mu_mps2(gravitational_parameter(mass_kg), radius_km)
 }
 
 /// Escape velocity from the surface, m/s, from `v = sqrt(2GM/r)`.
 pub fn escape_velocity_mps(mass_kg: f64, radius_km: f32) -> Option<f64> {
-    surface_gravity_mps2(mass_kg, radius_km)
-        .map(|g| (2.0 * g * f64::from(radius_km) * 1_000.0).sqrt())
+    if mass_kg <= 0.0 {
+        return None;
+    }
+    escape_velocity_from_mu_mps(gravitational_parameter(mass_kg), radius_km)
 }
 
 /// Mean density, kg/m^3, from `rho = M / (4/3 pi r^3)`.
@@ -87,6 +110,18 @@ mod tests {
     fn earth_orbital_speed_is_29_8_km_s() {
         let v = mean_orbital_speed_mps(1.0, 365.256).unwrap();
         assert!((v - 29_800.0).abs() < 300.0, "v = {v}");
+    }
+
+    #[test]
+    fn de440_earth_gm_surface_values_use_the_flight_parameter() {
+        // BODY399_GM from the pinned gm_de440.tpc, converted to SI.
+        let earth_de440_mu_m3_s2 = 3.986_004_355_070_226_6e14;
+        let g = surface_gravity_from_mu_mps2(earth_de440_mu_m3_s2, EARTH_RADIUS_KM).unwrap();
+        assert!((g - 9.820_250_3).abs() < 1.0e-6, "g = {g}");
+        let v = escape_velocity_from_mu_mps(earth_de440_mu_m3_s2, EARTH_RADIUS_KM).unwrap();
+        assert!((v - 11_186.135_6).abs() < 1.0e-3, "v = {v}");
+        assert!(surface_gravity_from_mu_mps2(f64::NAN, EARTH_RADIUS_KM).is_none());
+        assert!(escape_velocity_from_mu_mps(0.0, EARTH_RADIUS_KM).is_none());
     }
 
     #[test]

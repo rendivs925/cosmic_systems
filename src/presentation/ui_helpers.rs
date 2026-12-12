@@ -134,7 +134,7 @@ pub fn get_celestial_type(name: &str) -> &'static str {
     }
 }
 
-pub fn build_info_body(planet: &Planet) -> String {
+pub fn build_info_body(planet: &Planet, gravitational_parameter_m3_s2: Option<f64>) -> String {
     let mut lines = Vec::new();
     let name = planet.name.as_str();
 
@@ -367,12 +367,11 @@ pub fn build_info_body(planet: &Planet) -> String {
         }
     }
 
-    // Derived block. Mass, radius and orbit come from `PlanetConfig`; the
-    // displayed gravity and escape speed are catalog-mass approximations.
-    // Flight integrates the DE440 gravitational parameters, which differ from
-    // `G × catalog_mass` by about 3e-5 relative for Earth, far below the
-    // two-decimal display precision.
-    append_derived_physics(&mut lines, planet);
+    // Derived block. Mass, radius and orbit come from `PlanetConfig`; gravity
+    // and escape speed use the body's validated DE440 parameter when the
+    // caller supplies it, so the panel and the integrated flight cannot
+    // disagree by the `G × catalog_mass` offset.
+    append_derived_physics(&mut lines, planet, gravitational_parameter_m3_s2);
 
     lines.join(
         "
@@ -381,20 +380,35 @@ pub fn build_info_body(planet: &Planet) -> String {
 }
 
 /// Append gravity, escape velocity, density and mean orbital speed.
-fn append_derived_physics(lines: &mut Vec<String>, planet: &Planet) {
+fn append_derived_physics(
+    lines: &mut Vec<String>,
+    planet: &Planet,
+    gravitational_parameter_m3_s2: Option<f64>,
+) {
     use crate::domain::services::body_physics::{
-        escape_velocity_mps, mean_density_kgm3, mean_orbital_speed_mps, surface_gravity_mps2,
+        escape_velocity_from_mu_mps, escape_velocity_mps, mean_density_kgm3,
+        mean_orbital_speed_mps, surface_gravity_from_mu_mps2, surface_gravity_mps2,
     };
 
     let mut derived = Vec::new();
 
-    if let Some(g) = surface_gravity_mps2(planet.mass_kg, planet.radius_km) {
+    let (gravity, escape_velocity) = match gravitational_parameter_m3_s2 {
+        Some(mu_m3_s2) => (
+            surface_gravity_from_mu_mps2(mu_m3_s2, planet.radius_km),
+            escape_velocity_from_mu_mps(mu_m3_s2, planet.radius_km),
+        ),
+        None => (
+            surface_gravity_mps2(planet.mass_kg, planet.radius_km),
+            escape_velocity_mps(planet.mass_kg, planet.radius_km),
+        ),
+    };
+    if let Some(g) = gravity {
         derived.push(format!(
             "Surface gravity: {g:.2} m/s^2 ({:.2} g)",
             g / 9.806_65
         ));
     }
-    if let Some(v) = escape_velocity_mps(planet.mass_kg, planet.radius_km) {
+    if let Some(v) = escape_velocity {
         derived.push(format!("Escape velocity: {:.1} km/s", v / 1_000.0));
     }
     if let Some(rho) = mean_density_kgm3(planet.mass_kg, planet.radius_km) {
@@ -409,11 +423,17 @@ fn append_derived_physics(lines: &mut Vec<String>, planet: &Planet) {
         return;
     }
 
-    section_header(lines, "Derived from catalog mass, radius and orbit");
+    if gravitational_parameter_m3_s2.is_some() {
+        section_header(lines, "Derived from DE440 GM, catalog radius and orbit");
+    } else {
+        section_header(lines, "Derived from catalog mass, radius and orbit");
+    }
     for line in derived {
         lines.push(line);
     }
-    lines.push("Flight gravity uses DE440 parameters where available.".to_string());
+    if gravitational_parameter_m3_s2.is_none() {
+        lines.push("Flight gravity uses DE440 parameters where available.".to_string());
+    }
 }
 
 pub fn section_header(lines: &mut Vec<String>, title: &str) {

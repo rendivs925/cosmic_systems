@@ -9,6 +9,7 @@ use crate::android::diagnostics;
 use crate::domain::value_objects::solar_system_params::SolarSystemParameters;
 use crate::infrastructure::bevy_adapters::craft::components::CraftTravelTarget;
 use crate::infrastructure::bevy_adapters::entity_components::{PlanetComponent, Selectable};
+use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 use crate::infrastructure::bevy_adapters::performance_components::PerformanceStats;
 use crate::infrastructure::bevy_adapters::ui_components::{
     NotificationQueue, NotificationType, SelectedPlanet, TapSelectionRequest, UiPointerState,
@@ -409,6 +410,7 @@ pub(crate) fn dismiss_panels_on_scene_tap(
 pub(crate) fn update_info_card(
     selected_planet: Res<SelectedPlanet>,
     planet_query: Query<&PlanetComponent>,
+    ephemeris_snapshot: Option<Res<EphemerisSnapshot>>,
     menu_state: Res<UiMenuState>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut root_query: Query<(Entity, &mut Node), With<InfoCardRoot>>,
@@ -501,7 +503,13 @@ pub(crate) fn update_info_card(
     }
 
     if let Ok(mut body) = text_queries.p2().single_mut() {
-        *body = Text::new(build_info_body(&planet.domain_planet));
+        let gravitational_parameter_m3_s2 = ephemeris_snapshot.as_ref().and_then(|snapshot| {
+            snapshot.gravitational_parameter_for_catalog_body(&planet.domain_planet.name)
+        });
+        *body = Text::new(build_info_body(
+            &planet.domain_planet,
+            gravitational_parameter_m3_s2,
+        ));
     }
 }
 
