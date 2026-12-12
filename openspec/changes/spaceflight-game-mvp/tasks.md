@@ -228,6 +228,11 @@
   prediction. Five tests cover the six directions, a moving body, the
   radial-state rejection, the post-burn velocity, and invalid/horizon inputs.
 - [ ] 6.3 Add map interactions to place, edit, delete, and inspect one prograde, retrograde, normal, anti-normal, radial-in, or radial-out maneuver.
+
+  Partial: `trajectory::ManeuverPlan` stores the MVP's single node, rejects an
+  invalid node at construction, serializes through RON for the profile, and
+  predicts through `predict_patched_conics_with_node`. The map interactions and
+  marker inspection remain.
 - [ ] 6.4 Add burn-window cueing and maneuver assistance that produces physical commands through the command-arbitration pipeline.
 
   Partial: `ManeuverNode::window(now_s, lead_s)` classifies the current time as

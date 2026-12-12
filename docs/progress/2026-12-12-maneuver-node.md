@@ -73,6 +73,19 @@ Static verification only for this slice: `cargo fmt --check` clean,
 `check --tests` clean, and `clippy --lib` unchanged at zero crate warnings.
 The three new unit tests compile but were **not executed**.
 
+## Maneuver plan value object (partial MVP 6.3)
+
+`trajectory::ManeuverPlan` stores the MVP's single node. Construction rejects a
+non-positive or non-finite execution time and a non-finite or negative
+magnitude, `node()` exposes it, `predict()` delegates to the patched-conic node
+prediction, and the type (with `ManeuverNode` and `ManeuverDirection`) derives
+serde for the profile. Map placement, editing, deletion and marker inspection
+remain.
+
+Static verification only for this slice: `cargo fmt --check` clean,
+`check --tests` clean, and `clippy --lib` unchanged at zero crate warnings.
+The three new unit tests compile but were **not executed**.
+
 ## Remaining
 
 - Task 6.3: map interactions to place, edit and delete a node.
