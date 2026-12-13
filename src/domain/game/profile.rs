@@ -26,6 +26,10 @@ pub struct GameSettings {
     pub master_volume: f32,
     pub ui_scale: f32,
     pub motion_reduction: bool,
+    /// Multiplier on the base attitude and throttle command rates.
+    pub control_sensitivity: f32,
+    /// Pause the simulation when the window loses focus.
+    pub pause_on_focus_loss: bool,
 }
 
 impl Default for GameSettings {
@@ -34,6 +38,8 @@ impl Default for GameSettings {
             master_volume: 0.8,
             ui_scale: 1.0,
             motion_reduction: false,
+            control_sensitivity: 1.0,
+            pause_on_focus_loss: true,
         }
     }
 }
@@ -47,6 +53,13 @@ impl GameSettings {
         }
         if !self.ui_scale.is_finite() || !(0.5..=2.0).contains(&self.ui_scale) {
             return Err(PlayerProfileError::InvalidSettings { field: "ui_scale" });
+        }
+        if !self.control_sensitivity.is_finite()
+            || !(0.25..=2.0).contains(&self.control_sensitivity)
+        {
+            return Err(PlayerProfileError::InvalidSettings {
+                field: "control_sensitivity",
+            });
         }
         Ok(())
     }
@@ -225,6 +238,45 @@ mod tests {
             settings.motion_reduction,
             GameSettings::default().motion_reduction
         );
+        assert_eq!(
+            settings.control_sensitivity,
+            GameSettings::default().control_sensitivity
+        );
+        assert_eq!(
+            settings.pause_on_focus_loss,
+            GameSettings::default().pause_on_focus_loss
+        );
+    }
+
+    #[test]
+    fn settings_validate_control_sensitivity_bounds() {
+        let mut settings = GameSettings::default();
+        assert_eq!(settings.validate(), Ok(()));
+        settings.control_sensitivity = 0.25;
+        assert_eq!(settings.validate(), Ok(()));
+        settings.control_sensitivity = 2.0;
+        assert_eq!(settings.validate(), Ok(()));
+        settings.control_sensitivity = 0.24;
+        assert!(matches!(
+            settings.validate(),
+            Err(PlayerProfileError::InvalidSettings {
+                field: "control_sensitivity"
+            })
+        ));
+        settings.control_sensitivity = f32::NAN;
+        assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn settings_round_trip_preserves_the_new_fields() {
+        let settings = GameSettings {
+            control_sensitivity: 1.5,
+            pause_on_focus_loss: false,
+            ..GameSettings::default()
+        };
+        let text = ron::to_string(&settings).expect("settings serialize");
+        let restored: GameSettings = ron::from_str(&text).expect("settings deserialize");
+        assert_eq!(restored, settings);
     }
 
     #[test]
