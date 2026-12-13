@@ -17,7 +17,11 @@ pub const PROFILE_SCHEMA_VERSION: u32 = 1;
 pub const MAX_SAVED_DRAFTS: usize = 32;
 
 /// Player-adjustable settings persisted with the profile.
+///
+/// Missing fields decode from [`Self::default`], so a profile written by an
+/// older build remains readable when a new setting is added.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GameSettings {
     pub master_volume: f32,
     pub ui_scale: f32,
@@ -49,7 +53,12 @@ impl GameSettings {
 }
 
 /// Persisted player progress and creations.
+///
+/// Missing fields decode from [`Self::default`] for the same forward-compatible
+/// reason as [`GameSettings`]; the explicit `version` check still rejects a
+/// genuinely incompatible schema.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PlayerProfile {
     pub version: u32,
     pub settings: GameSettings,
@@ -205,5 +214,23 @@ mod tests {
             score: 100,
         });
         assert!(profile.has_completed(&mission));
+    }
+
+    #[test]
+    fn missing_settings_fields_decode_from_defaults() {
+        let settings: GameSettings = ron::from_str("(master_volume: 0.5)").unwrap();
+        assert_eq!(settings.master_volume, 0.5);
+        assert_eq!(settings.ui_scale, GameSettings::default().ui_scale);
+        assert_eq!(
+            settings.motion_reduction,
+            GameSettings::default().motion_reduction
+        );
+    }
+
+    #[test]
+    fn a_profile_missing_optional_sections_decodes_to_defaults() {
+        let profile: PlayerProfile = ron::from_str("(version: 1)").unwrap();
+        assert_eq!(profile, PlayerProfile::default());
+        assert_eq!(profile.validate(), Ok(()));
     }
 }
