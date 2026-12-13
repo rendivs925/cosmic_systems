@@ -484,6 +484,9 @@ mod ground_contact_tests {
     use crate::infrastructure::bevy_adapters::rocket::lifecycle::{
         apply_relaunch_requests, RelaunchCommandQueue,
     };
+    use crate::infrastructure::bevy_adapters::rocket::payload::{
+        AttachedPayload, DeployedPayload, PayloadDeployed,
+    };
     use crate::infrastructure::bevy_adapters::rocket::telemetry::FlightRecorder;
     use bevy::math::DQuat;
     use bevy::time::TimeUpdateStrategy;
@@ -1151,6 +1154,65 @@ mod ground_contact_tests {
                 .abs()
                 < 1e-6,
             "dynamics mass must match the refueled vehicle inventory"
+        );
+    }
+
+    #[test]
+    fn relaunch_reattaches_a_deployed_payload_and_restores_stage_mass() {
+        let mut app = pad_app(0.0, 20.0);
+        app.init_resource::<RelaunchCommandQueue>();
+        app.add_systems(FixedUpdate, apply_relaunch_requests);
+
+        let rocket_entity = {
+            let world = app.world_mut();
+            world
+                .query_filtered::<Entity, With<RocketPhysicsState>>()
+                .single(world)
+                .unwrap()
+        };
+        let original_dry_mass_kg = app
+            .world()
+            .get::<RocketPropulsion>(rocket_entity)
+            .unwrap()
+            .vehicle
+            .stages[0]
+            .dry_mass_kg;
+        let payload_entity = app.world_mut().spawn(DeployedPayload).id();
+        {
+            let world = app.world_mut();
+            let mut propulsion = world.get_mut::<RocketPropulsion>(rocket_entity).unwrap();
+            propulsion.vehicle.stages[0].dry_mass_kg -= 400.0;
+            propulsion.active_stage = 0;
+            world.entity_mut(rocket_entity).insert(PayloadDeployed {
+                mass_kg: 400.0,
+                stage_index: 0,
+            });
+        }
+
+        app.world_mut()
+            .resource_mut::<RelaunchCommandQueue>()
+            .0
+            .push(rocket_entity);
+        app.update();
+        app.update();
+        app.world_mut().flush();
+
+        let world = app.world();
+        let propulsion = world.get::<RocketPropulsion>(rocket_entity).unwrap();
+        assert!(
+            (propulsion.vehicle.stages[0].dry_mass_kg - original_dry_mass_kg).abs() < 1.0e-3,
+            "relaunch must restore the payload mass to the stage"
+        );
+        assert!(
+            world
+                .get::<AttachedPayload>(rocket_entity)
+                .is_some_and(|payload| (payload.mass_kg - 400.0).abs() < 1.0e-9),
+            "the payload must be attached again"
+        );
+        assert!(world.get::<PayloadDeployed>(rocket_entity).is_none());
+        assert!(
+            world.get_entity(payload_entity).is_err(),
+            "the released payload entity must be despawned"
         );
     }
 

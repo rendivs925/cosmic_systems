@@ -61,9 +61,10 @@ domain `DeployPayload` objective.
 Static verification only for this slice: `cargo fmt --check` clean,
 `check --tests` clean, and `clippy --lib` unchanged at zero crate warnings. No
 scenario has been flown, so the spawn, mass change, relaunch restore and action
-plumbing are **unverified**. Two app-level tests now pin the release
-(mass drop, independent entity, inherited velocity) and the input queue
-(one request, already-deployed skipped); they compile but were not executed.
+plumbing are **unverified**. Three app-level tests now pin the release (mass drop,
+independent entity, inherited velocity), the input queue (one request,
+already-deployed skipped) and the relaunch restore (stage mass, reattachment,
+payload despawn); they compile but were not executed.
 
 ## Burn-window cue (partial MVP 6.4)
 
