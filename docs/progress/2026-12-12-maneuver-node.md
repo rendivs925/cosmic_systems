@@ -96,11 +96,14 @@ the main file is missing or cannot be decoded and reports
 `recovered_from_backup`; a completely absent profile yields the domain default.
 A read never deletes or rewrites the corrupt file. Migration is a rejection
 today because only one schema version exists; the per-platform directory and
-runtime load/save wiring remain.
+runtime load/save wiring remain. `GameSettings` and `PlayerProfile` also use
+`#[serde(default)]`, so a save from the same schema version still loads after a
+new field is added; the explicit version check still rejects another schema.
 
 Static verification only for this slice: `cargo fmt --check` clean,
 `check --tests` clean, and `clippy --lib` unchanged at zero crate warnings. The
-five new tests compile but were **not executed**, so the file behavior is
+five profile-store tests and the two forward-compatible profile tests compile
+but were **not executed**, so the file behavior and decode fallback are
 unverified.
 
 ## Remaining

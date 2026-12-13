@@ -262,8 +262,10 @@
 - [ ] 7.2 Add profile migration/default initialization and corrupt-save recovery tests.
 
   Partial: missing-profile default initialization and corrupt-main/backup
-  recovery are implemented and have tests. Migration is a rejection today
-  because only one schema version exists; a real migration path still needs a
+  recovery are implemented and have tests. `GameSettings` and `PlayerProfile`
+  decode missing fields from their defaults, so adding a setting later does not
+  break saves written within the same schema version. Migration is a rejection
+  today because only one version exists; a real migration path still needs a
   second version.
 - [ ] 7.3 Add control sensitivity, rebinding, pause, UI-scale, and motion-reduction settings; persist and validate them.
 - [ ] 7.4 Add the MVP's minimal visual/audio feedback assets for engines, staging, warnings, deployment, impact, and mission results without affecting simulation authority.
