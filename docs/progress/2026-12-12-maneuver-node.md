@@ -40,8 +40,7 @@ post-burn velocity, and invalid/out-of-horizon nodes.
 payload released from the parent: the body-frame offset is rotated into the
 world, the parent's angular velocity adds the tangential speed, and the
 separation velocity is applied in the parent body frame. It returns `None` for
-non-finite input or a non-positive payload mass. This is the pure handoff only;
-the component, deploy action, and entity spawn are still open.
+non-finite input or a non-positive payload mass.
 
 Compiled drafts now report the deployable payload mass separately:
 `VehicleDef::payload_mass_kg` sums the Payload-category part mass and validation
@@ -49,9 +48,20 @@ requires it within the total dry mass. It stays inside the stage dry mass until
 deployment, and the fixed vehicle RONs default it to zero, so no existing flight
 changes.
 
+The adapter wiring is now present: `AttachedPayload` carries the mass on the
+vehicle, the new `DeployPayload` action (`P` by default) queues a request, and
+the fixed-step system spawns an independent payload entity with the same
+gravity/integration components as debris, subtracts the mass from the active
+stage dry mass, marks the parent `PayloadDeployed`, records the mission
+objective, and a relaunch restores the mass and despawns released payloads. The
+released payload has no drag, contact or despawn system, so it coasts forever;
+that is the documented MVP limit. Accepted-orbit evaluation is the existing
+domain `DeployPayload` objective.
+
 Static verification only for this slice: `cargo fmt --check` clean,
-`check --tests` clean, and `clippy --lib` unchanged at zero crate warnings. The
-payload handoff and compile tests compile but were **not executed**.
+`check --tests` clean, and `clippy --lib` unchanged at zero crate warnings. No
+scenario has been flown, so the spawn, mass change, relaunch restore and action
+plumbing are **unverified**.
 
 ## Burn-window cue (partial MVP 6.4)
 
