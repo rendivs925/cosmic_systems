@@ -268,6 +268,11 @@
   today because only one version exists; a real migration path still needs a
   second version.
 - [ ] 7.3 Add control sensitivity, rebinding, pause, UI-scale, and motion-reduction settings; persist and validate them.
+
+  Partial: `GameSettings` now carries `control_sensitivity` (validated
+  `0.25..=2.0`) and `pause_on_focus_loss` with defaults, serde-default decoding,
+  and validation. Rebinding persistence, the settings UI, and consuming the
+  values in input and window handling remain.
 - [ ] 7.4 Add the MVP's minimal visual/audio feedback assets for engines, staging, warnings, deployment, impact, and mission results without affecting simulation authority.
 - [ ] 7.5 Add user-facing onboarding that teaches assembly, direct/assisted flight, staging, map use, recovery, and restart behavior across the four missions.
 - [ ] 7.6 Run `cargo fmt --check`, `cargo check`, `cargo clippy`, `cargo test`, release build, and automated rocket/default/craft-mode smoke runs; document known MVP physics and gameplay limitations.

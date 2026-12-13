@@ -106,6 +106,17 @@ five profile-store tests and the two forward-compatible profile tests compile
 but were **not executed**, so the file behavior and decode fallback are
 unverified.
 
+## Settings fields (partial MVP 7.3)
+
+`GameSettings` now carries `control_sensitivity` (validated `0.25..=2.0`) and
+`pause_on_focus_loss`, both with defaults and serde-default decoding so an older
+save still loads. Rebinding persistence, the settings UI, and consuming the
+values in input and window handling remain.
+
+Static verification only for this slice: `cargo fmt --check` clean,
+`check --tests` clean, and `clippy --lib` unchanged at zero crate warnings. The
+new settings tests compile but were **not executed**.
+
 ## Remaining
 
 - Task 6.3: map interactions to place, edit and delete a node.

@@ -134,7 +134,8 @@ burn-window cue (partial MVP 6.4), and `simulation_time` gained the pure
 hazard-capped time-warp gate (partial MVP 6.5). The maneuver state is now a
 validated, serializable `ManeuverPlan` (partial MVP 6.3), and the profile has
 RON persistence with an atomic write, `.bak` backup and corrupt-save recovery
-(partial MVP 7.1/7.2). See
+(partial MVP 7.1/7.2). The settings object gained control sensitivity and
+pause-on-focus-loss fields with validation (partial MVP 7.3). See
 [`2026-12-12-maneuver-node.md`](2026-12-12-maneuver-node.md).
 
 **2026-12-08 terrain preprocessing:** erosion/hydrology tiles for all eight
