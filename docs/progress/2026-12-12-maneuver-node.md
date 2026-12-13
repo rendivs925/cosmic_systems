@@ -41,12 +41,17 @@ payload released from the parent: the body-frame offset is rotated into the
 world, the parent's angular velocity adds the tangential speed, and the
 separation velocity is applied in the parent body frame. It returns `None` for
 non-finite input or a non-positive payload mass. This is the pure handoff only;
-the component, deploy action, and entity spawn are still open because the fixed
-vehicle files carry a fairing mass rather than an assembled payload mass.
+the component, deploy action, and entity spawn are still open.
+
+Compiled drafts now report the deployable payload mass separately:
+`VehicleDef::payload_mass_kg` sums the Payload-category part mass and validation
+requires it within the total dry mass. It stays inside the stage dry mass until
+deployment, and the fixed vehicle RONs default it to zero, so no existing flight
+changes.
 
 Static verification only for this slice: `cargo fmt --check` clean,
-`check --tests` clean, and `clippy --lib` unchanged at zero crate warnings.
-The two new unit tests compile but were **not executed**.
+`check --tests` clean, and `clippy --lib` unchanged at zero crate warnings. The
+payload handoff and compile tests compile but were **not executed**.
 
 ## Burn-window cue (partial MVP 6.4)
 
