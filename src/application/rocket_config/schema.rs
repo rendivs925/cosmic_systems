@@ -22,6 +22,11 @@ pub struct VehicleDef {
     pub provenance: VehicleProvenance,
     pub diameter_m: f32,
     pub height_m: f32,
+    /// Mass of the deployable payload carried by the vehicle, kg. It is already
+    /// included in the stage dry masses until deployment; zero means the
+    /// vehicle carries no deployable payload.
+    #[serde(default)]
+    pub payload_mass_kg: f32,
     #[serde(default)]
     pub stages: Vec<StageDef>,
     /// Optional identical boosters that burn concurrently with the core stage.

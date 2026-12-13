@@ -43,6 +43,15 @@ pub fn compile_draft(
         .map(|stage| stage.diameter_m)
         .fold(0.0_f32, f32::max);
     let height_m = stages.iter().map(|stage| stage.height_m).sum();
+    // Payload parts are already inside their stage dry mass; the separate value
+    // only tells the deployment adapter how much mass leaves the vehicle.
+    let payload_mass_kg: f32 = groups
+        .iter()
+        .flatten()
+        .filter_map(|id| catalog.get(id))
+        .filter(|def| def.category == PartCategory::Payload)
+        .map(|def| def.dry_mass_kg as f32)
+        .sum();
 
     let vehicle = VehicleDef {
         name: draft.name.trim().to_string(),
@@ -54,6 +63,7 @@ pub fn compile_draft(
         },
         diameter_m,
         height_m,
+        payload_mass_kg,
         stages,
         parallel_boosters: None,
     };
@@ -255,6 +265,27 @@ mod tests {
         assert!((stage.height_m - 10.3).abs() < 1e-3);
         assert!((vehicle.height_m - 10.3).abs() < 1e-3);
         assert_eq!(stage.engines.values.len(), 1);
+        assert_eq!(vehicle.payload_mass_kg, 0.0);
+    }
+
+    #[test]
+    fn payload_mass_is_reported_separately_from_stage_dry_mass() {
+        let catalog = catalog();
+        let draft = VehicleDraft::new(
+            "Satellite",
+            vec![
+                id("engine_kestrel"),
+                id("tank_small"),
+                id("capsule_1"),
+                id("payload_sat"),
+            ],
+        );
+        let vehicle = compile_draft(&draft, &catalog, &unlocked(&catalog)).unwrap();
+        assert!((vehicle.payload_mass_kg - 400.0).abs() < 1e-3);
+        assert!(
+            vehicle.stages[0].dry_mass_kg > vehicle.payload_mass_kg,
+            "the payload stays part of the stage dry mass until deployment"
+        );
     }
 
     #[test]

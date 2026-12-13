@@ -89,6 +89,15 @@ impl VehicleDef {
         if self.stages.is_empty() {
             return Err(self.invalid("needs at least one stage"));
         }
+        let total_dry_mass_kg: f32 = self.stages.iter().map(|stage| stage.dry_mass_kg).sum();
+        if !self.payload_mass_kg.is_finite()
+            || self.payload_mass_kg < 0.0
+            || self.payload_mass_kg > total_dry_mass_kg
+        {
+            return Err(self.invalid(
+                "payload_mass_kg must be finite, non-negative and within the total dry mass",
+            ));
+        }
         let fairing_count = self
             .stages
             .iter()
