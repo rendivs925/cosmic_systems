@@ -156,6 +156,10 @@ use crate::infrastructure::bevy_adapters::rocket::mission::{
     init_mission_runtime, update_mission_system, RocketMissionRuntime,
 };
 use crate::infrastructure::bevy_adapters::rocket::orbit::RocketOrbitPlugin;
+use crate::infrastructure::bevy_adapters::rocket::payload::{
+    apply_payload_deployments, handle_payload_deployment_input, PayloadDeployedEvent,
+    PayloadDeploymentQueue,
+};
 use crate::infrastructure::bevy_adapters::rocket::planet::{
     isolate_rocket_presentation, setup_rocket_planets, update_cloud_quality, update_rocket_clouds,
     update_rocket_planets, update_rocket_sun_disc, CloudLayerOrdering, CloudQuality,
@@ -547,7 +551,9 @@ impl Plugin for RocketFixedSimulationPlugin {
         app.add_message::<CrashEvent>();
         app.add_message::<MissionPhaseChangedEvent>();
         app.add_message::<MissionOutcomeEvent>();
+        app.add_message::<PayloadDeployedEvent>();
         app.init_resource::<RocketMissionRuntime>();
+        app.init_resource::<PayloadDeploymentQueue>();
         app.add_systems(Startup, init_mission_runtime);
         app.configure_sets(
             FixedUpdate,
@@ -624,6 +630,15 @@ impl Plugin for RocketFixedSimulationPlugin {
                 deploy_landing_legs.in_set(RocketSet::EntryPhysics),
             )
                 .chain(),
+        );
+        // Payload release mutates mass and spawns the independent entity before
+        // guidance reads the updated stack.
+        app.add_systems(
+            FixedUpdate,
+            apply_payload_deployments
+                .in_set(RocketSet::Guidance)
+                .after(apply_relaunch_requests)
+                .before(guidance_system),
         );
         // Assists publish proposals; arbitration remains the single selector.
         app.add_systems(
@@ -955,6 +970,12 @@ impl Plugin for RocketModePlugin {
 
         // Relaunch input (runs in Update; mutation happens in FixedUpdate).
         app.add_systems(Update, handle_relaunch_input_system.run_if(replay_inactive));
+
+        // Payload deploy input (runs in Update; mutation happens in FixedUpdate).
+        app.add_systems(
+            Update,
+            handle_payload_deployment_input.run_if(replay_inactive),
+        );
 
         // Desktop flight proposals and the mode cycle. Proposals are consumed by
         // the fixed-step arbitration system; this never writes physics.

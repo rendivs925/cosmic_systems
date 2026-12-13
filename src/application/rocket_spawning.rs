@@ -33,6 +33,7 @@ use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 use crate::infrastructure::bevy_adapters::physical_scale::PhysicalScale;
 use crate::infrastructure::bevy_adapters::rocket::assist::FlightAssistConfig;
 use crate::infrastructure::bevy_adapters::rocket::components::*;
+use crate::infrastructure::bevy_adapters::rocket::payload::AttachedPayload;
 use crate::infrastructure::bevy_adapters::rocket::presentation::{
     resolve_presentation_rotation, PresentationBodyRotation,
 };
@@ -72,6 +73,8 @@ fn facility_scale(rocket_height_m: f32) -> f32 {
 struct LaunchSetup {
     rocket: Rocket,
     final_stage_fairing_mass_kg: Option<f32>,
+    /// Deployable payload mass from the loaded vehicle definition, kg.
+    payload_mass_kg: f32,
     propulsion: RocketPropulsion,
     geometry: RocketGeometry,
     dynamics: RocketDynamicsState,
@@ -185,6 +188,7 @@ fn build_launch_setup(
     LaunchSetup {
         rocket,
         final_stage_fairing_mass_kg,
+        payload_mass_kg: vehicle.payload_mass_kg,
         propulsion,
         geometry,
         dynamics,
@@ -233,6 +237,11 @@ fn spawn_rocket_core(commands: &mut Commands, setup: &LaunchSetup) -> Entity {
             setup.launch_site.clone(),
         ))
         .id();
+    if setup.payload_mass_kg > 0.0 {
+        commands.entity(entity).insert(AttachedPayload {
+            mass_kg: f64::from(setup.payload_mass_kg),
+        });
+    }
     commands.entity(entity).insert((
         RocketFlightConditions::default(),
         AerodynamicForces::default(),

@@ -34,10 +34,11 @@ pub enum FlightAction {
     TimeWarpUp,
     TimeWarpDown,
     TimeWarpReset,
+    DeployPayload,
 }
 
 impl FlightAction {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::ThrottleUp,
         Self::ThrottleDown,
         Self::PitchUp,
@@ -57,6 +58,7 @@ impl FlightAction {
         Self::TimeWarpUp,
         Self::TimeWarpDown,
         Self::TimeWarpReset,
+        Self::DeployPayload,
     ];
 
     /// Stable identifier used by settings, help text and tests.
@@ -81,6 +83,7 @@ impl FlightAction {
             Self::TimeWarpUp => "time_warp_up",
             Self::TimeWarpDown => "time_warp_down",
             Self::TimeWarpReset => "time_warp_reset",
+            Self::DeployPayload => "deploy_payload",
         }
     }
 
@@ -106,6 +109,7 @@ impl FlightAction {
             Self::TimeWarpUp => "Warp up",
             Self::TimeWarpDown => "Warp down",
             Self::TimeWarpReset => "Warp reset",
+            Self::DeployPayload => "Deploy payload",
         }
     }
 }

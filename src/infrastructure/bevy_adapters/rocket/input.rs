@@ -73,6 +73,7 @@ fn default_keys() -> [(FlightAction, KeyCode); FlightAction::ALL.len()] {
         (FlightAction::TimeWarpUp, KeyCode::Period),
         (FlightAction::TimeWarpDown, KeyCode::Comma),
         (FlightAction::TimeWarpReset, KeyCode::Digit0),
+        (FlightAction::DeployPayload, KeyCode::KeyP),
     ]
 }
 

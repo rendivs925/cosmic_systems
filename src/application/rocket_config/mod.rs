@@ -823,6 +823,7 @@ mod tests {
                     stages: vec![],
                     parallel_boosters: None,
                 },
+                payload_mass_kg: 0.0,
                 configuration_sha256: String::new(),
             },
         );
@@ -836,6 +837,7 @@ mod tests {
                     stages: vec![],
                     parallel_boosters: None,
                 },
+                payload_mass_kg: 0.0,
                 configuration_sha256: String::new(),
             },
         );
@@ -849,6 +851,7 @@ mod tests {
                     stages: vec![],
                     parallel_boosters: None,
                 },
+                payload_mass_kg: 0.0,
                 configuration_sha256: String::new(),
             },
         );

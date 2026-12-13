@@ -1,6 +1,7 @@
 use super::assist::FlightAssistConfig;
 use super::components::*;
 use super::events::MissionPhaseChangedEvent;
+use super::payload::{AttachedPayload, DeployedPayload, PayloadDeployed};
 use super::telemetry::FlightRecorder;
 use crate::application::rocket_spawning::build_rocket_mesh;
 use crate::domain::services::landing_gear::LandingGear;
@@ -94,6 +95,7 @@ pub fn apply_relaunch_requests(
     ephemeris_snapshot: Res<EphemerisSnapshot>,
     planet_query: Query<&PlanetComponent>,
     spent_stages: Query<(Entity, &SpentStage)>,
+    deployed_payloads: Query<Entity, With<DeployedPayload>>,
     mut commands: Commands,
     mut rocket_query: Query<(
         Entity,
@@ -109,6 +111,7 @@ pub fn apply_relaunch_requests(
         &mut TipOverState,
         &mut FlightRecorder,
         Option<&InitialPayloadFairing>,
+        Option<&PayloadDeployed>,
         Option<&mut RocketRenderState>,
     )>,
     mut reset_query: Query<(
@@ -152,6 +155,7 @@ pub fn apply_relaunch_requests(
                 mut tip_over,
                 mut recorder,
                 initial_fairing,
+                payload_deployed,
                 mut render_state,
             )) = rocket_query.get_mut(rocket_entity)
             else {
@@ -169,6 +173,20 @@ pub fn apply_relaunch_requests(
                 .map(|fairing| fairing.dry_mass_kg)
                 .unwrap_or(0.0);
             propulsion.reset_for_relaunch(attached_payload_kg);
+            for payload in deployed_payloads.iter() {
+                commands.entity(payload).try_despawn();
+            }
+            if let Some(deployed) = payload_deployed {
+                if let Some(stage) = propulsion.vehicle.stages.get_mut(deployed.stage_index) {
+                    stage.dry_mass_kg += deployed.mass_kg as f32;
+                }
+                commands
+                    .entity(entity)
+                    .remove::<PayloadDeployed>()
+                    .insert(AttachedPayload {
+                        mass_kg: deployed.mass_kg,
+                    });
+            }
             if let (Some(mut rocket_mesh), Some(meshes)) = (rocket_mesh, meshes.as_deref_mut()) {
                 *rocket_mesh = Mesh3d(build_rocket_mesh(meshes, &propulsion.vehicle, 0.0));
                 // Bevy never refreshes an existing `Aabb`, so the mesh swap must

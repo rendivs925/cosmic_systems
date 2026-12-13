@@ -68,6 +68,9 @@ impl std::error::Error for RocketConfigError {
 #[derive(Debug, Clone)]
 pub struct LoadedVehicle {
     pub rocket: Rocket,
+    /// Deployable payload mass from the authoritative definition, kg. Zero for
+    /// vehicles without one.
+    pub payload_mass_kg: f32,
     /// SHA-256 of the exact local RON bytes parsed into `rocket`.
     pub configuration_sha256: String,
 }
@@ -557,6 +560,7 @@ impl VehicleDef {
                     )
                 }),
             },
+            payload_mass_kg: self.payload_mass_kg,
             configuration_sha256: String::new(),
         }
     }

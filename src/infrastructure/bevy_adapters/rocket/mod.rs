@@ -26,6 +26,7 @@ pub mod lifecycle;
 pub mod lifecycle_effects;
 pub mod mission;
 pub mod orbit;
+pub mod payload;
 pub mod planet;
 pub mod presentation;
 pub mod presentation_parameters;
