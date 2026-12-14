@@ -421,6 +421,12 @@ impl TerrainSource for LayeredTerrainSource {
         )
     }
 
+    fn radial_datum_offset_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
+        self.base
+            .source
+            .radial_datum_offset_m(latitude_deg, longitude_deg)
+    }
+
     fn appearance_height_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
         self.ungraded_height_m(latitude_deg, longitude_deg)
     }

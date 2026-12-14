@@ -330,7 +330,7 @@ pub fn resolve_ground_contact(
                 let pad_normal = (body_to_inertial * pad_sample.normal).normalize_or_zero();
 
                 let (_, pad_north_bf, _) =
-                    enu_basis(launch_site.latitude_deg, launch_site.longitude_deg);
+                    enu_basis(pad_latitude_deg as f32, pad_longitude_deg as f32);
                 let pad_orientation =
                     orientation_from_up_and_heading(pad_normal, body_to_inertial * pad_north_bf)
                         .expect("nonpolar launch pad must define a surface heading");

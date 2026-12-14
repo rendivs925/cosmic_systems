@@ -152,9 +152,11 @@ fn build_launch_setup(
         site.longitude_deg,
         terrain_sample.height_m as f32,
     );
-    // Terrain elevations are radial offsets from the catalog mean radius. Use
-    // the WGS-84-derived radial direction, but let the shared terrain surface
-    // define the authoritative launch radius.
+    // Terrain elevations are radial offsets from the catalog mean radius.
+    // Measured Earth terrain is converted from WGS-84 ellipsoidal heights to
+    // that datum by the terrain source, so this radius is the physical
+    // ellipsoid surface. Use the WGS-84-derived radial direction for the site
+    // latitude, but let the shared terrain surface define the launch radius.
     let position_body_fixed_m = geodetic_to_body_fixed(&launch_site, &earth).normalize()
         * (earth_radius_m + terrain_sample.height_m);
     let body_to_inertial = body_fixed_to_planet_inertial_rotation(earth_orientation);
@@ -162,7 +164,8 @@ fn build_launch_setup(
     // northward heading. This is the held physical prelaunch attitude, not a
     // presentation rotation.
     let launch_up = body_to_inertial * terrain_sample.normal;
-    let (_, pad_north_body_fixed, _) = enu_basis(site.latitude_deg, site.longitude_deg);
+    let (_, pad_north_body_fixed, _) =
+        enu_basis(terrain_latitude_deg as f32, terrain_longitude_deg as f32);
     let launch_attitude =
         orientation_from_up_and_heading(launch_up, body_to_inertial * pad_north_body_fixed)
             .unwrap_or_else(|| panic!("{} launch heading is finite", configuration.site.label()));

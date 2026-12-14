@@ -23,6 +23,16 @@
 //!
 //! Positions and velocities in every domain frame use f64 SI units. The
 //! presentation adapter owns meter-to-display conversion.
+//!
+//! # Rendering handedness
+//!
+//! [`icrf_j2000_to_solar_inertial`] is an improper orthogonal transform
+//! (determinant −1), so the project's physical frames are a reflected image of
+//! ICRF. Physics is self-consistent, but a standard right-handed Bevy camera
+//! (`Transform::looking_at` builds `right = up × back`) produces a mirrored
+//! screen image of the reflected scene. Presentation must either accept that
+//! display convention explicitly or apply one render-boundary reflection; do
+//! not "fix" it by changing scientific state or individual objects.
 
 use crate::domain::entities::planet::Planet;
 use crate::domain::math::{DMat3, DQuat, DVec3};
@@ -121,6 +131,59 @@ pub fn planet_radius_m(planet: &Planet) -> f64 {
 pub const WGS84_SEMI_MAJOR_AXIS_M: f64 = 6_378_137.0;
 /// WGS-84 inverse flattening.
 pub const WGS84_INVERSE_FLATTENING: f64 = 298.257_223_563;
+/// WGS-84 semi-minor axis (polar radius), in meters.
+pub const WGS84_SEMI_MINOR_AXIS_M: f64 =
+    WGS84_SEMI_MAJOR_AXIS_M * (1.0 - 1.0 / WGS84_INVERSE_FLATTENING);
+
+/// Radial distance from the Earth centre to the WGS-84 ellipsoid along a
+/// **geocentric** latitude direction, in meters.
+///
+/// Terrain sampling is indexed by a body-fixed direction, so its latitude is
+/// geocentric (radial), not the ellipsoid-normal geodetic latitude. The
+/// intersection of that radial ray with the ellipsoid is
+/// `r = 1 / sqrt(cos²φ / a² + sin²φ / b²)`.
+pub fn wgs84_ellipsoid_radius_at_geocentric_latitude_m(latitude_deg: f64) -> f64 {
+    if !latitude_deg.is_finite() {
+        return 0.0;
+    }
+    let latitude_rad = latitude_deg.clamp(-90.0, 90.0).to_radians();
+    let cos_latitude = latitude_rad.cos();
+    let sin_latitude = latitude_rad.sin();
+    let inverse_radius = (cos_latitude * cos_latitude
+        / (WGS84_SEMI_MAJOR_AXIS_M * WGS84_SEMI_MAJOR_AXIS_M)
+        + sin_latitude * sin_latitude / (WGS84_SEMI_MINOR_AXIS_M * WGS84_SEMI_MINOR_AXIS_M))
+        .sqrt();
+    if inverse_radius > 0.0 {
+        1.0 / inverse_radius
+    } else {
+        0.0
+    }
+}
+
+/// Offset that converts a WGS-84 **ellipsoidal** height into the project's
+/// terrain datum, whose base radius is the catalog mean radius.
+///
+/// `height_terrain = height_ellipsoidal + offset`, so the world radius is
+/// `mean_radius + height_terrain = R_wgs84(φ) + height_ellipsoidal`.
+pub fn wgs84_mean_sphere_offset_m(latitude_deg: f64, mean_radius_m: f64) -> f64 {
+    if !mean_radius_m.is_finite() || mean_radius_m <= 0.0 {
+        return 0.0;
+    }
+    wgs84_ellipsoid_radius_at_geocentric_latitude_m(latitude_deg) - mean_radius_m
+}
+
+/// Closed interval of [`wgs84_mean_sphere_offset_m`] over all latitudes.
+///
+/// The maximum is at the equator and the minimum at either pole; the returned
+/// interval is used to widen DEM elevation bounds after datum conversion.
+pub fn wgs84_mean_sphere_offset_bounds_m(mean_radius_m: f64) -> (f64, f64) {
+    if !mean_radius_m.is_finite() || mean_radius_m <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let equator_m = WGS84_SEMI_MAJOR_AXIS_M - mean_radius_m;
+    let pole_m = WGS84_SEMI_MINOR_AXIS_M - mean_radius_m;
+    (pole_m.min(equator_m), pole_m.max(equator_m))
+}
 
 /// Geodetic datum selected for a body's fixed surface coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -411,14 +474,16 @@ pub fn planet_equatorial_reference_x_axis(orientation: &BodyOrientation) -> DVec
 /// [`crate::domain::services::physics_orbital::orbital_elements_from_state_in_reflected_frame`].
 pub fn inertial_equatorial_reference_x_axis(orientation: &BodyOrientation) -> DVec3 {
     let normal = planet_inertial_rotation_axis(orientation);
-    let projected = DVec3::X - normal * DVec3::X.dot(normal);
-    if projected.length_squared() > 1.0e-24 {
-        projected.normalize()
-    } else {
-        // Degenerate only if the rotation axis points at ICRF +X. Any in-plane
-        // direction is then valid; retain the deterministic body phase origin.
-        planet_equatorial_reference_x_axis(orientation)
+    for candidate in [DVec3::X, DVec3::Y, DVec3::Z] {
+        let projected = candidate - normal * candidate.dot(normal);
+        if projected.length_squared() > 1.0e-24 {
+            return projected.normalize();
+        }
     }
+    // The rotation axis would have to be non-finite for every candidate to be
+    // parallel. Keep a deterministic fallback without returning a body-fixed,
+    // rotating axis (which would make RAAN time-dependent).
+    DVec3::X
 }
 
 /// Local East-North-Up axes at a planet-centered inertial position.
@@ -497,8 +562,13 @@ pub fn heliocentric_au_per_day_to_solar_inertial_mps(velocity_au_per_day: DVec3)
 // Local tangent (East-North-Up) frame
 // ---------------------------------------------------------------------------
 
-/// The ENU basis vectors (east, north, up) expressed in body-fixed
-/// coordinates at a given geodetic latitude/longitude.
+/// The ENU basis vectors (east, north, up) expressed in the project's
+/// **terrain body-fixed** axes at a terrain-radial latitude/longitude.
+///
+/// This is a spherical basis: `up` is the radial direction from the body
+/// centre, not the WGS-84 ellipsoid normal. For an Earth geodetic site, convert
+/// through [`geodetic_to_terrain_lat_lon`] first, or use
+/// [`PlanetInertialEnuBasis`] in the inertial frame.
 pub fn enu_basis(latitude_deg: f32, longitude_deg: f32) -> (DVec3, DVec3, DVec3) {
     let lat_rad = (latitude_deg as f64).to_radians();
     let lon_rad = (longitude_deg as f64).to_radians();
@@ -516,7 +586,12 @@ pub fn enu_basis(latitude_deg: f32, longitude_deg: f32) -> (DVec3, DVec3, DVec3)
     (east, north, up)
 }
 
-/// Convert a body-fixed position to ENU meters relative to a geodetic origin.
+/// Convert a body-fixed position to local tangent meters relative to a
+/// geodetic origin.
+///
+/// The basis is the spherical ENU triad from [`enu_basis`] evaluated at the
+/// origin latitude, not the WGS-84 ellipsoid-normal frame; for Earth the two
+/// differ by up to 0.19°. No current flight consumer uses this helper.
 pub fn body_fixed_to_local_tangent(
     pos_bf: DVec3,
     origin: &LaunchSiteCoordinates,
@@ -528,7 +603,8 @@ pub fn body_fixed_to_local_tangent(
     DVec3::new(east.dot(delta), north.dot(delta), up.dot(delta))
 }
 
-/// Convert ENU meters relative to a geodetic origin to a body-fixed position.
+/// Convert local tangent meters relative to a geodetic origin back to a
+/// body-fixed position. Inverse of [`body_fixed_to_local_tangent`].
 pub fn local_tangent_to_body_fixed(
     enu: DVec3,
     origin: &LaunchSiteCoordinates,
@@ -640,6 +716,38 @@ mod tests {
         assert!(
             (inertial - body).length() > 0.1,
             "the inertial reference must differ from the rotating prime meridian"
+        );
+    }
+
+    #[test]
+    fn degenerate_equatorial_reference_stays_inertial_when_the_pole_is_icrf_x() {
+        // `planet_inertial_rotation_axis` is `-R(omega)`, so omega = -X gives a
+        // physical rotation axis along project +X and forces the projection
+        // fallback.
+        let orientation = BodyOrientation::from_kernel(
+            NaifBodyId::EARTH,
+            TdbEpoch::j2000(),
+            "degenerate-axis-test".to_string(),
+            DQuat::from_rotation_z(0.7),
+            -DVec3::X,
+        );
+        let next = BodyOrientation::from_kernel(
+            NaifBodyId::EARTH,
+            TdbEpoch::j2000(),
+            "degenerate-axis-test".to_string(),
+            DQuat::from_rotation_z(1.9),
+            -DVec3::X,
+        );
+
+        let reference = inertial_equatorial_reference_x_axis(&orientation);
+        let reference_after_spin = inertial_equatorial_reference_x_axis(&next);
+        let rotation_axis = planet_inertial_rotation_axis(&orientation);
+
+        assert!((rotation_axis - DVec3::X).length() < 1.0e-12);
+        assert!(reference.dot(DVec3::X).abs() < 1.0e-12);
+        assert!(
+            (reference - reference_after_spin).length() < 1.0e-12,
+            "the degenerate fallback must not rotate with the body"
         );
     }
 
@@ -1156,5 +1264,40 @@ mod tests {
         assert!((round_trip_site.latitude_deg - site.latitude_deg).abs() < 1.0e-4);
         assert!((round_trip_site.longitude_deg - site.longitude_deg).abs() < 1e-4);
         assert!((round_trip_site.altitude_m - site.altitude_m).abs() < 0.1);
+    }
+
+    #[test]
+    fn wgs84_geocentric_radius_and_mean_sphere_offset_are_consistent() {
+        let equatorial_radius_m = wgs84_ellipsoid_radius_at_geocentric_latitude_m(0.0);
+        let polar_radius_m = wgs84_ellipsoid_radius_at_geocentric_latitude_m(90.0);
+        assert!((equatorial_radius_m - WGS84_SEMI_MAJOR_AXIS_M).abs() < 1.0e-6);
+        assert!((polar_radius_m - WGS84_SEMI_MINOR_AXIS_M).abs() < 1.0e-6);
+
+        const MEAN_RADIUS_M: f64 = 6_371_000.0;
+        // The terrain source samples by body-fixed direction, so the KSC
+        // latitude in this function is the geocentric latitude of the WGS-84
+        // site, not the geodetic latitude.
+        let ksc_latitude_deg = 28.446_918_38;
+        let ksc_offset_m = wgs84_mean_sphere_offset_m(ksc_latitude_deg, MEAN_RADIUS_M);
+        assert!(
+            (ksc_offset_m - 2_265.803_48).abs() < 1.0e-3,
+            "KSC mean-sphere offset was {ksc_offset_m} m"
+        );
+
+        // A mean-radius terrain height plus this offset is the WGS-84 surface.
+        let ellipsoidal_height_m = -30.643_237_5;
+        let terrain_height_m = ellipsoidal_height_m + ksc_offset_m;
+        assert!(
+            (MEAN_RADIUS_M + terrain_height_m
+                - (wgs84_ellipsoid_radius_at_geocentric_latitude_m(ksc_latitude_deg)
+                    + ellipsoidal_height_m))
+                .abs()
+                < 1.0e-6
+        );
+
+        let (minimum_m, maximum_m) = wgs84_mean_sphere_offset_bounds_m(MEAN_RADIUS_M);
+        assert!((maximum_m - 7_137.0).abs() < 1.0e-6);
+        assert!((minimum_m + 14_247.685_754_8).abs() < 1.0e-3);
+        assert!(minimum_m <= ksc_offset_m && ksc_offset_m <= maximum_m);
     }
 }

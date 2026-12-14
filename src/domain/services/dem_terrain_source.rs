@@ -19,7 +19,9 @@ use crate::domain::services::cube_sphere::{
 };
 use crate::domain::services::geoid::{GeoidError, GeoidModel};
 use crate::domain::services::global_raster::GlobalRasterSpec;
-use crate::domain::services::reference_frames::body_fixed_to_terrain_lat_lon;
+use crate::domain::services::reference_frames::{
+    body_fixed_to_terrain_lat_lon, wgs84_mean_sphere_offset_bounds_m, wgs84_mean_sphere_offset_m,
+};
 use crate::domain::services::terrain_source::{ElevationBounds, TerrainSource};
 
 /// Magic bytes for the versioned cube-sphere DEM format.
@@ -648,6 +650,37 @@ impl CubeSphereDem {
     }
 }
 
+/// Vertical datum of a resident DEM.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DemVerticalDatum {
+    /// Samples are already radial offsets from the catalog mean radius.
+    MeanRadius,
+    /// Samples are WGS-84 ellipsoidal heights. Add the latitude-dependent
+    /// ellipsoid-to-mean-sphere offset so `mean_radius + height` is the
+    /// physical ellipsoid surface.
+    Wgs84Ellipsoidal { mean_radius_m: f64 },
+}
+
+impl DemVerticalDatum {
+    fn offset_m(self, latitude_deg: f64) -> f64 {
+        match self {
+            Self::MeanRadius => 0.0,
+            Self::Wgs84Ellipsoidal { mean_radius_m } => {
+                wgs84_mean_sphere_offset_m(latitude_deg, mean_radius_m)
+            }
+        }
+    }
+
+    fn offset_bounds_m(self) -> (f64, f64) {
+        match self {
+            Self::MeanRadius => (0.0, 0.0),
+            Self::Wgs84Ellipsoidal { mean_radius_m } => {
+                wgs84_mean_sphere_offset_bounds_m(mean_radius_m)
+            }
+        }
+    }
+}
+
 /// A `TerrainSource` backed by an entirely resident, immutable cube-sphere
 /// DEM. Sampling never performs file I/O, cache mutation, or fallback lookup.
 #[derive(Debug, Clone)]
@@ -656,6 +689,8 @@ pub struct DemTerrainSource {
     /// Local sea-level offset in the same ellipsoidal frame as the DEM. Earth
     /// packages use EGM2008; other bodies leave it at zero.
     geoid: Option<Arc<GeoidModel>>,
+    /// Vertical datum of `dem`'s samples.
+    datum: DemVerticalDatum,
 }
 
 impl DemTerrainSource {
@@ -663,6 +698,7 @@ impl DemTerrainSource {
         Self {
             dem: Arc::new(dem),
             geoid: None,
+            datum: DemVerticalDatum::MeanRadius,
         }
     }
 
@@ -670,6 +706,20 @@ impl DemTerrainSource {
         Self {
             dem: Arc::new(dem),
             geoid: Some(geoid),
+            datum: DemVerticalDatum::MeanRadius,
+        }
+    }
+
+    /// Build a source whose DEM samples are WGS-84 ellipsoidal heights.
+    pub fn from_dem_with_geoid_and_datum(
+        dem: CubeSphereDem,
+        geoid: Arc<GeoidModel>,
+        datum: DemVerticalDatum,
+    ) -> Self {
+        Self {
+            dem: Arc::new(dem),
+            geoid: Some(geoid),
+            datum,
         }
     }
 
@@ -690,6 +740,23 @@ impl DemTerrainSource {
         Ok(Self::from_dem_with_geoid(dem, Arc::new(geoid)))
     }
 
+    /// Load a WGS-84 ellipsoidal Earth DEM and normalize its heights to the
+    /// catalog mean-radius terrain datum at query time.
+    pub fn from_path_with_geoid_and_datum(
+        path: impl AsRef<Path>,
+        geoid_path: impl AsRef<Path>,
+        geoid_spec: GlobalRasterSpec,
+        mean_radius_m: f64,
+    ) -> Result<Self, DemError> {
+        let dem = CubeSphereDem::read_path(path)?;
+        let geoid = GeoidModel::from_path(geoid_path, geoid_spec)?;
+        Ok(Self::from_dem_with_geoid_and_datum(
+            dem,
+            Arc::new(geoid),
+            DemVerticalDatum::Wgs84Ellipsoidal { mean_radius_m },
+        ))
+    }
+
     pub fn resolution(&self) -> u32 {
         self.dem.resolution()
     }
@@ -708,11 +775,20 @@ impl TerrainSource for DemTerrainSource {
             latitude_rad.cos() * longitude_rad.sin(),
         );
         let (face, u, v) = face_uv(direction);
-        self.dem.sample_face_m(face, u, v)
+        self.dem.sample_face_m(face, u, v) + self.datum.offset_m(latitude_deg)
+    }
+
+    fn radial_datum_offset_m(&self, latitude_deg: f64, _longitude_deg: f64) -> f64 {
+        self.datum.offset_m(latitude_deg)
     }
 
     fn elevation_bounds_m(&self) -> ElevationBounds {
-        self.dem.metadata.global_bounds()
+        let bounds = self.dem.metadata.global_bounds();
+        let (minimum_offset_m, maximum_offset_m) = self.datum.offset_bounds_m();
+        ElevationBounds::new(
+            bounds.min_m + minimum_offset_m,
+            bounds.max_m + maximum_offset_m,
+        )
     }
 
     fn patch_geometric_error(&self, patch: &TerrainPatch) -> PatchGeometricError {
@@ -720,10 +796,12 @@ impl TerrainSource for DemTerrainSource {
     }
 
     fn sea_level_height_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
-        self.geoid
+        let geoid_m = self
+            .geoid
             .as_ref()
             .map(|geoid| geoid.undulation_m(latitude_deg, longitude_deg))
-            .unwrap_or(0.0)
+            .unwrap_or(0.0);
+        geoid_m + self.datum.offset_m(latitude_deg)
     }
 }
 
@@ -1200,6 +1278,54 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn wgs84_datum_converts_ellipsoidal_heights_to_the_mean_radius_datum() {
+        let dem_spec = GlobalRasterSpec {
+            columns: 4,
+            rows: 2,
+            longitude_origin_deg: -135.0,
+            longitude_step_deg: 90.0,
+            longitude_period_columns: 4,
+            latitude_origin_deg: 45.0,
+            latitude_step_deg: 90.0,
+            height_scale_m: 1.0,
+        };
+        let geoid_spec = GlobalRasterSpec {
+            height_scale_m: 0.01,
+            ..dem_spec
+        };
+        let raster = |value: i16| -> Vec<u8> {
+            std::iter::repeat_n(value, 8)
+                .flat_map(i16::to_le_bytes)
+                .collect()
+        };
+        let dem = CubeSphereDem::from_global_raster_raw(&raster(0), dem_spec, 2).unwrap();
+        let geoid = GeoidModel::from_raw(raster(0), geoid_spec).unwrap();
+        let source = DemTerrainSource::from_dem_with_geoid_and_datum(
+            dem,
+            Arc::new(geoid),
+            DemVerticalDatum::Wgs84Ellipsoidal {
+                mean_radius_m: 6_371_000.0,
+            },
+        );
+
+        let equator_offset_m = source.radial_datum_offset_m(0.0, 0.0);
+        let polar_offset_m = source.radial_datum_offset_m(90.0, 0.0);
+        assert!((equator_offset_m - 7_137.0).abs() < 1.0e-6);
+        assert!((polar_offset_m + 14_247.685_754_8).abs() < 1.0e-3);
+
+        assert!((source.height_m(0.0, 0.0) - equator_offset_m).abs() < 1.0e-6);
+        assert!((source.sea_level_height_m(0.0, 0.0) - equator_offset_m).abs() < 1.0e-6);
+        assert!(
+            (source.height_m(0.0, 0.0) - source.sea_level_height_m(0.0, 0.0)).abs() < 1.0e-6,
+            "the datum shift must cancel in orthometric relief"
+        );
+
+        let bounds = source.elevation_bounds_m();
+        assert!(bounds.min_m <= -14_247.0);
+        assert!(bounds.max_m >= 7_137.0);
     }
 
     #[test]

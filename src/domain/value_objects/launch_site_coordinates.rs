@@ -16,7 +16,15 @@ pub struct LaunchSiteCoordinates {
     pub planet_id: CelestialBodyId,
     pub latitude_deg: f32,  // -90 to 90 degrees
     pub longitude_deg: f32, // Canonical [-180, 180) degrees
-    pub altitude_m: f32,    // Height above reference ellipsoid in meters
+    /// Height in the body's terrain reference datum.
+    ///
+    /// For a runtime measured Earth site this is the mean-radius terrain
+    /// offset produced by the DEM source, which includes the WGS-84
+    /// ellipsoid-to-mean-sphere term. It is therefore not directly the
+    /// ellipsoidal height expected by `reference_frames::geodetic_to_body_fixed`;
+    /// that function is for pure geodetic reference points. Fallback and
+    /// procedural terrain keep the catalog-radius spherical datum.
+    pub altitude_m: f32,
 }
 
 impl LaunchSiteCoordinates {

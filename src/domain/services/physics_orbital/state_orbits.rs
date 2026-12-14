@@ -253,11 +253,16 @@ pub fn apsis_endpoints_from_state(
     })
 }
 
-/// Compute orbital elements from position and velocity vectors in the
-/// solar-map/ecliptic convention, where `+Z` is the reference normal and `+X`
-/// is zero longitude. This is not the flight rotation-axis convention used by
-/// the reflected planet-centred inertial frame; flight consumers must use
-/// [`orbital_elements_from_state_in_reflected_frame`].
+/// Compute orbital elements from position and velocity vectors in a
+/// **standard right-handed ecliptic convention**, where `+Z` is the reference
+/// normal and `+X` is zero longitude.
+///
+/// This is not the project flight frame: the solar-inertial frame uses `+Y` as
+/// ecliptic north and is reflected. Flight consumers must use
+/// [`orbital_elements_from_state_in_reflected_frame`] with the body's rotation
+/// axis and a fixed inertial reference direction. This default is retained for
+/// callers that genuinely hold right-handed ecliptic states and read only
+/// frame-independent scalars.
 pub fn orbital_elements_from_state(
     position_m: DVec3,
     velocity_mps: DVec3,

@@ -107,6 +107,18 @@ impl Default for TerrainSurfaceSample {
 pub trait TerrainSource: Send + Sync + Debug {
     fn height_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64;
 
+    /// Offset applied to this source's heights to express them above the
+    /// catalog mean-radius sphere. Measured Earth terrain is ingested as
+    /// WGS-84 ellipsoidal heights, so its offset varies with latitude; sources
+    /// already in the mean-radius datum return zero.
+    ///
+    /// Consumers that need the original ellipsoidal height (for example a
+    /// geodetic site record) subtract this value. Geometry, collision and
+    /// atmosphere always consume [`Self::height_m`] directly.
+    fn radial_datum_offset_m(&self, _latitude_deg: f64, _longitude_deg: f64) -> f64 {
+        0.0
+    }
+
     /// Height used to classify *appearance* (surface material, vegetation
     /// suitability) rather than geometry.
     ///

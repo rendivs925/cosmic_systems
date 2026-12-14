@@ -509,11 +509,15 @@ impl EarthTerrainSource {
             // package (it is gitignored and staged only when packaged), so the
             // mobile build degrades to procedural terrain instead of aborting.
             let selection = resolved_earth_dem();
+            let earth_radius_m = PlanetFactory::create_by_name("Earth")
+                .map(|earth| f64::from(earth.radius_km) * 1_000.0)
+                .unwrap_or(6_371_000.0);
             let measured = match selection.geoid.as_deref() {
-                Some(geoid) => DemTerrainSource::from_path_with_geoid(
+                Some(geoid) => DemTerrainSource::from_path_with_geoid_and_datum(
                     &selection.path,
                     geoid,
                     GlobalRasterSpec::egm2008_geoid_0p5deg(),
+                    earth_radius_m,
                 ),
                 None => DemTerrainSource::from_path(&selection.path),
             };
@@ -586,11 +590,16 @@ impl EarthTerrainSource {
         path: impl AsRef<Path>,
         geoid_path: impl AsRef<Path>,
     ) -> Result<Self, DemError> {
-        let base: Arc<dyn TerrainSource> = Arc::new(DemTerrainSource::from_path_with_geoid(
-            path,
-            geoid_path,
-            GlobalRasterSpec::egm2008_geoid_0p5deg(),
-        )?);
+        let earth_radius_m = PlanetFactory::create_by_name("Earth")
+            .map(|earth| f64::from(earth.radius_km) * 1_000.0)
+            .unwrap_or(6_371_000.0);
+        let base: Arc<dyn TerrainSource> =
+            Arc::new(DemTerrainSource::from_path_with_geoid_and_datum(
+                path,
+                geoid_path,
+                GlobalRasterSpec::egm2008_geoid_0p5deg(),
+                earth_radius_m,
+            )?);
         Ok(Self {
             source: Arc::new(earth_layered_terrain(base)),
             tiles: None,
@@ -830,6 +839,11 @@ impl TerrainSource for EarthTerrainSource {
 
     fn height_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
         self.source.height_m(latitude_deg, longitude_deg)
+    }
+
+    fn radial_datum_offset_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
+        self.source
+            .radial_datum_offset_m(latitude_deg, longitude_deg)
     }
 
     fn sea_level_height_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
