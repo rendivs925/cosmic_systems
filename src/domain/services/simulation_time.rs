@@ -58,7 +58,9 @@ pub enum PauseReason {
 pub struct SimulationTime {
     /// Real time elapsed since simulation start (seconds).
     pub real_time_s: f64,
-    /// Simulation time elapsed (seconds), affected by time acceleration.
+    /// Simulation time elapsed in SI seconds of TT (an ideal clock at rest on
+    /// the geoid), affected by time acceleration. TDB is derived from the
+    /// configured LSK rather than by relabeling these seconds as TDB.
     pub sim_time_s: f64,
     /// Current time acceleration factor (1.0 = real-time, 10.0 = 10x, etc.).
     pub time_acceleration: f64,
@@ -156,11 +158,11 @@ impl SimulationTime {
     /// The authoritative physical instant after completed fixed ticks. It has
     /// no dependency on wall-clock or render-frame time.
     ///
-    /// `sim_time_s` is an SI duration; adding it directly to a TDB coordinate
-    /// omits the TDB-TT rate (`1.55e-8`) and periodic term. The resulting epoch
-    /// error is bounded by roughly 3 ms per day, i.e. metres of lunar motion and
-    /// 0.045 arcsec of Earth rotation; it is well inside the published budgets
-    /// but is an explicit assumption rather than an exact conversion.
+    /// `sim_time_s` is an SI/TT duration. The TDB coordinate is derived with
+    /// the configured LSK's periodic TDB−TT model (`DELTET/K`, `EB`, `M`).
+    /// TDB−TT is bounded by roughly 3 ms and oscillates annually; it is not a
+    /// cumulative drift. Earth's leap-second table is still required to expose
+    /// UTC/TAI consistently.
     pub fn scientific_epoch(&self) -> Result<ScientificEpoch, SimulationEpochError> {
         let leap_seconds = self
             .leap_seconds
@@ -169,10 +171,9 @@ impl SimulationTime {
         let epoch_at_simulation_start = self
             .epoch_at_simulation_start
             .ok_or(SimulationEpochError::UnconfiguredAuthority)?;
-        let tdb_epoch = TdbEpoch::from_seconds_since_j2000(
-            epoch_at_simulation_start.tdb_epoch().seconds_since_j2000() + self.sim_time_s,
-        )?;
-        leap_seconds.epoch_from_tdb(tdb_epoch)
+        let tt_julian_date =
+            epoch_at_simulation_start.tt_julian_date() + self.sim_time_s / 86_400.0;
+        leap_seconds.epoch_from_tt_julian_date(tt_julian_date)
     }
 
     /// Shared ephemeris input derived from [`Self::scientific_epoch`].
@@ -474,6 +475,43 @@ mod tests {
             "selecting an epoch must not override an operator pause"
         );
         assert_eq!(sim.pause_reason(), Some(PauseReason::Operator));
+    }
+
+    #[test]
+    fn elapsed_si_duration_is_tt_and_tdb_stays_bounded() {
+        let mut sim = SimulationTime::new(60.0);
+        sim.configure_scientific_epoch(
+            LeapSecondTable::parse_lsk(include_str!(
+                "../../../assets/large_files/kernels/de440/naif0012.tls"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let start = sim.scientific_epoch().unwrap();
+        let elapsed_s = 365.25 * 86_400.0;
+        sim.sim_time_s = elapsed_s;
+
+        let now = sim.scientific_epoch().unwrap();
+        let tt_elapsed_s = (now.tt_julian_date() - start.tt_julian_date()) * 86_400.0;
+        assert!(
+            (tt_elapsed_s - elapsed_s).abs() < 1.0e-6,
+            "elapsed SI must be TT, got {tt_elapsed_s} s"
+        );
+        let utc_elapsed_s = (now.utc_julian_date() - start.utc_julian_date()) * 86_400.0;
+        assert!(
+            (utc_elapsed_s - elapsed_s).abs() < 1.0e-6,
+            "the 2000–2001 interval has no leap second"
+        );
+
+        // TDB−TT is bounded by the LSK periodic amplitude; it does not
+        // accumulate 1.55e-8 per second into a growing drift.
+        let tdb_excess_s = (now.tdb_epoch().julian_date() - start.tdb_epoch().julian_date())
+            * 86_400.0
+            - elapsed_s;
+        assert!(
+            tdb_excess_s.abs() < 0.01,
+            "TDB−TT elapsed excess must stay bounded, got {tdb_excess_s} s"
+        );
     }
 
     #[test]

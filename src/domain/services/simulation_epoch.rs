@@ -160,6 +160,30 @@ impl LeapSecondTable {
             tt_julian_date = tdb_epoch.julian_date()
                 - self.tdb_minus_tt_seconds(tt_julian_date) / SECONDS_PER_DAY;
         }
+        self.epoch_from_tt_and_tdb(tt_julian_date, tdb_epoch)
+    }
+
+    /// Build a scientific epoch from a TT Julian date using the LSK's periodic
+    /// TDB−TT model. This is the conversion an elapsed SI (TT) duration uses;
+    /// the TDB−TT offset is periodic and bounded, not a cumulative drift.
+    pub fn epoch_from_tt_julian_date(
+        &self,
+        tt_julian_date: f64,
+    ) -> Result<ScientificEpoch, SimulationEpochError> {
+        if !tt_julian_date.is_finite() {
+            return Err(SimulationEpochError::InvalidJulianDate(tt_julian_date));
+        }
+        let tdb_julian_date =
+            tt_julian_date + self.tdb_minus_tt_seconds(tt_julian_date) / SECONDS_PER_DAY;
+        let tdb_epoch = TdbEpoch::from_julian_date(tdb_julian_date)?;
+        self.epoch_from_tt_and_tdb(tt_julian_date, tdb_epoch)
+    }
+
+    fn epoch_from_tt_and_tdb(
+        &self,
+        tt_julian_date: f64,
+        tdb_epoch: TdbEpoch,
+    ) -> Result<ScientificEpoch, SimulationEpochError> {
         let tai_julian_date = tt_julian_date - TT_MINUS_TAI_SECONDS / SECONDS_PER_DAY;
         // UTC = TAI - (TAI - UTC). The offset is a step function of UTC, so a
         // single correction seeded from the latest offset selects the previous
@@ -385,6 +409,26 @@ mod tests {
     use super::*;
 
     const NAIF0012: &str = include_str!("../../../assets/large_files/kernels/de440/naif0012.tls");
+
+    #[test]
+    fn tt_epoch_derives_a_bounded_periodic_tdb_offset() {
+        let table = LeapSecondTable::parse_lsk(NAIF0012).unwrap();
+        let tt_julian_date = J2000_JULIAN_DATE_TDB; // TT ≈ TDB within the periodic term
+        let epoch = table.epoch_from_tt_julian_date(tt_julian_date).unwrap();
+        let tdb_minus_tt_s = (epoch.tdb_epoch().julian_date() - tt_julian_date) * SECONDS_PER_DAY;
+        assert!(
+            tdb_minus_tt_s.abs() < 0.01,
+            "TDB−TT must stay within the LSK periodic amplitude, got {tdb_minus_tt_s} s"
+        );
+
+        let recovered = table
+            .epoch_from_tdb(epoch.tdb_epoch())
+            .expect("the derived TDB epoch is valid");
+        assert!(
+            (recovered.tt_julian_date() - epoch.tt_julian_date()).abs() * SECONDS_PER_DAY < 1.0e-6,
+            "TT must round-trip through the TDB minus TT model"
+        );
+    }
 
     #[test]
     fn lsk_offsets_are_used_for_utc_to_tai() {
