@@ -581,7 +581,10 @@ fn spawn_rocket_moon(
     };
 
     let radius_m = moon.radius_km * 1000.0;
-    let mesh_handle = meshes.add(Sphere::new(radius_m));
+    // Use the shared terrain-frame UV sphere: the default Bevy icosphere has no
+    // equirectangular UV layout, so moon albedo maps were sampled as a single
+    // texel. The flight-globe tessellation is also the shared textured surface.
+    let mesh_handle = create_flight_globe_mesh(meshes, radius_m);
 
     let textures = get_planet_textures(&moon.name);
     let albedo_handle = load_texture(asset_server, textures.albedo);

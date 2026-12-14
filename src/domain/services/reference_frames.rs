@@ -194,6 +194,11 @@ pub enum GeodeticDatum {
 
 /// Earth uses WGS-84. Bodies without an explicitly approved ellipsoid retain
 /// their catalog-radius spherical model.
+///
+/// This is an explicit approximation, not a claim that the body is spherical.
+/// Oblate bodies (Mars, Jupiter, Saturn) need sourced IAU ellipsoid parameters
+/// before their launch/site coordinates can be called geodetic; until then their
+/// latitude is spherical and the normalized-radius error grows with flattening.
 pub fn geodetic_datum(planet: &Planet) -> GeodeticDatum {
     if planet.name == "Earth" {
         GeodeticDatum::Wgs84
