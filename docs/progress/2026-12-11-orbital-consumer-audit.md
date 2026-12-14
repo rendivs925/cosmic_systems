@@ -83,8 +83,10 @@ consumer geometry and singular configurations.
     because its size is set by the requested output time.
 
 11. **Elapsed SI→TDB documented.** `SimulationTime::scientific_epoch` adds an
-    SI duration directly to a TDB coordinate; the ~3 ms/day bound (metres of
-    lunar motion, 0.045″ of Earth rotation) is now stated at the API.
+    SI duration directly to a TDB coordinate. **Corrected 2026-12-14:** the
+    ~3 ms is the bounded periodic TDB−TT amplitude, not a daily accumulating
+    error; the `1.55e-8` rate is the derivative of that periodic term. The
+    clock now derives TDB from TT through the LSK model.
 
 12. **Production-cadence energy/|h| pin.** A new test integrates one day at the
     real 1/64 s fixed step with the authoritative semi-implicit Euler and bounds
@@ -234,8 +236,10 @@ changed modules; the library and all code added in this pass are clean.
   arc still holds those perturbing-body states fixed across the horizon and the
   apsis markers remain osculating two-body values, so a multi-day arc is a
   display approximation rather than a mission-grade ephemeris.
-- The elapsed SI→TDB mapping is now stated at `SimulationTime::scientific_epoch`;
-  it is an approximation bounded by ~3 ms per day, not an exact TDB conversion.
+- The elapsed SI→TDB mapping now derives TDB from TT through the LSK periodic
+  model (`epoch_from_tt_julian_date`). **Corrected 2026-12-14:** the earlier
+  "~3 ms per day" wording described the periodic term's derivative; the offset
+  is bounded by roughly 3 ms and does not accumulate with duration.
 - The spherical-harmonic policy rejects the clearly interior region; it does not
   model the topographic surface, so an evaluation between 0.9 R and the local
   terrain radius is still allowed if a vehicle tunnels that deep.

@@ -1,8 +1,8 @@
 # 2026-12-14 — Reference-frame audit fixes: Earth datum, globe UVs, degenerate axis
 
 Scope: the read-only reference-frame audit in this session and the contained
-P0/P1 corrections it identified. Rendering chirality is documented as a
-presentation decision, not silently changed.
+P0/P1 corrections it identified, plus the elapsed-time conversion. Rendering
+chirality is documented as a presentation decision, not silently changed.
 
 ## Confirmed defects fixed
 
@@ -45,6 +45,19 @@ presentation decision, not silently changed.
    now pass the terrain-radial latitude from `geodetic_to_terrain_lat_lon`.
    `body_fixed_to_local_tangent` is documented as spherical, not ellipsoid-normal.
 
+5. **Elapsed SI→TDB.** `SimulationTime::sim_time_s` is now documented and
+   consumed as a TT duration. `LeapSecondTable::epoch_from_tt_julian_date`
+   derives TDB with the LSK's `DELTET` periodic model instead of adding the
+   elapsed duration directly to a TDB coordinate. The TDB−TT offset is bounded
+   by roughly 3 ms; the old "~3 ms/day" wording described the periodic term's
+   derivative and is corrected in the corresponding records.
+
+6. **Textured moon meshes.** The rocket moon proxy used Bevy's default
+   icosphere, which carries no equirectangular UV layout, so a moon albedo was
+   sampled as one texel. It now uses the shared terrain-frame flight-globe UV
+   sphere. Non-Earth spherical geodesy is documented as an explicit
+   approximation that needs sourced IAU ellipsoid parameters for oblate bodies.
+
 ## Documented, not changed
 
 - The project solar-inertial frame is an improper reflection of ICRF. A
@@ -54,8 +67,10 @@ presentation decision, not silently changed.
   state or individual objects.
 - Non-Earth bodies still use spherical geodesy (Mars/Moon MOLA/LOLA are already
   mean-radius).
-- `SimulationTime` still adds elapsed SI seconds to TDB; the ~3 ms/day
-  approximation is documented and remains unbounded over long missions.
+- `SimulationTime` now derives TDB from the elapsed TT duration through the LSK
+  periodic model. **Corrected 2026-12-14:** the earlier "~3 ms/day" statement
+  described the periodic term's derivative; TDB−TT is bounded by roughly 3 ms
+  and does not accumulate with mission duration.
 - `orbital_elements_from_state` keeps its right-handed +Z convention for
   compatibility, with a doc warning that it is not the project flight frame.
 
@@ -72,7 +87,9 @@ reference_frames filter                                25 passed
 rocket_spawning filter                                 12 passed
 dem_terrain_source filter                              19 passed
 contact / flight_conditions filters                     4 passed
-full --lib suite                                       1486 passed, 7 failed, 1 ignored
+simulation_time / simulation_epoch filters             19 + 9 passed
+rocket::planet filter                                  16 passed
+full --lib suite                                       1488 passed, 7 failed, 1 ignored
 scripts/validate_ephemeris.sh                          15 passed, 0 failed, 0 unverified
 ```
 

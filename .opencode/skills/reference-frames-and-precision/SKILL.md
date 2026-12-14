@@ -81,6 +81,10 @@ render:                     camera-relative Bevy Vec3/Transform only
 - Never derive physics from a rendered transform or absolute `f32` solar position.
 - Never silently mix kilometers, meters, solar display units, degrees, radians,
   real time, and simulation time. Name values with units.
+- `SimulationTime::sim_time_s` is elapsed TT seconds. Derive the TDB coordinate
+  through `LeapSecondTable::epoch_from_tt_julian_date` (LSK `DELTET` model);
+  never add the duration directly to a TDB Julian date. TDB−TT is a bounded
+  periodic offset (~3 ms), not a cumulative drift.
 - Normalize directions only where required and guard zero/non-finite vectors.
 - Document each newly introduced frame's origin, axes, handedness, units, epoch,
   and owning module before implementation.

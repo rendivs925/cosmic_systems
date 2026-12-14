@@ -2109,7 +2109,10 @@ is nonzero.
   tangential deficit behind a large radial component.
 - Documented that `LongArcIntegrationSettings::minimum_step_s` is the error
   controller's retry floor; a clipped final segment may be shorter.
-- Documented the elapsed SI→TDB approximation at `scientific_epoch` (~3 ms/day).
+- Documented the elapsed SI→TDB conversion. **Corrected 2026-12-14:** the
+  TDB−TT offset is a bounded periodic term (~3 ms); `1.55e-8` is its rate, not
+  a cumulative drift. `SimulationTime` now derives TDB from TT with the LSK
+  model instead of relabeling the elapsed seconds as TDB.
 - `deorbit_burn_dv` reuses `circular_speed_mps`/`vis_viva_speed_mps` instead of
   inlining the same formula.
 - Added a one-day production-cadence pin: 1/64 s semi-implicit Euler keeps
