@@ -1,0 +1,86 @@
+# 2026-12-14 — Reference-frame audit fixes: Earth datum, globe UVs, degenerate axis
+
+Scope: the read-only reference-frame audit in this session and the contained
+P0/P1 corrections it identified. Rendering chirality is documented as a
+presentation decision, not silently changed.
+
+## Confirmed defects fixed
+
+1. **Earth DEM vertical datum.** `DemTerrainSource` consumed WGS-84 ellipsoidal
+   heights but every consumer added them to the 6,371,000 m catalog mean radius.
+   The new `DemVerticalDatum::Wgs84Ellipsoidal` adds
+   `wgs84_mean_sphere_offset_m(lat)` at query time to both `height_m` and
+   `sea_level_height_m`, and widens `elevation_bounds_m` by the offset interval.
+   `mean_radius + height` is now the WGS-84 ellipsoid surface, while orthometric
+   relief (`height - sea_level`) is unchanged. Offsets: +7,137.0 m at the
+   equator, −14,247.686 m at the poles, +2,265.803 m at KSC's geocentric
+   latitude (28.4469°). Measured Mars/Moon sources remain mean-radius; the
+   ETOPO1 fallback remains unchanged.
+   - `DemVerticalDatum` is selected only through
+     `EarthTerrainSource::new` / `with_dem_path_and_geoid`; generic
+     `from_path_with_geoid` remains the mean-radius constructor used by tests.
+   - `TerrainSource::radial_datum_offset_m` exposes the datum shift so a site
+     record can recover the original ellipsoidal height.
+   - `LaunchSiteCoordinates.altitude_m` is documented as the terrain reference
+     datum, not directly the ellipsoidal height expected by the pure geodetic
+     conversion.
+
+2. **Textured planet globes were in the wrong mesh frame.** Bevy 0.17's UV
+   sphere has its pole on +Z and longitude +X→+Y; the project body frame is
+   Y-up (+Y north, +Z east) and terrain UVs are `(lon+180)/360, (90-lat)/180`.
+   The mesh-to-terrain mapping was a reflection (det −1), so no rotation could
+   align it. `create_uv_sphere_mesh` and `create_flight_globe_mesh` now use the
+   shared `terrain_frame_uv_sphere_mesh`, which builds the pole on +Y and
+   east-positive longitude with outward winding. A known-coordinate test pins
+   KSC's UV to its authoritative terrain direction.
+
+3. **Degenerate equatorial reference axis.** When the rotation axis was parallel
+   to ICRF +X, `inertial_equatorial_reference_x_axis` fell back to the rotating
+   prime meridian, making RAAN time-dependent. It now projects +X, then +Y, then
+   +Z, and returns a fixed inertial axis. A test with a +X pole and two body
+   spins asserts the reference does not move.
+
+4. **Spherical ENU call sites.** `enu_basis` is a spherical radial basis, but
+   launch pad and contact code passed WGS-84 geodetic latitude directly. They
+   now pass the terrain-radial latitude from `geodetic_to_terrain_lat_lon`.
+   `body_fixed_to_local_tangent` is documented as spherical, not ellipsoid-normal.
+
+## Documented, not changed
+
+- The project solar-inertial frame is an improper reflection of ICRF. A
+  right-handed Bevy camera therefore renders a mirror image. The module docs now
+  state the consequence and the rule: accept it explicitly as a display
+  convention or apply one render-boundary reflection; never change scientific
+  state or individual objects.
+- Non-Earth bodies still use spherical geodesy (Mars/Moon MOLA/LOLA are already
+  mean-radius).
+- `SimulationTime` still adds elapsed SI seconds to TDB; the ~3 ms/day
+  approximation is documented and remains unbounded over long missions.
+- `orbital_elements_from_state` keeps its right-handed +Z convention for
+  compatibility, with a doc warning that it is not the project flight frame.
+
+## Verification
+
+Executed on this checkout (Android aarch64, 0.3.42):
+
+```text
+cargo fmt --check                                      clean
+cargo_android.sh check --tests --features dem          clean
+cargo_android.sh clippy --lib --tests --features dem   5 pre-existing test warnings, 0 crate warnings
+targeted wgs84 / datum / uv sphere / degenerate tests  4 + 1 + 1 passed
+reference_frames filter                                25 passed
+rocket_spawning filter                                 12 passed
+dem_terrain_source filter                              19 passed
+contact / flight_conditions filters                     4 passed
+full --lib suite                                       1486 passed, 7 failed, 1 ignored
+scripts/validate_ephemeris.sh                          15 passed, 0 failed, 0 unverified
+```
+
+The 7 full-suite failures are the pre-existing terrain-payload dependencies
+(`earth_etopo2022_30s_ice_surface_cs2048_v3.csdem`, regional payloads,
+overview albedo and Papuan scatter/LOD). They are not frame or datum
+regressions; the same failure set was present before this change.
+
+Test binaries on this host need `LD_LIBRARY_PATH=/data/data/com.termux/files/usr/lib`
+and `CARGO_MANIFEST_DIR` set when executed directly; the cargo wrapper builds
+them but does not export the runtime library path.

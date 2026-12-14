@@ -45,6 +45,27 @@ render:                     camera-relative Bevy Vec3/Transform only
   fallback for bodies with no kernel orientation; it is not the Earth-fixed
   frame and its phase is zero at every mission start, so never use it for a
   kernel-backed body's ground track.
+- Textured globes must use `terrain_frame_uv_sphere_mesh` from
+  `bevy_adapters/rendering/meshes.rs`. Bevy's built-in UV sphere is Z-up and
+  has the opposite longitude parity; rotating it by the body orientation
+  produces a rotated, mirrored texture. The terrain-frame mesh is Y-up,
+  east-positive, and matches the cube-sphere UVs.
+- Measured Earth DEM heights are WGS-84 ellipsoidal. `DemTerrainSource` adds
+  `wgs84_mean_sphere_offset_m(lat)` so `catalog_mean_radius + height_m` is the
+  ellipsoid surface; `sea_level_height_m` receives the same shift, preserving
+  orthometric relief. `TerrainSource::radial_datum_offset_m` exposes the shift.
+  Do not pass a runtime terrain altitude directly to the pure geodetic
+  conversion as if it were an ellipsoidal height.
+- `enu_basis` is a spherical radial ENU frame at a terrain-radial latitude.
+  Convert a WGS-84 geodetic site through `geodetic_to_terrain_lat_lon` before
+  using it for a body-fixed pad heading.
+- `inertial_equatorial_reference_x_axis` must never fall back to a rotating
+  body-fixed axis; the fallback projects the next ICRF cardinal direction so
+  RAAN stays inertial.
+- The solar-inertial frame is an improper reflection of ICRF. A standard
+  right-handed Bevy camera renders a mirrored image; this is a presentation
+  decision handled once at the render boundary, never by changing physics or
+  flipping individual objects.
 - A SPICE/DE state is barycentric ICRF/J2000 at TDB. Do not relabel it as
   heliocentric or use display units as an intermediary.
 - Heliocentric positions, planet-centered states, and render positions are
