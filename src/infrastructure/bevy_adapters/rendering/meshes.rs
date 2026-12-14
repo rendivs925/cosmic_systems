@@ -20,8 +20,7 @@ pub fn create_uv_sphere_mesh(meshes: &mut ResMut<Assets<Mesh>>, radius: f32) -> 
     #[cfg(not(target_arch = "wasm32"))]
     let (sectors, stacks) = (64, 32);
 
-    let mesh = Sphere::new(radius).mesh().uv(sectors as u32, stacks as u32);
-    meshes.add(mesh)
+    meshes.add(terrain_frame_uv_sphere_mesh(radius, sectors, stacks))
 }
 
 /// Create the continuous globe used outside the local terrain streaming window.
@@ -30,7 +29,74 @@ pub fn create_uv_sphere_mesh(meshes: &mut ResMut<Assets<Mesh>>, radius: f32) -> 
 pub fn create_flight_globe_mesh(meshes: &mut ResMut<Assets<Mesh>>, radius: f32) -> Handle<Mesh> {
     let (sectors, stacks) = flight_globe_resolution();
 
-    meshes.add(Sphere::new(radius).mesh().uv(sectors, stacks))
+    meshes.add(terrain_frame_uv_sphere_mesh(radius, sectors, stacks))
+}
+
+/// UV sphere in the project's terrain body-fixed axes.
+///
+/// Bevy's built-in UV sphere puts its pole on +Z and advances longitude from
+/// +X toward +Y. The project's body-fixed frame is Y-up (+Y north, +Z east),
+/// and the terrain material UVs are `(lon+180)/360, (90-lat)/180`. Rotating the
+/// Bevy mesh by the body orientation therefore leaves the texture rotated and
+/// mirrored. This mesh uses the terrain convention directly:
+///
+/// - `v = 0` is the north pole (+Y), `v = 1` the south pole;
+/// - `u = 0` is longitude -180°, `u = 1` longitude +180°;
+/// - longitude increases toward +Z (east), matching the terrain UVs.
+fn terrain_frame_uv_sphere_mesh(radius: f32, sectors: u32, stacks: u32) -> Mesh {
+    let sectors = sectors.max(3);
+    let stacks = stacks.max(2);
+    let row = (sectors + 1) as usize;
+    let vertex_count = row * (stacks + 1) as usize;
+    let mut positions = Vec::with_capacity(vertex_count);
+    let mut normals = Vec::with_capacity(vertex_count);
+    let mut uvs = Vec::with_capacity(vertex_count);
+
+    for stack in 0..=stacks {
+        let v = stack as f32 / stacks as f32;
+        let latitude = std::f32::consts::FRAC_PI_2 - v * std::f32::consts::PI;
+        let (sin_latitude, cos_latitude) = latitude.sin_cos();
+        for sector in 0..=sectors {
+            let u = sector as f32 / sectors as f32;
+            let longitude = -std::f32::consts::PI + u * TAU;
+            let (sin_longitude, cos_longitude) = longitude.sin_cos();
+            let direction = [
+                cos_latitude * cos_longitude,
+                sin_latitude,
+                cos_latitude * sin_longitude,
+            ];
+            positions.push([
+                direction[0] * radius,
+                direction[1] * radius,
+                direction[2] * radius,
+            ]);
+            normals.push(direction);
+            uvs.push([u, v]);
+        }
+    }
+
+    let mut indices = Vec::with_capacity((sectors * stacks * 6) as usize);
+    for stack in 0..stacks {
+        let first = stack * (sectors + 1);
+        for current in first..first + sectors {
+            let next = current + sectors + 1;
+            if stack != 0 {
+                indices.extend_from_slice(&[current, current + 1, next]);
+            }
+            if stack != stacks - 1 {
+                indices.extend_from_slice(&[current + 1, next + 1, next]);
+            }
+        }
+    }
+
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_indices(Indices::U32(indices))
 }
 
 fn flight_globe_resolution() -> (u32, u32) {
@@ -317,5 +383,75 @@ mod tests {
         assert_eq!(anchor, DVec3::new(2_000_050.0, 25.0, 0.0));
         assert!((points[0] - anchor).abs().max_element() <= 500.0);
         assert!((points[1] - anchor).abs().max_element() <= 500.0);
+    }
+
+    #[test]
+    fn uv_sphere_uses_the_terrain_y_up_convention_and_outward_winding() {
+        let sectors = 64u32;
+        let stacks = 32u32;
+        let mesh = terrain_frame_uv_sphere_mesh(1.0, sectors, stacks);
+        let positions = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .expect("positions")
+            .as_float3()
+            .expect("f32 positions");
+        let normals = mesh
+            .attribute(Mesh::ATTRIBUTE_NORMAL)
+            .expect("normals")
+            .as_float3()
+            .expect("f32 normals");
+        let uvs = mesh.attribute(Mesh::ATTRIBUTE_UV_0).expect("uvs");
+        let bevy_mesh::VertexAttributeValues::Float32x2(uvs) = uvs else {
+            panic!("expected f32x2 uvs");
+        };
+
+        // v = 0 is the north pole on +Y, not Bevy's +Z.
+        assert!(Vec3::from(positions[0]).distance(Vec3::Y) < 1.0e-6);
+        // u = 0.5, v = 0.5 is longitude 0 on the equator (+X).
+        let equator_index = (stacks / 2) as usize * (sectors as usize + 1) + (sectors / 2) as usize;
+        assert!(Vec3::from(positions[equator_index]).distance(Vec3::X) < 1.0e-6);
+
+        // A known geographic coordinate lands on the authoritative terrain
+        // direction (within one grid cell).
+        let latitude_deg = 28.6084;
+        let longitude_deg = -80.6043;
+        let u = (longitude_deg as f32 + 180.0) / 360.0;
+        let v = (90.0 - latitude_deg as f32) / 180.0;
+        let sector = (u * sectors as f32).round() as usize;
+        let stack = (v * stacks as f32).round() as usize;
+        let index = stack * (sectors as usize + 1) + sector;
+        let expected = crate::domain::services::reference_frames::terrain_lat_lon_to_body_fixed(
+            latitude_deg,
+            longitude_deg,
+        )
+        .as_vec3();
+        let actual = Vec3::from(positions[index]).normalize();
+        assert!(
+            actual.dot(expected) > 0.997,
+            "terrain UV vertex was {actual:?}, expected {expected:?}"
+        );
+        assert!((uvs[index][0] - sector as f32 / sectors as f32).abs() < 1.0e-6);
+        assert!((uvs[index][1] - stack as f32 / stacks as f32).abs() < 1.0e-6);
+
+        // Every triangle must wind outward, or the globe renders inside-out.
+        let indices = mesh.indices().expect("indices");
+        let bevy_mesh::Indices::U32(indices) = indices else {
+            panic!("expected u32 indices");
+        };
+        let triangle_count = indices.len() / 3;
+        for triangle in 0..triangle_count {
+            let a = indices[triangle * 3] as usize;
+            let b = indices[triangle * 3 + 1] as usize;
+            let c = indices[triangle * 3 + 2] as usize;
+            let face_normal = (Vec3::from(positions[b]) - Vec3::from(positions[a]))
+                .cross(Vec3::from(positions[c]) - Vec3::from(positions[a]));
+            let vertex_normal =
+                (Vec3::from(normals[a]) + Vec3::from(normals[b]) + Vec3::from(normals[c]))
+                    .normalize_or_zero();
+            assert!(
+                face_normal.dot(vertex_normal) > 0.0,
+                "triangle {triangle} winds inward"
+            );
+        }
     }
 }
