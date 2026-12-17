@@ -58,6 +58,14 @@ chirality is documented as a presentation decision, not silently changed.
    sphere. Non-Earth spherical geodesy is documented as an explicit
    approximation that needs sourced IAU ellipsoid parameters for oblate bodies.
 
+7. **Patch-level datum error.** `DemTerrainSource::patch_geometric_error`
+   combines the stored patch height error with the latitude-dependent datum
+   offset range sampled at the patch corners and center. Coarse patches keep
+   their wider ellipsoid offset error; fine patches shrink it.
+
+8. **Moon rotation.** Kernel-backed rocket moons now take their rotation from
+   the shared ephemeris `BodyOrientation` instead of staying at identity.
+
 ## Documented, not changed
 
 - The project solar-inertial frame is an improper reflection of ICRF. A
@@ -85,11 +93,11 @@ cargo_android.sh clippy --lib --tests --features dem   5 pre-existing test warni
 targeted wgs84 / datum / uv sphere / degenerate tests  4 + 1 + 1 passed
 reference_frames filter                                25 passed
 rocket_spawning filter                                 12 passed
-dem_terrain_source filter                              19 passed
+dem_terrain_source filter                              20 passed
 contact / flight_conditions filters                     4 passed
 simulation_time / simulation_epoch filters             19 + 9 passed
 rocket::planet filter                                  16 passed
-full --lib suite                                       1488 passed, 7 failed, 1 ignored
+full --lib suite                                       1489 passed, 7 failed, 1 ignored
 scripts/validate_ephemeris.sh                          15 passed, 0 failed, 0 unverified
 ```
 
