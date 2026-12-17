@@ -82,6 +82,13 @@ chirality is documented as a presentation decision, not silently changed.
     future sourced Mars/Jupiter/Saturn ellipsoid only needs to return this
     variant. Invalid parameters fall back to a sphere without NaNs.
 
+11. **f64 launch-site coordinates.** `LaunchSiteCoordinates` latitude, longitude
+    and altitude are now f64, removing the ~0.6 m f32 site quantization. The
+    two committed ascent baselines were re-recorded through the explicit
+    `REGRESSION_RECORD` workflow because the f64 site shifts the early ascent
+    by ~0.25 m, beyond the 1 mm baseline tolerance. The KSC Earth-fixed
+    validation residual dropped from 0.4786 m to 0.4034 m against the 1 m budget.
+
 ## Documented, not changed
 
 - The project solar-inertial frame is an improper reflection of ICRF. A
@@ -115,7 +122,7 @@ simulation_time / simulation_epoch filters             19 + 9 passed
 rocket::planet filter                                  16 passed
 physics_orbital / simulation_analysis filters          31 + 6 passed
 full --lib suite                                       1492 passed, 7 failed, 1 ignored
-scripts/validate_ephemeris.sh                          15 passed, 0 failed, 0 unverified
+scripts/validate_ephemeris.sh                          15 passed, 0 failed, 0 unverified (KSC residual 0.4034 m)
 ```
 
 The 7 full-suite failures are the pre-existing terrain-payload dependencies

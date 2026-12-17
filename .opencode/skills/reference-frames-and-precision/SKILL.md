@@ -87,6 +87,8 @@ render:                     camera-relative Bevy Vec3/Transform only
 - Never derive physics from a rendered transform or absolute `f32` solar position.
 - Never silently mix kilometers, meters, solar display units, degrees, radians,
   real time, and simulation time. Name values with units.
+- `LaunchSiteCoordinates` latitude, longitude and altitude are f64. Keep them
+  f64 through conversion; do not round a site record to f32.
 - `SimulationTime::sim_time_s` is elapsed TT seconds. Derive the TDB coordinate
   through `LeapSecondTable::epoch_from_tt_julian_date` (LSK `DELTET` model);
   never add the duration directly to a TDB Julian date. TDB−TT is a bounded
