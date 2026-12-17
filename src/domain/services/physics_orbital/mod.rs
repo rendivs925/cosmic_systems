@@ -17,8 +17,9 @@ pub use state_orbits::{
     apsis_endpoints_from_state, circular_speed_mps, circularize_burn_dv, conic_periapsis_radius_m,
     hohmann_transfer_dv, orbital_elements_from_state,
     orbital_elements_from_state_in_reference_frame, orbital_elements_from_state_in_reflected_frame,
-    plane_change_dv, specific_orbital_energy, vis_viva_speed_mps, ApsisEndpoints,
-    LowEarthOrbitTarget, StateVectorOrbitalElements, APSIS_ECCENTRICITY_EPSILON,
+    orbital_elements_from_state_in_right_handed_ecliptic_frame, plane_change_dv,
+    specific_orbital_energy, vis_viva_speed_mps, ApsisEndpoints, LowEarthOrbitTarget,
+    StateVectorOrbitalElements, APSIS_ECCENTRICITY_EPSILON,
 };
 
 #[cfg(test)]
@@ -48,6 +49,19 @@ mod tests {
         assert!((elements.inclination_rad - 0.0).abs() < 1e-6);
         assert!((elements.apoapsis_m - r).abs() < 1.0);
         assert!((elements.periapsis_m - r).abs() < 1.0);
+    }
+
+    #[test]
+    fn explicit_right_handed_ecliptic_entry_matches_the_default_constructor() {
+        let r = 6_771_000.0;
+        let v = (EARTH_MU / r).sqrt();
+        let position = DVec3::new(r, 0.0, 0.0);
+        let velocity = DVec3::new(0.0, v, 0.0);
+        let default = orbital_elements_from_state(position, velocity, EARTH_MU);
+        let explicit = orbital_elements_from_state_in_right_handed_ecliptic_frame(
+            position, velocity, EARTH_MU,
+        );
+        assert_eq!(default, explicit);
     }
 
     #[test]

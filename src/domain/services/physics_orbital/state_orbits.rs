@@ -3,7 +3,8 @@
 
 use crate::domain::math::DVec3;
 
-/// Orbital elements computed from state vectors in planet-centered inertial frame.
+/// Orbital elements computed from state vectors in the reference frame
+/// selected by the extractor (see the explicit reference-frame functions).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StateVectorOrbitalElements {
     pub semi_major_axis_m: f64,
@@ -264,6 +265,16 @@ pub fn apsis_endpoints_from_state(
 /// callers that genuinely hold right-handed ecliptic states and read only
 /// frame-independent scalars.
 pub fn orbital_elements_from_state(
+    position_m: DVec3,
+    velocity_mps: DVec3,
+    mu: f64,
+) -> StateVectorOrbitalElements {
+    orbital_elements_from_state_in_right_handed_ecliptic_frame(position_m, velocity_mps, mu)
+}
+
+/// Explicitly named form of [`orbital_elements_from_state`] for callers that
+/// hold right-handed ecliptic state vectors (`+Z` normal, `+X` zero longitude).
+pub fn orbital_elements_from_state_in_right_handed_ecliptic_frame(
     position_m: DVec3,
     velocity_mps: DVec3,
     mu: f64,

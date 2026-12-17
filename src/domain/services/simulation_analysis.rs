@@ -300,6 +300,10 @@ pub fn analyze_simulation_artifact(
         .filter(|mu| mu.is_finite() && *mu > 0.0)
         .and_then(|mu| {
             let energy = specific_orbital_energy(final_position_m, final_velocity_mps, mu)?;
+            // Only frame-independent scalars (a, e) are read here. The artifact
+            // state is planet-centered inertial (the reflected frame), so do
+            // not consume the angle fields of this right-handed-constructor
+            // result; callers needing angles must use the explicit frame.
             let elements = orbital_elements_from_state(final_position_m, final_velocity_mps, mu);
             (elements.semi_major_axis_m.is_finite() && elements.eccentricity.is_finite())
                 .then_some((energy, elements.semi_major_axis_m, elements.eccentricity))
