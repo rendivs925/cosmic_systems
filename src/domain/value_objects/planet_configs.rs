@@ -81,7 +81,11 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.034,
         parent_entity: None,
         has_ocean: false,
-        ellipsoid: None,
+        // Sourced from NASA NSSDC Mercury Fact Sheet (2024-01-11): equatorial radius 2440.5 km, polar 2438.3 km, flattening 0.0009.
+        ellipsoid: Some(PlanetEllipsoid {
+            semi_major_axis_m: 2_440_500.0,
+            inverse_flattening: 1_111.111_111_111,
+        }),
     },
     PlanetConfig {
         name: "Venus",
@@ -206,7 +210,11 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Earth"),
         has_ocean: false,
-        ellipsoid: None,
+        // Sourced from NASA NSSDC Moon Fact Sheet (2024-01-11): equatorial radius 1738.1 km, polar 1736.0 km, flattening 0.0012.
+        ellipsoid: Some(PlanetEllipsoid {
+            semi_major_axis_m: 1_738_100.0,
+            inverse_flattening: 833.333_333_333,
+        }),
     },
     PlanetConfig {
         name: "Phobos",

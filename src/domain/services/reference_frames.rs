@@ -1135,23 +1135,24 @@ mod tests {
 
     #[test]
     fn non_earth_bodies_without_ellipsoid_retain_spherical_geodesy() {
-        let mercury = PlanetFactory::create_by_name("Mercury").unwrap();
+        // Venus is spherical within the quoted fact-sheet precision.
+        let venus = PlanetFactory::create_by_name("Venus").unwrap();
         let site = LaunchSiteCoordinates::new(
-            CelestialBodyId::new("Mercury".to_string()).unwrap(),
+            CelestialBodyId::new("Venus".to_string()).unwrap(),
             30.0,
             45.0,
             100.0,
         );
-        let position = geodetic_to_body_fixed(&site, &mercury);
+        let position = geodetic_to_body_fixed(&site, &venus);
 
         assert_eq!(
-            geodetic_datum(&mercury),
+            geodetic_datum(&venus),
             GeodeticDatum::Spherical {
-                radius_m: planet_radius_m(&mercury)
+                radius_m: planet_radius_m(&venus)
             }
         );
-        assert!((position.length() - (planet_radius_m(&mercury) + 100.0)).abs() < 1e-6);
-        let back = body_fixed_to_geodetic(position, &mercury);
+        assert!((position.length() - (planet_radius_m(&venus) + 100.0)).abs() < 1e-6);
+        let back = body_fixed_to_geodetic(position, &venus);
         assert!((back.latitude_deg - site.latitude_deg).abs() < 1e-4);
         assert!((back.longitude_deg - site.longitude_deg).abs() < 1e-4);
         assert!((back.altitude_m - site.altitude_m).abs() < 1e-3);
@@ -1188,7 +1189,9 @@ mod tests {
         assert!((back.altitude_m - site.altitude_m).abs() < 0.1);
 
         // Jupiter/Saturn/Uranus/Neptune are also ellipsoid-declared.
-        for name in ["Jupiter", "Saturn", "Uranus", "Neptune"] {
+        for name in [
+            "Mercury", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Moon",
+        ] {
             let planet = PlanetFactory::create_by_name(name).unwrap();
             assert!(matches!(
                 geodetic_datum(&planet),

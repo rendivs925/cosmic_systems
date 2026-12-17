@@ -758,7 +758,10 @@ impl MoonTerrainSource {
 
     pub fn with_dem_path(path: impl AsRef<Path>) -> Result<Self, DemError> {
         Ok(Self {
-            source: Arc::new(DemTerrainSource::from_path(path)?),
+            source: Arc::new(DemTerrainSource::from_path_with_datum(
+                path,
+                catalog_body_vertical_datum("Moon"),
+            )?),
         })
     }
 }
@@ -767,6 +770,11 @@ impl MoonTerrainSource {
 impl TerrainSource for MoonTerrainSource {
     fn height_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
         self.source.height_m(latitude_deg, longitude_deg)
+    }
+
+    fn radial_datum_offset_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
+        self.source
+            .radial_datum_offset_m(latitude_deg, longitude_deg)
     }
 
     fn elevation_bounds_m(&self) -> ElevationBounds {
@@ -787,15 +795,15 @@ impl TerrainSource for MoonTerrainSource {
 /// datum adds the catalog ellipsoid-to-mean-radius offset so the mounted
 /// surface coincides with the Mars reference ellipsoid.
 #[cfg(feature = "dem")]
-fn mars_vertical_datum() -> DemVerticalDatum {
-    let Some(mars) = PlanetFactory::create_by_name("Mars") else {
+fn catalog_body_vertical_datum(name: &str) -> DemVerticalDatum {
+    let Some(planet) = PlanetFactory::create_by_name(name) else {
         return DemVerticalDatum::MeanRadius;
     };
-    match mars.ellipsoid {
+    match planet.ellipsoid {
         Some(ellipsoid) => DemVerticalDatum::EllipsoidOffset {
             semi_major_axis_m: ellipsoid.semi_major_axis_m,
             inverse_flattening: ellipsoid.inverse_flattening,
-            mean_radius_m: f64::from(mars.radius_km) * 1_000.0,
+            mean_radius_m: f64::from(planet.radius_km) * 1_000.0,
         },
         None => DemVerticalDatum::MeanRadius,
     }
@@ -817,7 +825,7 @@ impl MarsTerrainSource {
         Ok(Self {
             source: Arc::new(DemTerrainSource::from_path_with_datum(
                 path,
-                mars_vertical_datum(),
+                catalog_body_vertical_datum("Mars"),
             )?),
         })
     }
