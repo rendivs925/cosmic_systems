@@ -17,6 +17,7 @@ use crate::domain::services::ephemeris::NaifBodyId;
 use crate::domain::services::physics::calculate_planet_position_f64;
 use crate::domain::services::physics_orbital::MOON_ORBIT_SCALE;
 use crate::domain::services::planet_factory::PlanetFactory;
+use crate::domain::services::reference_frames::body_fixed_to_planet_inertial_rotation;
 use crate::domain::services::simulation_time::SimulationTime;
 use crate::domain::services::terrain_source::ElevationBounds;
 use crate::domain::value_objects::atmospheric_optics::AtmosphericOptics;
@@ -743,6 +744,12 @@ pub fn update_rocket_planets(
             {
                 transform.translation =
                     (planet_center_flight.as_dvec3() + moon_relative_to_bound.position_m).as_vec3();
+                if let Some(orientation) =
+                    ephemeris_snapshot.orientation_for_catalog_body(&rocket_moon.name)
+                {
+                    transform.rotation =
+                        body_fixed_to_planet_inertial_rotation(orientation).as_quat();
+                }
                 continue;
             }
             // Only moons absent from the satellite kernel coverage fall through
