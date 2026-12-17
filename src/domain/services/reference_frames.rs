@@ -188,7 +188,23 @@ pub fn wgs84_mean_sphere_offset_bounds_m(mean_radius_m: f64) -> (f64, f64) {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum GeodeticDatum {
     Wgs84,
-    Spherical { radius_m: f64 },
+    /// A general oblate ellipsoid with a sourced semi-major axis and inverse
+    /// flattening (`1/f`). Use this for non-Earth bodies once their IAU
+    /// parameters are pinned; `geodetic_datum` does not invent them.
+    Ellipsoid {
+        semi_major_axis_m: f64,
+        inverse_flattening: f64,
+    },
+    Spherical {
+        radius_m: f64,
+    },
+}
+
+fn valid_ellipsoid(semi_major_axis_m: f64, inverse_flattening: f64) -> bool {
+    semi_major_axis_m.is_finite()
+        && semi_major_axis_m > 0.0
+        && inverse_flattening.is_finite()
+        && inverse_flattening > 1.0
 }
 
 /// Earth uses WGS-84. Bodies without an explicitly approved ellipsoid retain
@@ -213,35 +229,82 @@ pub fn geodetic_datum(planet: &Planet) -> GeodeticDatum {
 // ---------------------------------------------------------------------------
 
 /// Map geodetic latitude/longitude/ellipsoidal height to the terrain
-/// body-fixed axes in meters. Earth uses WGS-84; all other bodies use their
-/// explicit spherical datum.
+/// body-fixed axes in meters for the body's selected datum.
 pub fn geodetic_to_body_fixed(site: &LaunchSiteCoordinates, planet: &Planet) -> DVec3 {
+    geodetic_to_body_fixed_in_datum(site, geodetic_datum(planet))
+}
+
+/// As [`geodetic_to_body_fixed`], with an explicit datum. This is the entry
+/// point for a body whose sourced ellipsoid parameters are not yet wired into
+/// [`geodetic_datum`]. Invalid ellipsoid parameters fall back to a sphere of
+/// the semi-major axis rather than producing non-finite coordinates.
+pub fn geodetic_to_body_fixed_in_datum(
+    site: &LaunchSiteCoordinates,
+    datum: GeodeticDatum,
+) -> DVec3 {
     let lat_rad = (site.latitude_deg as f64).to_radians();
     let lon_rad = (site.longitude_deg as f64).to_radians();
     let height_m = site.altitude_m as f64;
 
-    match geodetic_datum(planet) {
-        GeodeticDatum::Wgs84 => {
-            let flattening = 1.0 / WGS84_INVERSE_FLATTENING;
-            let eccentricity_squared = flattening * (2.0 - flattening);
-            let prime_vertical_radius_m = WGS84_SEMI_MAJOR_AXIS_M
-                / (1.0 - eccentricity_squared * lat_rad.sin().powi(2)).sqrt();
-            let x = (prime_vertical_radius_m + height_m) * lat_rad.cos() * lon_rad.cos();
-            let east = (prime_vertical_radius_m + height_m) * lat_rad.cos() * lon_rad.sin();
-            let north =
-                (prime_vertical_radius_m * (1.0 - eccentricity_squared) + height_m) * lat_rad.sin();
-            // Terrain's established axes are x/lon0, y/north, z/east.
-            DVec3::new(x, north, east)
+    match datum {
+        GeodeticDatum::Wgs84 => ellipsoid_to_body_fixed(
+            lat_rad,
+            lon_rad,
+            height_m,
+            WGS84_SEMI_MAJOR_AXIS_M,
+            WGS84_INVERSE_FLATTENING,
+        ),
+        GeodeticDatum::Ellipsoid {
+            semi_major_axis_m,
+            inverse_flattening,
+        } if valid_ellipsoid(semi_major_axis_m, inverse_flattening) => ellipsoid_to_body_fixed(
+            lat_rad,
+            lon_rad,
+            height_m,
+            semi_major_axis_m,
+            inverse_flattening,
+        ),
+        GeodeticDatum::Ellipsoid {
+            semi_major_axis_m, ..
+        } => {
+            let radius_m = if semi_major_axis_m.is_finite() && semi_major_axis_m > 0.0 {
+                semi_major_axis_m
+            } else {
+                1.0
+            };
+            spherical_to_body_fixed(lat_rad, lon_rad, height_m, radius_m)
         }
         GeodeticDatum::Spherical { radius_m } => {
-            let radius_with_height_m = radius_m + height_m;
-            DVec3::new(
-                radius_with_height_m * lat_rad.cos() * lon_rad.cos(),
-                radius_with_height_m * lat_rad.sin(),
-                radius_with_height_m * lat_rad.cos() * lon_rad.sin(),
-            )
+            spherical_to_body_fixed(lat_rad, lon_rad, height_m, radius_m)
         }
     }
+}
+
+fn ellipsoid_to_body_fixed(
+    lat_rad: f64,
+    lon_rad: f64,
+    height_m: f64,
+    semi_major_axis_m: f64,
+    inverse_flattening: f64,
+) -> DVec3 {
+    let flattening = 1.0 / inverse_flattening;
+    let eccentricity_squared = flattening * (2.0 - flattening);
+    let prime_vertical_radius_m =
+        semi_major_axis_m / (1.0 - eccentricity_squared * lat_rad.sin().powi(2)).sqrt();
+    let x = (prime_vertical_radius_m + height_m) * lat_rad.cos() * lon_rad.cos();
+    let east = (prime_vertical_radius_m + height_m) * lat_rad.cos() * lon_rad.sin();
+    let north = (prime_vertical_radius_m * (1.0 - eccentricity_squared) + height_m) * lat_rad.sin();
+    // Terrain's established axes are x/lon0, y/north, z/east.
+    DVec3::new(x, north, east)
+}
+
+fn spherical_to_body_fixed(lat_rad: f64, lon_rad: f64, height_m: f64, radius_m: f64) -> DVec3 {
+    let radius_with_height_m = radius_m + height_m;
+    DVec3::new(
+        radius_with_height_m * lat_rad.cos() * lon_rad.cos(),
+        radius_with_height_m * lat_rad.sin(),
+        radius_with_height_m * lat_rad.cos() * lon_rad.sin(),
+    )
 }
 
 /// Convert a geodetic surface location to the radial latitude/longitude used by
@@ -287,59 +350,95 @@ pub fn terrain_lat_lon_to_body_fixed(latitude_deg: f64, longitude_deg: f64) -> D
 /// Map a terrain body-fixed position (meters) back to its body's
 /// documented geodetic datum.
 pub fn body_fixed_to_geodetic(pos_bf: DVec3, planet: &Planet) -> LaunchSiteCoordinates {
-    let (lat_rad, lon_rad, height_m) = match geodetic_datum(planet) {
-        GeodeticDatum::Wgs84 => {
-            let x = pos_bf.x;
-            let east = pos_bf.z;
-            let north = pos_bf.y;
-            let semi_minor_axis_m =
-                WGS84_SEMI_MAJOR_AXIS_M * (1.0 - 1.0 / WGS84_INVERSE_FLATTENING);
-            let eccentricity_squared = 1.0
-                - (semi_minor_axis_m * semi_minor_axis_m)
-                    / (WGS84_SEMI_MAJOR_AXIS_M * WGS84_SEMI_MAJOR_AXIS_M);
-            let second_eccentricity_squared = (WGS84_SEMI_MAJOR_AXIS_M.powi(2)
-                - semi_minor_axis_m.powi(2))
-                / semi_minor_axis_m.powi(2);
-            let horizontal_m = x.hypot(east);
-            if horizontal_m < 1.0e-9 {
-                (
-                    north.signum() * std::f64::consts::FRAC_PI_2,
-                    0.0,
-                    north.abs() - semi_minor_axis_m,
-                )
+    let planet_id = CelestialBodyId::new(planet.name.clone())
+        .expect("planet names are validated at catalog construction");
+    body_fixed_to_geodetic_in_datum(pos_bf, &planet_id, geodetic_datum(planet))
+}
+
+/// As [`body_fixed_to_geodetic`], with an explicit datum. Invalid ellipsoid
+/// parameters fall back to a sphere of the semi-major axis, matching
+/// [`geodetic_to_body_fixed_in_datum`].
+pub fn body_fixed_to_geodetic_in_datum(
+    pos_bf: DVec3,
+    planet_id: &CelestialBodyId,
+    datum: GeodeticDatum,
+) -> LaunchSiteCoordinates {
+    let (lat_rad, lon_rad, height_m) = match datum {
+        GeodeticDatum::Wgs84 => body_fixed_to_geodetic_ellipsoid(
+            pos_bf,
+            WGS84_SEMI_MAJOR_AXIS_M,
+            WGS84_INVERSE_FLATTENING,
+        ),
+        GeodeticDatum::Ellipsoid {
+            semi_major_axis_m,
+            inverse_flattening,
+        } if valid_ellipsoid(semi_major_axis_m, inverse_flattening) => {
+            body_fixed_to_geodetic_ellipsoid(pos_bf, semi_major_axis_m, inverse_flattening)
+        }
+        GeodeticDatum::Ellipsoid {
+            semi_major_axis_m, ..
+        } => {
+            let radius_m = if semi_major_axis_m.is_finite() && semi_major_axis_m > 0.0 {
+                semi_major_axis_m
             } else {
-                let theta =
-                    (north * WGS84_SEMI_MAJOR_AXIS_M).atan2(horizontal_m * semi_minor_axis_m);
-                let lat_rad = (north
-                    + second_eccentricity_squared * semi_minor_axis_m * theta.sin().powi(3))
-                .atan2(
-                    horizontal_m
-                        - eccentricity_squared * WGS84_SEMI_MAJOR_AXIS_M * theta.cos().powi(3),
-                );
-                let prime_vertical_radius_m = WGS84_SEMI_MAJOR_AXIS_M
-                    / (1.0 - eccentricity_squared * lat_rad.sin().powi(2)).sqrt();
-                (
-                    lat_rad,
-                    east.atan2(x),
-                    horizontal_m / lat_rad.cos() - prime_vertical_radius_m,
-                )
-            }
+                1.0
+            };
+            body_fixed_to_geodetic_sphere(pos_bf, radius_m)
         }
-        GeodeticDatum::Spherical { radius_m } => {
-            let radius_with_height_m = pos_bf.length();
-            (
-                (pos_bf.y / radius_with_height_m).clamp(-1.0, 1.0).asin(),
-                pos_bf.z.atan2(pos_bf.x),
-                radius_with_height_m - radius_m,
-            )
-        }
+        GeodeticDatum::Spherical { radius_m } => body_fixed_to_geodetic_sphere(pos_bf, radius_m),
     };
     LaunchSiteCoordinates::new(
-        CelestialBodyId::new(planet.name.clone())
-            .expect("planet names are validated at catalog construction"),
+        planet_id.clone(),
         lat_rad.to_degrees() as f32,
         lon_rad.to_degrees() as f32,
         height_m as f32,
+    )
+}
+
+fn body_fixed_to_geodetic_ellipsoid(
+    pos_bf: DVec3,
+    semi_major_axis_m: f64,
+    inverse_flattening: f64,
+) -> (f64, f64, f64) {
+    let x = pos_bf.x;
+    let east = pos_bf.z;
+    let north = pos_bf.y;
+    let semi_minor_axis_m = semi_major_axis_m * (1.0 - 1.0 / inverse_flattening);
+    let eccentricity_squared =
+        1.0 - (semi_minor_axis_m * semi_minor_axis_m) / (semi_major_axis_m * semi_major_axis_m);
+    let second_eccentricity_squared =
+        (semi_major_axis_m.powi(2) - semi_minor_axis_m.powi(2)) / semi_minor_axis_m.powi(2);
+    let horizontal_m = x.hypot(east);
+    if horizontal_m < 1.0e-9 {
+        (
+            north.signum() * std::f64::consts::FRAC_PI_2,
+            0.0,
+            north.abs() - semi_minor_axis_m,
+        )
+    } else {
+        let theta = (north * semi_major_axis_m).atan2(horizontal_m * semi_minor_axis_m);
+        let lat_rad = (north
+            + second_eccentricity_squared * semi_minor_axis_m * theta.sin().powi(3))
+        .atan2(horizontal_m - eccentricity_squared * semi_major_axis_m * theta.cos().powi(3));
+        let prime_vertical_radius_m =
+            semi_major_axis_m / (1.0 - eccentricity_squared * lat_rad.sin().powi(2)).sqrt();
+        (
+            lat_rad,
+            east.atan2(x),
+            horizontal_m / lat_rad.cos() - prime_vertical_radius_m,
+        )
+    }
+}
+
+fn body_fixed_to_geodetic_sphere(pos_bf: DVec3, radius_m: f64) -> (f64, f64, f64) {
+    let radius_with_height_m = pos_bf.length();
+    if radius_with_height_m <= 0.0 {
+        return (0.0, 0.0, -radius_m);
+    }
+    (
+        (pos_bf.y / radius_with_height_m).clamp(-1.0, 1.0).asin(),
+        pos_bf.z.atan2(pos_bf.x),
+        radius_with_height_m - radius_m,
     )
 }
 
@@ -1289,6 +1388,45 @@ mod tests {
         assert!((round_trip_site.latitude_deg - site.latitude_deg).abs() < 1.0e-4);
         assert!((round_trip_site.longitude_deg - site.longitude_deg).abs() < 1e-4);
         assert!((round_trip_site.altitude_m - site.altitude_m).abs() < 0.1);
+    }
+
+    #[test]
+    fn general_ellipsoid_datum_matches_wgs84_and_round_trips() {
+        let planet = earth();
+        let site = ksc();
+        let wgs84 = geodetic_to_body_fixed(&site, &planet);
+        let explicit_datum = GeodeticDatum::Ellipsoid {
+            semi_major_axis_m: WGS84_SEMI_MAJOR_AXIS_M,
+            inverse_flattening: WGS84_INVERSE_FLATTENING,
+        };
+        let explicit = geodetic_to_body_fixed_in_datum(&site, explicit_datum);
+        assert!((wgs84 - explicit).length() < 1.0e-9);
+
+        let back =
+            body_fixed_to_geodetic_in_datum(explicit, &CelestialBodyId::earth(), explicit_datum);
+        assert!((back.latitude_deg - site.latitude_deg).abs() < 1.0e-4);
+        assert!((back.longitude_deg - site.longitude_deg).abs() < 1.0e-4);
+        assert!((back.altitude_m - site.altitude_m).abs() < 0.1);
+
+        // Synthetic parameters only: prove the general ellipsoid path without
+        // claiming a planetary reference frame.
+        let synthetic = GeodeticDatum::Ellipsoid {
+            semi_major_axis_m: 6_500_000.0,
+            inverse_flattening: 200.0,
+        };
+        let site = LaunchSiteCoordinates::new(CelestialBodyId::earth(), 35.0, 140.0, 1_200.0);
+        let position = geodetic_to_body_fixed_in_datum(&site, synthetic);
+        let recovered =
+            body_fixed_to_geodetic_in_datum(position, &CelestialBodyId::earth(), synthetic);
+        assert!((recovered.latitude_deg - site.latitude_deg).abs() < 1.0e-4);
+        assert!((recovered.longitude_deg - site.longitude_deg).abs() < 1.0e-4);
+        assert!((recovered.altitude_m - site.altitude_m).abs() < 0.1);
+
+        let invalid = GeodeticDatum::Ellipsoid {
+            semi_major_axis_m: 6_500_000.0,
+            inverse_flattening: 0.5,
+        };
+        assert!(geodetic_to_body_fixed_in_datum(&site, invalid).is_finite());
     }
 
     #[test]
