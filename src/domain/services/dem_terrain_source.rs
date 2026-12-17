@@ -760,6 +760,33 @@ impl DemTerrainSource {
     pub fn resolution(&self) -> u32 {
         self.dem.resolution()
     }
+
+    /// Conservative interval of the latitude-dependent datum offset over one
+    /// patch. The offset is smooth, so five samples cover it well for LOD error;
+    /// use the exact loop over corners plus center and keep the extremes.
+    fn patch_datum_offset_range_m(&self, patch: &TerrainPatch) -> Option<(f64, f64)> {
+        if self.datum == DemVerticalDatum::MeanRadius {
+            return None;
+        }
+        let (u0, v0, u1, v1) = patch.uv_bounds();
+        let samples = [
+            (u0, v0),
+            (u1, v0),
+            (u0, v1),
+            (u1, v1),
+            ((u0 + u1) * 0.5, (v0 + v1) * 0.5),
+        ];
+        let mut minimum_m = f64::INFINITY;
+        let mut maximum_m = f64::NEG_INFINITY;
+        for (u, v) in samples {
+            let direction = face_uv_to_direction(patch.face, u, v);
+            let (latitude_deg, _) = body_fixed_to_terrain_lat_lon(direction);
+            let offset_m = self.datum.offset_m(latitude_deg);
+            minimum_m = minimum_m.min(offset_m);
+            maximum_m = maximum_m.max(offset_m);
+        }
+        (maximum_m > minimum_m).then_some((minimum_m, maximum_m))
+    }
 }
 
 impl TerrainSource for DemTerrainSource {
@@ -792,7 +819,15 @@ impl TerrainSource for DemTerrainSource {
     }
 
     fn patch_geometric_error(&self, patch: &TerrainPatch) -> PatchGeometricError {
-        self.dem.patch_geometric_error(patch)
+        let base = self.dem.patch_geometric_error(patch);
+        let Some((minimum_offset_m, maximum_offset_m)) = self.patch_datum_offset_range_m(patch)
+        else {
+            return base;
+        };
+        base.combine(PatchGeometricError::from_elevation_bounds(
+            minimum_offset_m,
+            maximum_offset_m,
+        ))
     }
 
     fn sea_level_height_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
@@ -1326,6 +1361,57 @@ mod tests {
         let bounds = source.elevation_bounds_m();
         assert!(bounds.min_m <= -14_247.0);
         assert!(bounds.max_m >= 7_137.0);
+    }
+
+    #[test]
+    fn patch_geometric_error_includes_the_datum_offset_range() {
+        let dem_spec = GlobalRasterSpec {
+            columns: 4,
+            rows: 2,
+            longitude_origin_deg: -135.0,
+            longitude_step_deg: 90.0,
+            longitude_period_columns: 4,
+            latitude_origin_deg: 45.0,
+            latitude_step_deg: 90.0,
+            height_scale_m: 1.0,
+        };
+        let geoid_spec = GlobalRasterSpec {
+            height_scale_m: 0.01,
+            ..dem_spec
+        };
+        let zeros = |value: i16| -> Vec<u8> {
+            std::iter::repeat_n(value, 8)
+                .flat_map(i16::to_le_bytes)
+                .collect()
+        };
+        let dem = CubeSphereDem::from_global_raster_raw(&zeros(0), dem_spec, 2).unwrap();
+        let geoid = GeoidModel::from_raw(zeros(0), geoid_spec).unwrap();
+        let source = DemTerrainSource::from_dem_with_geoid_and_datum(
+            dem,
+            Arc::new(geoid),
+            DemVerticalDatum::Wgs84Ellipsoidal {
+                mean_radius_m: 6_371_000.0,
+            },
+        );
+
+        let root = TerrainPatch::root(CubeFace::PosX);
+        let root_error = source.patch_geometric_error(&root);
+        assert!(
+            root_error.elevation_range_m > 1_000.0,
+            "coarse patch must include the ellipsoid offset range, got {}",
+            root_error.elevation_range_m
+        );
+
+        let equator = TerrainPatch::for_direction(DVec3::X, 8);
+        let fine_error = source.patch_geometric_error(&equator);
+        assert!(
+            fine_error.elevation_range_m > 0.0,
+            "a non-equatorial fine patch still has a small datum range"
+        );
+        assert!(
+            fine_error.elevation_range_m < root_error.elevation_range_m,
+            "datum error must shrink with patch size"
+        );
     }
 
     #[test]
