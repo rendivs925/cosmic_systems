@@ -134,23 +134,32 @@ pub const WGS84_INVERSE_FLATTENING: f64 = 298.257_223_563;
 pub const WGS84_SEMI_MINOR_AXIS_M: f64 =
     WGS84_SEMI_MAJOR_AXIS_M * (1.0 - 1.0 / WGS84_INVERSE_FLATTENING);
 
-/// Radial distance from the Earth centre to the WGS-84 ellipsoid along a
+/// Radial distance from the body centre to an oblate ellipsoid along a
 /// **geocentric** latitude direction, in meters.
 ///
 /// Terrain sampling is indexed by a body-fixed direction, so its latitude is
 /// geocentric (radial), not the ellipsoid-normal geodetic latitude. The
 /// intersection of that radial ray with the ellipsoid is
 /// `r = 1 / sqrt(cos²φ / a² + sin²φ / b²)`.
-pub fn wgs84_ellipsoid_radius_at_geocentric_latitude_m(latitude_deg: f64) -> f64 {
-    if !latitude_deg.is_finite() {
+pub fn ellipsoid_radius_at_geocentric_latitude_m(
+    latitude_deg: f64,
+    semi_major_axis_m: f64,
+    inverse_flattening: f64,
+) -> f64 {
+    if !latitude_deg.is_finite()
+        || !semi_major_axis_m.is_finite()
+        || semi_major_axis_m <= 0.0
+        || !inverse_flattening.is_finite()
+        || inverse_flattening <= 1.0
+    {
         return 0.0;
     }
+    let semi_minor_axis_m = semi_major_axis_m * (1.0 - 1.0 / inverse_flattening);
     let latitude_rad = latitude_deg.clamp(-90.0, 90.0).to_radians();
     let cos_latitude = latitude_rad.cos();
     let sin_latitude = latitude_rad.sin();
-    let inverse_radius = (cos_latitude * cos_latitude
-        / (WGS84_SEMI_MAJOR_AXIS_M * WGS84_SEMI_MAJOR_AXIS_M)
-        + sin_latitude * sin_latitude / (WGS84_SEMI_MINOR_AXIS_M * WGS84_SEMI_MINOR_AXIS_M))
+    let inverse_radius = (cos_latitude * cos_latitude / (semi_major_axis_m * semi_major_axis_m)
+        + sin_latitude * sin_latitude / (semi_minor_axis_m * semi_minor_axis_m))
         .sqrt();
     if inverse_radius > 0.0 {
         1.0 / inverse_radius
@@ -159,29 +168,74 @@ pub fn wgs84_ellipsoid_radius_at_geocentric_latitude_m(latitude_deg: f64) -> f64
     }
 }
 
-/// Offset that converts a WGS-84 **ellipsoidal** height into the project's
-/// terrain datum, whose base radius is the catalog mean radius.
+/// Radial distance to the WGS-84 ellipsoid along a geocentric latitude.
+pub fn wgs84_ellipsoid_radius_at_geocentric_latitude_m(latitude_deg: f64) -> f64 {
+    ellipsoid_radius_at_geocentric_latitude_m(
+        latitude_deg,
+        WGS84_SEMI_MAJOR_AXIS_M,
+        WGS84_INVERSE_FLATTENING,
+    )
+}
+
+/// Offset that converts an ellipsoidal height into a datum whose base radius
+/// is the catalog mean radius.
 ///
 /// `height_terrain = height_ellipsoidal + offset`, so the world radius is
-/// `mean_radius + height_terrain = R_wgs84(φ) + height_ellipsoidal`.
-pub fn wgs84_mean_sphere_offset_m(latitude_deg: f64, mean_radius_m: f64) -> f64 {
+/// `mean_radius + height_terrain = R_ellipsoid(φ) + height_ellipsoidal`.
+pub fn ellipsoid_mean_sphere_offset_m(
+    latitude_deg: f64,
+    semi_major_axis_m: f64,
+    inverse_flattening: f64,
+    mean_radius_m: f64,
+) -> f64 {
     if !mean_radius_m.is_finite() || mean_radius_m <= 0.0 {
         return 0.0;
     }
-    wgs84_ellipsoid_radius_at_geocentric_latitude_m(latitude_deg) - mean_radius_m
+    ellipsoid_radius_at_geocentric_latitude_m(latitude_deg, semi_major_axis_m, inverse_flattening)
+        - mean_radius_m
 }
 
-/// Closed interval of [`wgs84_mean_sphere_offset_m`] over all latitudes.
+/// WGS-84 form of [`ellipsoid_mean_sphere_offset_m`].
+pub fn wgs84_mean_sphere_offset_m(latitude_deg: f64, mean_radius_m: f64) -> f64 {
+    ellipsoid_mean_sphere_offset_m(
+        latitude_deg,
+        WGS84_SEMI_MAJOR_AXIS_M,
+        WGS84_INVERSE_FLATTENING,
+        mean_radius_m,
+    )
+}
+
+/// Closed interval of [`ellipsoid_mean_sphere_offset_m`] over all latitudes.
 ///
 /// The maximum is at the equator and the minimum at either pole; the returned
 /// interval is used to widen DEM elevation bounds after datum conversion.
-pub fn wgs84_mean_sphere_offset_bounds_m(mean_radius_m: f64) -> (f64, f64) {
-    if !mean_radius_m.is_finite() || mean_radius_m <= 0.0 {
+pub fn ellipsoid_mean_sphere_offset_bounds_m(
+    semi_major_axis_m: f64,
+    inverse_flattening: f64,
+    mean_radius_m: f64,
+) -> (f64, f64) {
+    if !mean_radius_m.is_finite()
+        || mean_radius_m <= 0.0
+        || !semi_major_axis_m.is_finite()
+        || semi_major_axis_m <= 0.0
+        || !inverse_flattening.is_finite()
+        || inverse_flattening <= 1.0
+    {
         return (0.0, 0.0);
     }
-    let equator_m = WGS84_SEMI_MAJOR_AXIS_M - mean_radius_m;
-    let pole_m = WGS84_SEMI_MINOR_AXIS_M - mean_radius_m;
+    let semi_minor_axis_m = semi_major_axis_m * (1.0 - 1.0 / inverse_flattening);
+    let equator_m = semi_major_axis_m - mean_radius_m;
+    let pole_m = semi_minor_axis_m - mean_radius_m;
     (pole_m.min(equator_m), pole_m.max(equator_m))
+}
+
+/// WGS-84 form of [`ellipsoid_mean_sphere_offset_bounds_m`].
+pub fn wgs84_mean_sphere_offset_bounds_m(mean_radius_m: f64) -> (f64, f64) {
+    ellipsoid_mean_sphere_offset_bounds_m(
+        WGS84_SEMI_MAJOR_AXIS_M,
+        WGS84_INVERSE_FLATTENING,
+        mean_radius_m,
+    )
 }
 
 /// Geodetic datum selected for a body's fixed surface coordinates.
@@ -207,16 +261,21 @@ fn valid_ellipsoid(semi_major_axis_m: f64, inverse_flattening: f64) -> bool {
         && inverse_flattening > 1.0
 }
 
-/// Earth uses WGS-84. Bodies without an explicitly approved ellipsoid retain
-/// their catalog-radius spherical model.
+/// Earth uses WGS-84. Other bodies use their catalog-declared reference
+/// ellipsoid when present; bodies without one retain the explicit
+/// catalog-radius spherical approximation.
 ///
-/// This is an explicit approximation, not a claim that the body is spherical.
-/// Oblate bodies (Mars, Jupiter, Saturn) need sourced IAU ellipsoid parameters
-/// before their launch/site coordinates can be called geodetic; until then their
-/// latitude is spherical and the normalized-radius error grows with flattening.
+/// A spherical datum is not a claim that the body is spherical. Oblate bodies
+/// need sourced IAU ellipsoid parameters in `PLANET_CONFIGS` before their
+/// launch/site coordinates can be called geodetic.
 pub fn geodetic_datum(planet: &Planet) -> GeodeticDatum {
     if planet.name == "Earth" {
         GeodeticDatum::Wgs84
+    } else if let Some(ellipsoid) = planet.ellipsoid {
+        GeodeticDatum::Ellipsoid {
+            semi_major_axis_m: ellipsoid.semi_major_axis_m,
+            inverse_flattening: ellipsoid.inverse_flattening,
+        }
     } else {
         GeodeticDatum::Spherical {
             radius_m: planet_radius_m(planet),
@@ -1075,27 +1134,67 @@ mod tests {
     }
 
     #[test]
-    fn non_earth_bodies_retain_explicit_spherical_geodesy() {
-        let mars = PlanetFactory::create_by_name("Mars").unwrap();
+    fn non_earth_bodies_without_ellipsoid_retain_spherical_geodesy() {
+        let mercury = PlanetFactory::create_by_name("Mercury").unwrap();
         let site = LaunchSiteCoordinates::new(
-            CelestialBodyId::new("Mars".to_string()).unwrap(),
+            CelestialBodyId::new("Mercury".to_string()).unwrap(),
             30.0,
             45.0,
             100.0,
         );
-        let position = geodetic_to_body_fixed(&site, &mars);
+        let position = geodetic_to_body_fixed(&site, &mercury);
 
         assert_eq!(
-            geodetic_datum(&mars),
+            geodetic_datum(&mercury),
             GeodeticDatum::Spherical {
-                radius_m: planet_radius_m(&mars)
+                radius_m: planet_radius_m(&mercury)
             }
         );
-        assert!((position.length() - (planet_radius_m(&mars) + 100.0)).abs() < 1e-6);
-        let back = body_fixed_to_geodetic(position, &mars);
+        assert!((position.length() - (planet_radius_m(&mercury) + 100.0)).abs() < 1e-6);
+        let back = body_fixed_to_geodetic(position, &mercury);
         assert!((back.latitude_deg - site.latitude_deg).abs() < 1e-4);
         assert!((back.longitude_deg - site.longitude_deg).abs() < 1e-4);
         assert!((back.altitude_m - site.altitude_m).abs() < 1e-3);
+    }
+
+    #[test]
+    fn catalog_ellipsoids_drive_non_earth_geodetic_conversion() {
+        let mars = PlanetFactory::create_by_name("Mars").unwrap();
+        let datum = geodetic_datum(&mars);
+        let GeodeticDatum::Ellipsoid {
+            semi_major_axis_m,
+            inverse_flattening,
+        } = datum
+        else {
+            panic!("Mars must use its catalog ellipsoid");
+        };
+        assert!((semi_major_axis_m - 3_396_200.0).abs() < 1.0e-6);
+        assert!((inverse_flattening - 1.0 / 0.00589).abs() < 1.0e-6);
+
+        let site = LaunchSiteCoordinates::new(
+            CelestialBodyId::new("Mars".to_string()).unwrap(),
+            0.0,
+            0.0,
+            1_000.0,
+        );
+        let position = geodetic_to_body_fixed(&site, &mars);
+        assert!(
+            (position.length() - (semi_major_axis_m + 1_000.0)).abs() < 1.0e-6,
+            "equatorial Mars radius must be the catalog equatorial radius"
+        );
+        let back = body_fixed_to_geodetic(position, &mars);
+        assert!((back.latitude_deg - site.latitude_deg).abs() < 1.0e-4);
+        assert!((back.longitude_deg - site.longitude_deg).abs() < 1.0e-4);
+        assert!((back.altitude_m - site.altitude_m).abs() < 0.1);
+
+        // Jupiter/Saturn/Uranus/Neptune are also ellipsoid-declared.
+        for name in ["Jupiter", "Saturn", "Uranus", "Neptune"] {
+            let planet = PlanetFactory::create_by_name(name).unwrap();
+            assert!(matches!(
+                geodetic_datum(&planet),
+                GeodeticDatum::Ellipsoid { .. }
+            ));
+        }
     }
 
     #[test]

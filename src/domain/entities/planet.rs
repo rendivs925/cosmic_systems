@@ -33,6 +33,17 @@ pub enum TerrainAuthorityId {
     Mars,
 }
 
+/// Reference ellipsoid of a body, with values sourced from the authoritative
+/// catalog entry. `None` on a `Planet` means the catalog's spherical
+/// approximation is intentional/current.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlanetEllipsoid {
+    /// Equatorial radius, meters.
+    pub semi_major_axis_m: f64,
+    /// Inverse flattening `1/f` (source flattening is usually quoted as `f`).
+    pub inverse_flattening: f64,
+}
+
 /// Celestial body entity representing planets, moons, and stars
 #[derive(Clone, Debug)]
 pub struct Planet {
@@ -51,6 +62,9 @@ pub struct Planet {
     /// seas at mean sea level. Single authority for water inference —
     /// collision/telemetry read this instead of guessing from body names.
     pub has_ocean: bool,
+    /// Sourced reference ellipsoid, when the body has one. `radius_km` remains
+    /// the volumetric mean used by spherical terrain/visual fallbacks.
+    pub ellipsoid: Option<PlanetEllipsoid>,
 }
 
 #[derive(Debug, Default)]
@@ -67,6 +81,7 @@ pub struct PlanetBuilder {
     axial_tilt_deg: Option<f32>,
     parent_entity: Option<Option<String>>,
     has_ocean: Option<bool>,
+    ellipsoid: Option<PlanetEllipsoid>,
 }
 
 impl PlanetBuilder {
@@ -134,6 +149,11 @@ impl PlanetBuilder {
         self
     }
 
+    pub fn ellipsoid(mut self, ellipsoid: Option<PlanetEllipsoid>) -> Self {
+        self.ellipsoid = ellipsoid;
+        self
+    }
+
     pub fn build(self) -> Planet {
         Planet {
             name: self.name.expect("name is required"),
@@ -158,6 +178,7 @@ impl PlanetBuilder {
             axial_tilt_deg: self.axial_tilt_deg.expect("axial_tilt_deg is required"),
             parent_entity: self.parent_entity.expect("parent_entity is required"),
             has_ocean: self.has_ocean.expect("has_ocean is required"),
+            ellipsoid: self.ellipsoid,
         }
     }
 }

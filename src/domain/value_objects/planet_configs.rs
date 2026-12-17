@@ -1,4 +1,6 @@
-use crate::domain::entities::planet::{BodyClass, SurfaceCapability, TerrainAuthorityId};
+use crate::domain::entities::planet::{
+    BodyClass, PlanetEllipsoid, SurfaceCapability, TerrainAuthorityId,
+};
 
 /// Configuration data for celestial bodies
 #[derive(Clone, Debug)]
@@ -17,6 +19,9 @@ pub struct PlanetConfig {
     /// seas at mean sea level. Replaces the old "terrain ≈ sea level on
     /// Earth" inference. No coastline polygons — documented limitation.
     pub has_ocean: bool,
+    /// Sourced reference ellipsoid, when the body has one. `None` means the
+    /// spherical catalog-radius approximation is the declared datum.
+    pub ellipsoid: Option<PlanetEllipsoid>,
 }
 
 impl PlanetConfig {
@@ -63,6 +68,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 7.25,
         parent_entity: None,
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Mercury",
@@ -75,6 +81,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.034,
         parent_entity: None,
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Venus",
@@ -87,6 +94,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 177.36,
         parent_entity: None,
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Earth",
@@ -99,6 +107,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 23.439,
         parent_entity: None,
         has_ocean: true,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Mars",
@@ -111,6 +120,11 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 25.19,
         parent_entity: None,
         has_ocean: false,
+        // Sourced from NASA NSSDCA Mars Fact Sheet (2025-05-19): equatorial radius 3396.2 km, flattening 0.00589.
+        ellipsoid: Some(PlanetEllipsoid {
+            semi_major_axis_m: 3_396_200.0,
+            inverse_flattening: 169.779_286_927,
+        }),
     },
     PlanetConfig {
         name: "Jupiter",
@@ -123,6 +137,11 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 3.13,
         parent_entity: None,
         has_ocean: false,
+        // Sourced from NASA NSSDCA Jupiter Fact Sheet (2024-10-02): equatorial radius 71492 km, flattening 0.06487.
+        ellipsoid: Some(PlanetEllipsoid {
+            semi_major_axis_m: 71_492_000.0,
+            inverse_flattening: 15.415_446_585,
+        }),
     },
     PlanetConfig {
         name: "Saturn",
@@ -135,6 +154,11 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 26.73,
         parent_entity: None,
         has_ocean: false,
+        // Sourced from NASA NSSDCA Saturn Fact Sheet (2025-03-18): equatorial radius 60268 km, flattening 0.09796.
+        ellipsoid: Some(PlanetEllipsoid {
+            semi_major_axis_m: 60_268_000.0,
+            inverse_flattening: 10.208_248_265,
+        }),
     },
     PlanetConfig {
         name: "Uranus",
@@ -147,6 +171,11 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 97.77,
         parent_entity: None,
         has_ocean: false,
+        // Sourced from NASA NSSDCA Uranus Fact Sheet (2024-10-02): equatorial radius 25559 km, flattening 0.02293.
+        ellipsoid: Some(PlanetEllipsoid {
+            semi_major_axis_m: 25_559_000.0,
+            inverse_flattening: 43.610_990_842,
+        }),
     },
     PlanetConfig {
         name: "Neptune",
@@ -159,6 +188,11 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 28.32,
         parent_entity: None,
         has_ocean: false,
+        // Sourced from NASA NSSDCA Neptune Fact Sheet (2024-10-03): equatorial radius 24764 km, flattening 0.01708.
+        ellipsoid: Some(PlanetEllipsoid {
+            semi_major_axis_m: 24_764_000.0,
+            inverse_flattening: 58.548_009_368,
+        }),
     },
     // Moon semimajor axes: NASA planetary fact sheets and JPL Horizons.
     PlanetConfig {
@@ -172,6 +206,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Earth"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Phobos",
@@ -184,6 +219,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Mars"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Deimos",
@@ -196,6 +232,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Mars"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Io",
@@ -208,6 +245,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Jupiter"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Europa",
@@ -220,6 +258,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Jupiter"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Ganymede",
@@ -232,6 +271,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Jupiter"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Callisto",
@@ -244,6 +284,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Jupiter"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Mimas",
@@ -256,6 +297,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Saturn"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Enceladus",
@@ -268,6 +310,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Saturn"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Tethys",
@@ -280,6 +323,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Saturn"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Dione",
@@ -292,6 +336,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Saturn"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Rhea",
@@ -304,6 +349,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Saturn"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Titan",
@@ -316,6 +362,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Saturn"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Hyperion",
@@ -328,6 +375,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Saturn"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Iapetus",
@@ -340,6 +388,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Saturn"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Miranda",
@@ -352,6 +401,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Uranus"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Ariel",
@@ -364,6 +414,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Uranus"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Umbriel",
@@ -376,6 +427,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Uranus"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Titania",
@@ -388,6 +440,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Uranus"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Oberon",
@@ -400,6 +453,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Uranus"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Triton",
@@ -412,6 +466,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Neptune"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Proteus",
@@ -424,6 +479,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Neptune"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Nereid",
@@ -436,6 +492,7 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Neptune"),
         has_ocean: false,
+        ellipsoid: None,
     },
     PlanetConfig {
         name: "Larissa",
@@ -448,5 +505,6 @@ pub const PLANET_CONFIGS: &[PlanetConfig] = &[
         axial_tilt_deg: 0.0,
         parent_entity: Some("Neptune"),
         has_ocean: false,
+        ellipsoid: None,
     },
 ];

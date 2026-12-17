@@ -72,6 +72,7 @@ impl PlanetFactory {
             .axial_tilt_deg(config.axial_tilt_deg)
             .parent_entity(config.parent_entity.map(|s| s.to_string()))
             .has_ocean(config.has_ocean)
+            .ellipsoid(config.ellipsoid)
             .build()
     }
 }
