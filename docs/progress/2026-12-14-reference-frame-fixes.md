@@ -89,6 +89,15 @@ chirality is documented as a presentation decision, not silently changed.
     by ~0.25 m, beyond the 1 mm baseline tolerance. The KSC Earth-fixed
     validation residual dropped from 0.4786 m to 0.4034 m against the 1 m budget.
 
+12. **Sourced non-Earth ellipsoids.** `PlanetConfig`/`Planet` now carry an
+    optional `PlanetEllipsoid` (`semi_major_axis_m`, `inverse_flattening`).
+    Mars, Jupiter, Saturn, Uranus and Neptune use NASA NSSDC planetary fact
+    sheet values (equatorial radius and flattening; source dates in the catalog
+    comments). `geodetic_datum` selects those ellipsoids; bodies without a
+    sourced entry remain explicitly spherical. The Mars MOLA DEM adds the
+    catalog ellipsoid-to-mean-radius offset so the mounted terrain surface is
+    on the Mars ellipsoid, not the catalog mean sphere.
+
 ## Documented, not changed
 
 - The project solar-inertial frame is an improper reflection of ICRF. A
@@ -96,8 +105,8 @@ chirality is documented as a presentation decision, not silently changed.
   state the consequence and the rule: accept it explicitly as a display
   convention or apply one render-boundary reflection; never change scientific
   state or individual objects.
-- Non-Earth bodies still use spherical geodesy (Mars/Moon MOLA/LOLA are already
-  mean-radius).
+- Mercury, Venus, the Moon, Pluto and the moons remain on the spherical catalog
+  approximation because no sourced ellipsoid was added for them.
 - `SimulationTime` now derives TDB from the elapsed TT duration through the LSK
   periodic model. **Corrected 2026-12-14:** the earlier "~3 ms/day" statement
   described the periodic term's derivative; TDB−TT is bounded by roughly 3 ms
@@ -114,14 +123,15 @@ cargo fmt --check                                      clean
 cargo_android.sh check --tests --features dem          clean
 cargo_android.sh clippy --lib --tests --features dem   5 pre-existing test warnings, 0 crate warnings
 targeted wgs84 / datum / uv sphere / degenerate tests  4 + 1 + 1 passed
-reference_frames filter                                27 passed
+reference_frames filter                                28 passed
 rocket_spawning filter                                 12 passed
-dem_terrain_source filter                              20 passed
+dem_terrain_source filter                              21 passed
+planet_factory filter                                  11 passed
 contact / flight_conditions filters                     4 passed
 simulation_time / simulation_epoch filters             19 + 9 passed
 rocket::planet filter                                  16 passed
 physics_orbital / simulation_analysis filters          31 + 6 passed
-full --lib suite                                       1492 passed, 7 failed, 1 ignored
+full --lib suite                                       1494 passed, 7 failed, 1 ignored
 scripts/validate_ephemeris.sh                          15 passed, 0 failed, 0 unverified (KSC residual 0.4034 m)
 ```
 

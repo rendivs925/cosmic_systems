@@ -62,12 +62,13 @@ render:                     camera-relative Bevy Vec3/Transform only
 - `inertial_equatorial_reference_x_axis` must never fall back to a rotating
   body-fixed axis; the fallback projects the next ICRF cardinal direction so
   RAAN stays inertial.
-- `geodetic_datum` selects WGS-84 for Earth and a spherical model for other
-  bodies. `GeodeticDatum::Ellipsoid { semi_major_axis_m, inverse_flattening }`
-  and the `*_in_datum` conversion entry points support a sourced ellipsoid
-  without changing the catalog; never invent the parameters. Body-specific
-  ellipsoid values belong in the authoritative catalog/config, not in geometry
-  code.
+- `geodetic_datum` selects WGS-84 for Earth, a catalog `Planet.ellipsoid` when
+  present (Mars, Jupiter, Saturn, Uranus, Neptune use NASA NSSDC fact-sheet
+  equatorial radius and flattening), and a spherical model otherwise. The
+  `GeodeticDatum::Ellipsoid` / `*_in_datum` path exists for sourced parameters;
+  never invent them. A non-Earth body whose terrain is mean-radius-backed must
+  add the same ellipsoid offset to its DEM so the mounted surface stays on the
+  ellipsoid.
 - The solar-inertial frame is an improper reflection of ICRF. A standard
   right-handed Bevy camera renders a mirrored image; this is a presentation
   decision handled once at the render boundary, never by changing physics or
