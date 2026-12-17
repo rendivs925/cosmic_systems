@@ -91,12 +91,13 @@ chirality is documented as a presentation decision, not silently changed.
 
 12. **Sourced non-Earth ellipsoids.** `PlanetConfig`/`Planet` now carry an
     optional `PlanetEllipsoid` (`semi_major_axis_m`, `inverse_flattening`).
-    Mars, Jupiter, Saturn, Uranus and Neptune use NASA NSSDC planetary fact
-    sheet values (equatorial radius and flattening; source dates in the catalog
-    comments). `geodetic_datum` selects those ellipsoids; bodies without a
-    sourced entry remain explicitly spherical. The Mars MOLA DEM adds the
-    catalog ellipsoid-to-mean-radius offset so the mounted terrain surface is
-    on the Mars ellipsoid, not the catalog mean sphere.
+    Mercury, the Moon, Mars, Jupiter, Saturn, Uranus and Neptune use NASA NSSDC
+    planetary fact-sheet values (equatorial radius and flattening; source dates
+    in the catalog comments). `geodetic_datum` selects those ellipsoids; Venus
+    (flattening 0 within quoted precision) and bodies without a sourced entry
+    remain explicitly spherical. The Moon LOLA and Mars MOLA DEMs add the
+    catalog ellipsoid-to-mean-radius offset so their mounted surfaces lie on
+    their reference ellipsoids, not the catalog mean spheres.
 
 ## Documented, not changed
 
@@ -105,8 +106,9 @@ chirality is documented as a presentation decision, not silently changed.
   state the consequence and the rule: accept it explicitly as a display
   convention or apply one render-boundary reflection; never change scientific
   state or individual objects.
-- Mercury, Venus, the Moon, Pluto and the moons remain on the spherical catalog
-  approximation because no sourced ellipsoid was added for them.
+- Venus (flattening 0 within quoted fact-sheet precision), the Sun, and the
+  moons without a sourced ellipsoid entry remain on the spherical catalog
+  approximation.
 - `SimulationTime` now derives TDB from the elapsed TT duration through the LSK
   periodic model. **Corrected 2026-12-14:** the earlier "~3 ms/day" statement
   described the periodic term's derivative; TDB−TT is bounded by roughly 3 ms
