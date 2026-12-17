@@ -150,7 +150,7 @@ fn build_launch_setup(
         site.planet_id.clone(),
         site.latitude_deg,
         site.longitude_deg,
-        terrain_sample.height_m as f32,
+        terrain_sample.height_m,
     );
     // Terrain elevations are radial offsets from the catalog mean radius.
     // Measured Earth terrain is converted from WGS-84 ellipsoidal heights to
@@ -164,8 +164,7 @@ fn build_launch_setup(
     // northward heading. This is the held physical prelaunch attitude, not a
     // presentation rotation.
     let launch_up = body_to_inertial * terrain_sample.normal;
-    let (_, pad_north_body_fixed, _) =
-        enu_basis(terrain_latitude_deg as f32, terrain_longitude_deg as f32);
+    let (_, pad_north_body_fixed, _) = enu_basis(terrain_latitude_deg, terrain_longitude_deg);
     let launch_attitude =
         orientation_from_up_and_heading(launch_up, body_to_inertial * pad_north_body_fixed)
             .unwrap_or_else(|| panic!("{} launch heading is finite", configuration.site.label()));
@@ -1265,7 +1264,7 @@ mod tests {
             (targeted_deg - geocentric_deg).abs() < 1e-9,
             "target {targeted_deg} must be the geocentric latitude {geocentric_deg}"
         );
-        let geodetic_deg = f64::from(starbase.latitude_deg);
+        let geodetic_deg = starbase.latitude_deg;
         assert!(
             (geodetic_deg - geocentric_deg).abs() > 0.1,
             "this site must expose the datum difference the regression guards"
@@ -2024,7 +2023,7 @@ mod tests {
         );
         let expected_m = terrain_source.height_m(terrain_latitude_deg, terrain_longitude_deg);
         assert!(
-            (f64::from(setup.launch_site.altitude_m) - expected_m).abs() < 0.01,
+            (setup.launch_site.altitude_m - expected_m).abs() < 0.01,
             "KSC launch altitude {} must match the 3DEP surface {expected_m}",
             setup.launch_site.altitude_m
         );

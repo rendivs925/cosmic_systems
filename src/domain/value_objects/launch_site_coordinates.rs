@@ -14,8 +14,8 @@ pub enum LaunchSiteCoordinatesError {
 #[derive(Debug, Clone)]
 pub struct LaunchSiteCoordinates {
     pub planet_id: CelestialBodyId,
-    pub latitude_deg: f32,  // -90 to 90 degrees
-    pub longitude_deg: f32, // Canonical [-180, 180) degrees
+    pub latitude_deg: f64,  // -90 to 90 degrees
+    pub longitude_deg: f64, // Canonical [-180, 180) degrees
     /// Height in the body's terrain reference datum.
     ///
     /// For a runtime measured Earth site this is the mean-radius terrain
@@ -24,7 +24,7 @@ pub struct LaunchSiteCoordinates {
     /// ellipsoidal height expected by `reference_frames::geodetic_to_body_fixed`;
     /// that function is for pure geodetic reference points. Fallback and
     /// procedural terrain keep the catalog-radius spherical datum.
-    pub altitude_m: f32,
+    pub altitude_m: f64,
 }
 
 impl LaunchSiteCoordinates {
@@ -34,9 +34,9 @@ impl LaunchSiteCoordinates {
     /// that may be invalid at runtime.
     pub fn new(
         planet_id: CelestialBodyId,
-        latitude_deg: f32,
-        longitude_deg: f32,
-        altitude_m: f32,
+        latitude_deg: f64,
+        longitude_deg: f64,
+        altitude_m: f64,
     ) -> Self {
         Self::try_new(planet_id, latitude_deg, longitude_deg, altitude_m)
             .expect("launch-site coordinates must be finite and latitude must be within [-90, 90]")
@@ -46,9 +46,9 @@ impl LaunchSiteCoordinates {
     /// to the project's `[-180, 180)` degree convention.
     pub fn try_new(
         planet_id: CelestialBodyId,
-        latitude_deg: f32,
-        longitude_deg: f32,
-        altitude_m: f32,
+        latitude_deg: f64,
+        longitude_deg: f64,
+        altitude_m: f64,
     ) -> Result<Self, LaunchSiteCoordinatesError> {
         if !latitude_deg.is_finite() {
             return Err(LaunchSiteCoordinatesError::NonFiniteLatitude);
@@ -101,7 +101,7 @@ mod tests {
         let planet = CelestialBodyId::earth();
 
         assert!(matches!(
-            LaunchSiteCoordinates::try_new(planet.clone(), f32::NAN, 0.0, 0.0),
+            LaunchSiteCoordinates::try_new(planet.clone(), f64::NAN, 0.0, 0.0),
             Err(LaunchSiteCoordinatesError::NonFiniteLatitude)
         ));
         assert!(matches!(
@@ -109,11 +109,11 @@ mod tests {
             Err(LaunchSiteCoordinatesError::LatitudeOutOfRange)
         ));
         assert!(matches!(
-            LaunchSiteCoordinates::try_new(planet.clone(), 0.0, f32::INFINITY, 0.0),
+            LaunchSiteCoordinates::try_new(planet.clone(), 0.0, f64::INFINITY, 0.0),
             Err(LaunchSiteCoordinatesError::NonFiniteLongitude)
         ));
         assert!(matches!(
-            LaunchSiteCoordinates::try_new(planet, 0.0, 0.0, f32::NEG_INFINITY),
+            LaunchSiteCoordinates::try_new(planet, 0.0, 0.0, f64::NEG_INFINITY),
             Err(LaunchSiteCoordinatesError::NonFiniteAltitude)
         ));
     }

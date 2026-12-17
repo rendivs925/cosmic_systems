@@ -288,7 +288,7 @@ pub fn guidance_system(
             if let Some(launch_site) = launch_site {
                 let pad_body_fixed = geodetic_to_body_fixed(launch_site, &planet.domain_planet)
                     .normalize()
-                    * (radius_m + f64::from(launch_site.altitude_m));
+                    * (radius_m + launch_site.altitude_m);
                 autopilot.target_landing_position_m =
                     body_fixed_to_planet_inertial(pad_body_fixed, orientation);
             }
@@ -1391,8 +1391,8 @@ mod tests {
         let earth = PlanetFactory::create_by_name("Earth").expect("Earth exists");
         let radius_m = earth.radius_km as f64 * 1000.0;
         let orientation = earth_orientation();
-        let pad_body_fixed = geodetic_to_body_fixed(&site, &earth).normalize()
-            * (radius_m + f64::from(site.altitude_m));
+        let pad_body_fixed =
+            geodetic_to_body_fixed(&site, &earth).normalize() * (radius_m + site.altitude_m);
         let pad_j2000 = body_fixed_to_planet_inertial(pad_body_fixed, &orientation);
 
         let mut app = insertion_app();

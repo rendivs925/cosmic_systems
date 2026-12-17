@@ -198,7 +198,7 @@ mod tests {
             body_fixed_to_planet_inertial(geodetic_to_body_fixed(&site, &earth), &orientation);
         let spin_axis = planet_inertial_spin_axis(&orientation);
         let basis = planet_inertial_enu_basis(position_m, spin_axis).unwrap();
-        let target_inclination_rad = (site.latitude_deg as f64).abs().to_radians();
+        let target_inclination_rad = site.latitude_deg.abs().to_radians();
         let heading =
             prograde_ascending_node_launch_heading(position_m, spin_axis, target_inclination_rad)
                 .unwrap();

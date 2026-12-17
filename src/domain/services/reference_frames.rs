@@ -242,9 +242,9 @@ pub fn geodetic_to_body_fixed_in_datum(
     site: &LaunchSiteCoordinates,
     datum: GeodeticDatum,
 ) -> DVec3 {
-    let lat_rad = (site.latitude_deg as f64).to_radians();
-    let lon_rad = (site.longitude_deg as f64).to_radians();
-    let height_m = site.altitude_m as f64;
+    let lat_rad = site.latitude_deg.to_radians();
+    let lon_rad = site.longitude_deg.to_radians();
+    let height_m = site.altitude_m;
 
     match datum {
         GeodeticDatum::Wgs84 => ellipsoid_to_body_fixed(
@@ -389,9 +389,9 @@ pub fn body_fixed_to_geodetic_in_datum(
     };
     LaunchSiteCoordinates::new(
         planet_id.clone(),
-        lat_rad.to_degrees() as f32,
-        lon_rad.to_degrees() as f32,
-        height_m as f32,
+        lat_rad.to_degrees(),
+        lon_rad.to_degrees(),
+        height_m,
     )
 }
 
@@ -693,9 +693,9 @@ pub fn heliocentric_au_per_day_to_solar_inertial_mps(velocity_au_per_day: DVec3)
 /// centre, not the WGS-84 ellipsoid normal. For an Earth geodetic site, convert
 /// through [`geodetic_to_terrain_lat_lon`] first, or use
 /// [`PlanetInertialEnuBasis`] in the inertial frame.
-pub fn enu_basis(latitude_deg: f32, longitude_deg: f32) -> (DVec3, DVec3, DVec3) {
-    let lat_rad = (latitude_deg as f64).to_radians();
-    let lon_rad = (longitude_deg as f64).to_radians();
+pub fn enu_basis(latitude_deg: f64, longitude_deg: f64) -> (DVec3, DVec3, DVec3) {
+    let lat_rad = latitude_deg.to_radians();
+    let lon_rad = longitude_deg.to_radians();
     let east = DVec3::new(-lon_rad.sin(), 0.0, lon_rad.cos());
     let north = DVec3::new(
         -lat_rad.sin() * lon_rad.cos(),
@@ -1057,10 +1057,10 @@ mod tests {
         let elevated_coordinates = geodetic_to_terrain_lat_lon(&elevated_site, &planet);
 
         assert!(
-            (surface_coordinates.0 - surface_site.latitude_deg as f64).abs() > 0.1,
+            (surface_coordinates.0 - surface_site.latitude_deg).abs() > 0.1,
             "WGS-84 geodetic latitude must not be used directly for radial terrain sampling"
         );
-        assert!((surface_coordinates.1 - surface_site.longitude_deg as f64).abs() < 1e-9);
+        assert!((surface_coordinates.1 - surface_site.longitude_deg).abs() < 1e-9);
         assert_eq!(surface_coordinates, elevated_coordinates);
         let datum_surface_site = LaunchSiteCoordinates::new(
             surface_site.planet_id.clone(),
@@ -1118,7 +1118,7 @@ mod tests {
         let velocity = surface_velocity_in_planet_inertial(pos_pci, &orientation);
         let expected = orientation.angular_velocity_inertial_rad_s.length()
             * planet_radius_m(&planet)
-            * (ksc().latitude_deg as f64).to_radians().cos();
+            * ksc().latitude_deg.to_radians().cos();
         assert!((velocity.length() - expected).abs() < 1.0);
         assert!(velocity.dot(pos_pci).abs() < 1e-5 * pos_pci.length());
     }
@@ -1365,22 +1365,24 @@ mod tests {
         );
         assert!((prime_meridian_angle_deg - 280.146_995_789_738).abs() < 1.0e-9);
 
+        // Values use the f64 site coordinates (the old expected values came
+        // from the previous f32-rounded site record).
         assert!(
             site_bf.distance(DVec3::new(
-                910_919.022_122_250_5,
-                3_032_338.193_143_711,
-                -5_531_170.882_283_327,
+                910_919.272_777_669,
+                3_032_338.223_738_06,
+                -5_531_170.824_117_619,
             )) < 1.0e-6
         );
         assert!(
             site_pci.distance(DVec3::new(
-                -5_284_177.461_813_185,
-                3_526_405.040_215_295_7,
-                -510_524.980_672_725,
+                -5_284_177.360_398_231,
+                3_526_405.162_354_436,
+                -510_525.185_476_143_4,
             )) < 1.0e-6
         );
-        assert!((azimuth_deg - 114.049_370_418_472).abs() < 1.0e-9);
-        assert!((altitude_deg - -4.111_889_453_097).abs() < 1.0e-9);
+        assert!((azimuth_deg - 114.049_371_585_521_36).abs() < 1.0e-9);
+        assert!((altitude_deg - -4.111_887_476_383_039).abs() < 1.0e-9);
 
         let round_trip_bf = planet_inertial_to_body_fixed(site_pci, &orientation);
         assert!(round_trip_bf.distance(site_bf) < 1.0e-6);

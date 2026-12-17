@@ -319,9 +319,9 @@ where
         };
         let site = LaunchSiteCoordinates::new(
             CelestialBodyId::earth(),
-            case.latitude_rad.to_degrees() as f32,
-            case.longitude_rad.to_degrees() as f32,
-            case.ellipsoidal_height_m as f32,
+            case.latitude_rad.to_degrees(),
+            case.longitude_rad.to_degrees(),
+            case.ellipsoidal_height_m,
         );
         let actual = terrain_body_fixed_to_iau_body_fixed(geodetic_to_body_fixed(&site, &earth));
         Self::scalar_residual(
