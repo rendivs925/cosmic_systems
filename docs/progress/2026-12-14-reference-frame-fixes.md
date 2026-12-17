@@ -65,6 +65,14 @@ chirality is documented as a presentation decision, not silently changed.
 
 8. **Moon rotation.** Kernel-backed rocket moons now take their rotation from
    the shared ephemeris `BodyOrientation` instead of staying at identity.
+   Kernel-less moons use the catalog spin-parameter fallback
+   (`catalog_body_fixed_to_inertial_rotation_from_parameters`).
+
+9. **Explicit right-handed ecliptic constructor.**
+   `orbital_elements_from_state_in_right_handed_ecliptic_frame` names the
+   convention; the older name delegates to it. `simulation_analysis` documents
+   that it reads only frame-independent scalars from the reflected state. The
+   element struct doc no longer claims a single planet-centered frame.
 
 ## Documented, not changed
 
@@ -97,7 +105,8 @@ dem_terrain_source filter                              20 passed
 contact / flight_conditions filters                     4 passed
 simulation_time / simulation_epoch filters             19 + 9 passed
 rocket::planet filter                                  16 passed
-full --lib suite                                       1489 passed, 7 failed, 1 ignored
+physics_orbital / simulation_analysis filters          31 + 6 passed
+full --lib suite                                       1491 passed, 7 failed, 1 ignored
 scripts/validate_ephemeris.sh                          15 passed, 0 failed, 0 unverified
 ```
 
