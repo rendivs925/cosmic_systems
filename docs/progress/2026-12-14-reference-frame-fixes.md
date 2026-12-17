@@ -74,6 +74,14 @@ chirality is documented as a presentation decision, not silently changed.
    that it reads only frame-independent scalars from the reflected state. The
    element struct doc no longer claims a single planet-centered frame.
 
+10. **General ellipsoid datum path.** `GeodeticDatum::Ellipsoid` and the
+    explicit `geodetic_to_body_fixed_in_datum` / `body_fixed_to_geodetic_in_datum`
+    entry points generalize the WGS-84 formulas to any sourced semi-major axis
+    and inverse flattening. `geodetic_datum` still selects WGS-84 for Earth and
+    spherical for other bodies, so no planetary parameters are invented; a
+    future sourced Mars/Jupiter/Saturn ellipsoid only needs to return this
+    variant. Invalid parameters fall back to a sphere without NaNs.
+
 ## Documented, not changed
 
 - The project solar-inertial frame is an improper reflection of ICRF. A
@@ -99,14 +107,14 @@ cargo fmt --check                                      clean
 cargo_android.sh check --tests --features dem          clean
 cargo_android.sh clippy --lib --tests --features dem   5 pre-existing test warnings, 0 crate warnings
 targeted wgs84 / datum / uv sphere / degenerate tests  4 + 1 + 1 passed
-reference_frames filter                                25 passed
+reference_frames filter                                27 passed
 rocket_spawning filter                                 12 passed
 dem_terrain_source filter                              20 passed
 contact / flight_conditions filters                     4 passed
 simulation_time / simulation_epoch filters             19 + 9 passed
 rocket::planet filter                                  16 passed
 physics_orbital / simulation_analysis filters          31 + 6 passed
-full --lib suite                                       1491 passed, 7 failed, 1 ignored
+full --lib suite                                       1492 passed, 7 failed, 1 ignored
 scripts/validate_ephemeris.sh                          15 passed, 0 failed, 0 unverified
 ```
 

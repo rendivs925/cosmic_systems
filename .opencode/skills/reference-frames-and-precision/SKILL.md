@@ -62,6 +62,12 @@ render:                     camera-relative Bevy Vec3/Transform only
 - `inertial_equatorial_reference_x_axis` must never fall back to a rotating
   body-fixed axis; the fallback projects the next ICRF cardinal direction so
   RAAN stays inertial.
+- `geodetic_datum` selects WGS-84 for Earth and a spherical model for other
+  bodies. `GeodeticDatum::Ellipsoid { semi_major_axis_m, inverse_flattening }`
+  and the `*_in_datum` conversion entry points support a sourced ellipsoid
+  without changing the catalog; never invent the parameters. Body-specific
+  ellipsoid values belong in the authoritative catalog/config, not in geometry
+  code.
 - The solar-inertial frame is an improper reflection of ICRF. A standard
   right-handed Bevy camera renders a mirrored image; this is a presentation
   decision handled once at the render boundary, never by changing physics or
