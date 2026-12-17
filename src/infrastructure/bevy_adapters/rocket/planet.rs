@@ -17,7 +17,9 @@ use crate::domain::services::ephemeris::NaifBodyId;
 use crate::domain::services::physics::calculate_planet_position_f64;
 use crate::domain::services::physics_orbital::MOON_ORBIT_SCALE;
 use crate::domain::services::planet_factory::PlanetFactory;
-use crate::domain::services::reference_frames::body_fixed_to_planet_inertial_rotation;
+use crate::domain::services::reference_frames::{
+    body_fixed_to_planet_inertial_rotation, catalog_body_fixed_to_inertial_rotation_from_parameters,
+};
 use crate::domain::services::simulation_time::SimulationTime;
 use crate::domain::services::terrain_source::ElevationBounds;
 use crate::domain::value_objects::atmospheric_optics::AtmosphericOptics;
@@ -243,13 +245,22 @@ const CLOUD_SORT_BIAS_FAR: f32 = -2.0;
 pub struct RocketMoon {
     pub name: String,
     parent_planet: CelestialBodyId,
+    axial_tilt_deg: f32,
+    rotation_period_hours: f32,
 }
 
 impl RocketMoon {
-    fn new(name: String, parent_planet: CelestialBodyId) -> Self {
+    fn new(
+        name: String,
+        parent_planet: CelestialBodyId,
+        axial_tilt_deg: f32,
+        rotation_period_hours: f32,
+    ) -> Self {
         Self {
             name,
             parent_planet,
+            axial_tilt_deg,
+            rotation_period_hours,
         }
     }
 
@@ -627,7 +638,12 @@ fn spawn_rocket_moon(
         Mesh3d(mesh_handle),
         MeshMaterial3d(material_handle),
         Transform::default(),
-        RocketMoon::new(moon.name.clone(), parent_planet),
+        RocketMoon::new(
+            moon.name.clone(),
+            parent_planet,
+            moon.axial_tilt_deg,
+            moon.rotation_period_hours,
+        ),
     ));
 }
 
@@ -775,6 +791,12 @@ pub fn update_rocket_planets(
                 // orbits. Flight proxies must undo that visual-only scale.
                 let rel = moon_pos * (display_to_meters / MOON_ORBIT_SCALE as f64);
                 transform.translation = (planet_center_flight.as_dvec3() + rel).as_vec3();
+                transform.rotation = catalog_body_fixed_to_inertial_rotation_from_parameters(
+                    rocket_moon.axial_tilt_deg,
+                    rocket_moon.rotation_period_hours,
+                    sim_time.sim_time_s / 86_400.0,
+                )
+                .as_quat();
             }
         }
     }
@@ -1580,7 +1602,12 @@ mod tests {
         let rocket_moon = app
             .world_mut()
             .spawn((
-                RocketMoon::new("Moon".to_string(), CelestialBodyId::earth()),
+                RocketMoon::new(
+                    "Moon".to_string(),
+                    CelestialBodyId::earth(),
+                    moon.axial_tilt_deg,
+                    moon.rotation_period_hours,
+                ),
                 Transform::default(),
             ))
             .id();

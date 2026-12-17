@@ -40,7 +40,6 @@ use crate::domain::services::body_orientation::BodyOrientation;
 #[cfg(test)]
 use crate::domain::services::ephemeris::TdbEpoch;
 use crate::domain::services::ephemeris::{BodyState, NaifBodyId};
-use crate::domain::services::physics_utils::calculate_planet_rotation_f64;
 use crate::domain::units::AU_IN_METERS;
 use crate::domain::value_objects::celestial_body_id::CelestialBodyId;
 use crate::domain::value_objects::launch_site_coordinates::LaunchSiteCoordinates;
@@ -544,9 +543,30 @@ pub fn planet_inertial_enu_basis(
 /// Catalog spin approximation for presentation-only consumers that need
 /// arbitrary historical or predicted epochs unavailable in the shared snapshot.
 pub fn catalog_body_fixed_to_inertial_rotation(planet: &Planet, time_days: f64) -> DQuat {
-    let spin_rad = calculate_planet_rotation_f64(planet, time_days);
-    let tilt_rad = planet.axial_tilt_deg as f64;
-    DQuat::from_rotation_z(tilt_rad.to_radians()) * DQuat::from_rotation_y(spin_rad)
+    catalog_body_fixed_to_inertial_rotation_from_parameters(
+        planet.axial_tilt_deg,
+        planet.rotation_period_hours,
+        time_days,
+    )
+}
+
+/// Parameter form of [`catalog_body_fixed_to_inertial_rotation`] for
+/// presentation proxies that retain only the body's spin parameters.
+pub fn catalog_body_fixed_to_inertial_rotation_from_parameters(
+    axial_tilt_deg: f32,
+    rotation_period_hours: f32,
+    time_days: f64,
+) -> DQuat {
+    let spin_rad = if rotation_period_hours.is_finite()
+        && rotation_period_hours > 0.0
+        && time_days.is_finite()
+    {
+        std::f64::consts::TAU * time_days * 24.0 / f64::from(rotation_period_hours)
+    } else {
+        0.0
+    };
+    let tilt_rad = f64::from(axial_tilt_deg).to_radians();
+    DQuat::from_rotation_z(tilt_rad) * DQuat::from_rotation_y(spin_rad)
 }
 
 /// Convert a heliocentric J2000 ecliptic position from astronomical units to
@@ -1269,6 +1289,19 @@ mod tests {
         assert!((round_trip_site.latitude_deg - site.latitude_deg).abs() < 1.0e-4);
         assert!((round_trip_site.longitude_deg - site.longitude_deg).abs() < 1e-4);
         assert!((round_trip_site.altitude_m - site.altitude_m).abs() < 0.1);
+    }
+
+    #[test]
+    fn catalog_spin_parameter_form_matches_the_planet_form() {
+        let planet = earth();
+        let time_days = 123.456;
+        let from_planet = catalog_body_fixed_to_inertial_rotation(&planet, time_days);
+        let from_parameters = catalog_body_fixed_to_inertial_rotation_from_parameters(
+            planet.axial_tilt_deg,
+            planet.rotation_period_hours,
+            time_days,
+        );
+        assert!((from_planet - from_parameters).length() < 1.0e-15);
     }
 
     #[test]
