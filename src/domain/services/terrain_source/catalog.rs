@@ -14,7 +14,7 @@ use super::{ProceduralTerrainConfig, ProceduralTerrainSource};
 use super::{ProceduralTerrainConfig, ProceduralTerrainSource};
 use crate::domain::services::cube_sphere::{PatchGeometricError, TerrainPatch};
 #[cfg(feature = "dem")]
-use crate::domain::services::dem_terrain_source::{DemError, DemTerrainSource};
+use crate::domain::services::dem_terrain_source::{DemError, DemTerrainSource, DemVerticalDatum};
 use crate::domain::services::elevation_pyramid::TileElevationSource;
 #[cfg(feature = "dem")]
 use crate::domain::services::elevation_pyramid::{
@@ -783,8 +783,24 @@ impl TerrainSource for MoonTerrainSource {
 }
 
 /// Mars terrain is an unlayered, data-backed MOLA CSDEM. Its source radius is
-/// converted to the catalog mean-radius datum before runtime loading, so terrain
-/// meshes and collision use the same physical surface.
+/// converted to the catalog mean-radius datum at ingest; the runtime vertical
+/// datum adds the catalog ellipsoid-to-mean-radius offset so the mounted
+/// surface coincides with the Mars reference ellipsoid.
+#[cfg(feature = "dem")]
+fn mars_vertical_datum() -> DemVerticalDatum {
+    let Some(mars) = PlanetFactory::create_by_name("Mars") else {
+        return DemVerticalDatum::MeanRadius;
+    };
+    match mars.ellipsoid {
+        Some(ellipsoid) => DemVerticalDatum::EllipsoidOffset {
+            semi_major_axis_m: ellipsoid.semi_major_axis_m,
+            inverse_flattening: ellipsoid.inverse_flattening,
+            mean_radius_m: f64::from(mars.radius_km) * 1_000.0,
+        },
+        None => DemVerticalDatum::MeanRadius,
+    }
+}
+
 #[cfg(feature = "dem")]
 #[derive(Debug)]
 pub struct MarsTerrainSource {
@@ -799,7 +815,10 @@ impl MarsTerrainSource {
 
     pub fn with_dem_path(path: impl AsRef<Path>) -> Result<Self, DemError> {
         Ok(Self {
-            source: Arc::new(DemTerrainSource::from_path(path)?),
+            source: Arc::new(DemTerrainSource::from_path_with_datum(
+                path,
+                mars_vertical_datum(),
+            )?),
         })
     }
 }
@@ -808,6 +827,11 @@ impl MarsTerrainSource {
 impl TerrainSource for MarsTerrainSource {
     fn height_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
         self.source.height_m(latitude_deg, longitude_deg)
+    }
+
+    fn radial_datum_offset_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
+        self.source
+            .radial_datum_offset_m(latitude_deg, longitude_deg)
     }
 
     fn elevation_bounds_m(&self) -> ElevationBounds {

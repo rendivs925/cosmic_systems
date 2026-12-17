@@ -20,7 +20,8 @@ use crate::domain::services::cube_sphere::{
 use crate::domain::services::geoid::{GeoidError, GeoidModel};
 use crate::domain::services::global_raster::GlobalRasterSpec;
 use crate::domain::services::reference_frames::{
-    body_fixed_to_terrain_lat_lon, wgs84_mean_sphere_offset_bounds_m, wgs84_mean_sphere_offset_m,
+    body_fixed_to_terrain_lat_lon, ellipsoid_mean_sphere_offset_bounds_m,
+    ellipsoid_mean_sphere_offset_m, wgs84_mean_sphere_offset_bounds_m, wgs84_mean_sphere_offset_m,
 };
 use crate::domain::services::terrain_source::{ElevationBounds, TerrainSource};
 
@@ -659,6 +660,14 @@ pub enum DemVerticalDatum {
     /// ellipsoid-to-mean-sphere offset so `mean_radius + height` is the
     /// physical ellipsoid surface.
     Wgs84Ellipsoidal { mean_radius_m: f64 },
+    /// Samples are already relative to the catalog mean radius, but the body's
+    /// reference surface is an oblate ellipsoid. Add the ellipsoid-to-mean
+    /// radius offset so `mean_radius + height` lies on the ellipsoid surface.
+    EllipsoidOffset {
+        semi_major_axis_m: f64,
+        inverse_flattening: f64,
+        mean_radius_m: f64,
+    },
 }
 
 impl DemVerticalDatum {
@@ -668,6 +677,16 @@ impl DemVerticalDatum {
             Self::Wgs84Ellipsoidal { mean_radius_m } => {
                 wgs84_mean_sphere_offset_m(latitude_deg, mean_radius_m)
             }
+            Self::EllipsoidOffset {
+                semi_major_axis_m,
+                inverse_flattening,
+                mean_radius_m,
+            } => ellipsoid_mean_sphere_offset_m(
+                latitude_deg,
+                semi_major_axis_m,
+                inverse_flattening,
+                mean_radius_m,
+            ),
         }
     }
 
@@ -677,6 +696,15 @@ impl DemVerticalDatum {
             Self::Wgs84Ellipsoidal { mean_radius_m } => {
                 wgs84_mean_sphere_offset_bounds_m(mean_radius_m)
             }
+            Self::EllipsoidOffset {
+                semi_major_axis_m,
+                inverse_flattening,
+                mean_radius_m,
+            } => ellipsoid_mean_sphere_offset_bounds_m(
+                semi_major_axis_m,
+                inverse_flattening,
+                mean_radius_m,
+            ),
         }
     }
 }
@@ -725,6 +753,18 @@ impl DemTerrainSource {
 
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self, DemError> {
         Ok(Self::from_dem(CubeSphereDem::read_path(path)?))
+    }
+
+    /// Load a DEM with an explicit vertical datum and no geoid model.
+    pub fn from_path_with_datum(
+        path: impl AsRef<Path>,
+        datum: DemVerticalDatum,
+    ) -> Result<Self, DemError> {
+        Ok(Self {
+            dem: Arc::new(CubeSphereDem::read_path(path)?),
+            geoid: None,
+            datum,
+        })
     }
 
     /// Load a resident DEM together with its geoid model. The geoid is required
@@ -1361,6 +1401,47 @@ mod tests {
         let bounds = source.elevation_bounds_m();
         assert!(bounds.min_m <= -14_247.0);
         assert!(bounds.max_m >= 7_137.0);
+    }
+
+    #[test]
+    fn ellipsoid_offset_handles_non_earth_ellipsoids() {
+        let dem_spec = GlobalRasterSpec {
+            columns: 4,
+            rows: 2,
+            longitude_origin_deg: -135.0,
+            longitude_step_deg: 90.0,
+            longitude_period_columns: 4,
+            latitude_origin_deg: 45.0,
+            latitude_step_deg: 90.0,
+            height_scale_m: 1.0,
+        };
+        let geoid_spec = GlobalRasterSpec {
+            height_scale_m: 0.01,
+            ..dem_spec
+        };
+        let zeros = |value: i16| -> Vec<u8> {
+            std::iter::repeat_n(value, 8)
+                .flat_map(i16::to_le_bytes)
+                .collect()
+        };
+        let dem = CubeSphereDem::from_global_raster_raw(&zeros(0), dem_spec, 2).unwrap();
+        let geoid = GeoidModel::from_raw(zeros(0), geoid_spec).unwrap();
+        let source = DemTerrainSource::from_dem_with_geoid_and_datum(
+            dem,
+            Arc::new(geoid),
+            DemVerticalDatum::EllipsoidOffset {
+                semi_major_axis_m: 3_396_200.0,
+                inverse_flattening: 1.0 / 0.00589,
+                mean_radius_m: 3_389_500.0,
+            },
+        );
+
+        // Mars equatorial radius 3396.2 km minus the catalog mean 3389.5 km.
+        let equatorial_offset_m = source.radial_datum_offset_m(0.0, 0.0);
+        assert!((equatorial_offset_m - 6_700.0).abs() < 1.0e-6);
+        let polar_offset_m = source.radial_datum_offset_m(90.0, 0.0);
+        assert!(polar_offset_m < 0.0 && polar_offset_m > -40_000.0);
+        assert!((source.height_m(0.0, 0.0) - source.sea_level_height_m(0.0, 0.0)).abs() < 1.0e-6);
     }
 
     #[test]
