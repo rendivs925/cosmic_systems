@@ -506,6 +506,82 @@ fn fit_body_distance(visual_radius_units: f32, vertical_fov_rad: f32) -> f32 {
 mod tests {
     use super::*;
 
+    fn free_flight_app() -> (App, Entity) {
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        app.add_message::<MouseMotion>();
+        app.add_message::<MouseWheel>();
+        app.insert_resource(ButtonInput::<KeyCode>::default());
+        app.insert_resource(ButtonInput::<MouseButton>::default());
+        app.insert_resource(UiPointerState::default());
+        app.insert_resource(SelectedPlanet {
+            entity: None,
+            name: None,
+        });
+        app.insert_resource(CameraInputState::default());
+        app.insert_resource(NotificationQueue {
+            notifications: Vec::new(),
+            hide_for_screenshot: false,
+        });
+        app.add_systems(Update, update_camera_controller);
+        let entity = app
+            .world_mut()
+            .spawn((
+                CameraController {
+                    mode: CameraMode::FreeFlight,
+                    speed: 10.0,
+                    sensitivity: 0.01,
+                    velocity: Vec3::ZERO,
+                    target_entity: None,
+                    orbit_distance: 1.0,
+                    orbit_angle: 0.0,
+                    acceleration: 10.0,
+                    deceleration: 10.0,
+                    adaptive_speed_enabled: false,
+                    min_speed: 1.0,
+                    max_speed: 1.0,
+                    zoom_sensitivity: 1.0,
+                },
+                Transform::IDENTITY,
+            ))
+            .id();
+        (app, entity)
+    }
+
+    #[test]
+    fn horizontal_look_and_strafe_follow_the_displayed_frame() {
+        let (mut app, entity) = free_flight_app();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.world_mut().write_message(MouseMotion {
+            delta: Vec2::new(10.0, 0.0),
+        });
+        app.update();
+        let after_look = *app.world().get::<Transform>(entity).unwrap();
+        let expected = Quat::from_rotation_y(10.0 * 0.01);
+        assert!(
+            after_look.rotation.dot(expected).abs() > 1.0 - 1.0e-6,
+            "horizontal mouse look must rotate in the displayed frame: {:?} vs {expected:?}",
+            after_look.rotation
+        );
+
+        let (mut app, entity) = free_flight_app();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_millis(16));
+        app.insert_resource(time);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyD);
+        app.update();
+        let transform = *app.world().get::<Transform>(entity).unwrap();
+        let controller = app.world().get::<CameraController>(entity).unwrap();
+        assert!(
+            controller.velocity.dot(*transform.right()) < 0.0,
+            "D must strafe toward displayed screen right after the Core3d reflection"
+        );
+    }
+
     #[test]
     fn small_moon_inspection_depth_range_keeps_the_body_and_parent_visible() {
         // Phobos has a solar-map radius of approximately 0.0056 units at the

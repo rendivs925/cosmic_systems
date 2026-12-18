@@ -26,6 +26,10 @@ projection and `viewport_to_world` still operate in the unreflected image.
     and Q/E roll;
   - rocket free-camera mouse/touch orbit yaw.
   Vertical pitch, throttle, zoom, and depth motion are unchanged.
+- Regression test `horizontal_look_and_strafe_follow_the_displayed_frame`
+  drives the solar free-flight camera with a rightward mouse delta and asserts
+  positive yaw about Y, then presses D and asserts the velocity is opposite the
+  unreflected camera right vector, pinning both displayed-frame signs.
 
 ## Rocket manual attitude axes
 
@@ -50,7 +54,8 @@ cargo_android.sh check --tests --features dem          clean
 cargo_android.sh clippy --lib --tests --features dem   0 crate warnings, same 5 pre-existing test warnings
 display_flip filter                                    2 passed
 manual_attitude_controls filter                        1 passed
-full --lib suite                                       1505 passed, 7 failed, 1 ignored
+horizontal_look_and_strafe filter                      1 passed
+full --lib suite                                       1506 passed, 7 failed, 1 ignored
 scripts/validate_ephemeris.sh                          15 passed, 0 failed, 0 unverified
 ```
 
@@ -71,5 +76,15 @@ has no display and no adb.
   horizontal camera/strafe signs.
 - `src/infrastructure/bevy_adapters/rocket/input.rs` — manual attitude axes
   and regression test.
+- `src/infrastructure/bevy_adapters/camera_systems.rs` — displayed-frame
+  camera signs and regression test.
+- `src/infrastructure/bevy_adapters/input_systems.rs` — selection raycast
+  uses the displayed cursor mapping.
+- `src/infrastructure/bevy_adapters/rendering/display_flip.rs` — viewport
+  mirror helper and test.
+- `src/android/presentation.rs`,
+  `src/infrastructure/bevy_adapters/craft/systems.rs`,
+  `src/infrastructure/bevy_adapters/rocket/camera.rs` — displayed-frame
+  horizontal touch/camera/strafe signs.
 - `.opencode/skills/reference-frames-and-precision/SKILL.md` — input/display
   consistency rule.
