@@ -149,6 +149,10 @@ impl SimulationTime {
             .ok_or(SimulationEpochError::UnconfiguredAuthority)?;
         self.epoch_at_simulation_start = Some(leap_seconds.epoch_from_utc(utc)?);
         self.sim_time_s = 0.0;
+        // Queued warp was accrued against the previous physical start epoch.
+        // Carrying it forward would execute stale fixed steps immediately on
+        // the new epoch before a single new render tick accrued any time.
+        self.pending_simulation_s = 0.0;
         if self.pause_reason == Some(PauseReason::EphemerisUnavailable) {
             self.resume();
         }
@@ -597,6 +601,38 @@ mod tests {
         assert!(
             error_s < 1.0e-6,
             "selected UTC start published an epoch {error_s} s away"
+        );
+    }
+
+    #[test]
+    fn selected_utc_start_discards_unexecuted_warp_backlog() {
+        let mut sim = SimulationTime::new(1.0);
+        sim.configure_scientific_epoch(
+            LeapSecondTable::parse_lsk(include_str!(
+                "../../../assets/large_files/kernels/de440/naif0012.tls"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        sim.accrue_warp(5.0);
+        assert!(sim.pending_simulation_s() >= 1.0);
+
+        sim.set_scientific_epoch_from_utc(UtcDateTime {
+            year: 2004,
+            month: 1,
+            day: 1,
+            hour: 0,
+            minute: 0,
+            second: 0.0,
+        })
+        .unwrap();
+
+        assert_eq!(sim.sim_time_s, 0.0);
+        assert_eq!(sim.pending_simulation_s(), 0.0);
+        assert_eq!(
+            sim.take_pending_fixed_steps(),
+            0,
+            "queued warp from the previous epoch must not advance the new start"
         );
     }
 

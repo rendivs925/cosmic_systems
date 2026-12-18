@@ -46,6 +46,13 @@ out-of-coverage data rather than silently substituting UTC.
 - **THEN** the system reports that the requested orientation is unavailable and
   does not claim reference-grade Earth-fixed output
 
+#### Scenario: Selecting a new start epoch
+
+- **WHEN** a UTC start epoch is selected inside leap-second coverage
+- **THEN** elapsed simulation time and any unexecuted warp backlog from the
+  previous epoch are cleared, so the new epoch advances only through fixed ticks
+  accrued after the selection
+
 ### Requirement: An automatic stop is distinguishable from an operator pause
 
 The system SHALL record why the authoritative simulation clock is paused. When the

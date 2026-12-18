@@ -2207,6 +2207,18 @@ the stricter-than-circle boundary, the exclusive boundary, and the degenerate
 cases. The committed flight baselines and the measured deck landings (tilt
 under 1°) are unchanged.
 
+## SC-32 — New start epoch retained old warp backlog
+
+`SimulationTime::set_scientific_epoch_from_utc` reset `sim_time_s` to zero but
+did not clear `pending_simulation_s`. Queued warp accrued against the previous
+start epoch therefore executed immediately after selecting a new epoch, before
+any fixed tick had been accrued for the new start, advancing the clock on the
+first render pass. The method now also zeroes the pending backlog; the new
+epoch advances only through fixed ticks accrued after the selection.
+Regression test `selected_utc_start_discards_unexecuted_warp_backlog` accrues
+5 s of backlog, selects a new UTC epoch, and asserts both `sim_time_s` and
+pending time are zero and `take_pending_fixed_steps` returns zero.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
