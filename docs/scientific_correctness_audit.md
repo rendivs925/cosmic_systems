@@ -2185,6 +2185,28 @@ prograde versus retrograde rotations and the zero-period identity. The committed
 flight baselines are unaffected because their paths consume kernel-backed
 orientations, not this fallback.
 
+## SC-31 — Tip-over used the foot circle instead of the support polygon
+
+`topple_critical_angle_rad` compared `tan(tilt)` with
+`base_radius_m / com_height_m`, treating evenly spaced legs as a continuous
+support circle. The leg feet are vertices of a regular polygon whose nearest
+support edge is the apothem (inradius)
+`base_radius_m · cos(π / leg_count)`, which is smaller than the foot radius for
+every finite leg count. For the four-leg Falcon 9 geometry (`base_radius = 4.5 m`,
+`com_height = 35 m`) the old boundary was 7.33° instead of 5.19°, so a vehicle
+leaning toward an edge midpoint could be called stable after its center of mass
+had left the support polygon. The comment also called the foot-radius value a
+conservative bound, which it was not.
+
+`topple_critical_angle_for_legs` now uses the polygon inradius, returns zero for
+fewer than three legs or non-finite inputs, and is used by
+`LandingGearSpec::tips_over` and both ground-contact topple entry points. The
+existing circular helper remains for the bare-hull fallback and degenerate-input
+checks are finite. Regression tests pin the 3-, 4- and 6-leg inradius angles,
+the stricter-than-circle boundary, the exclusive boundary, and the degenerate
+cases. The committed flight baselines and the measured deck landings (tilt
+under 1°) are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

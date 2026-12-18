@@ -61,16 +61,24 @@ impl LandingGearSpec {
     }
 
     /// Quasi-static tip-over criterion: the vehicle topples when its
-    /// center-of-mass projection leaves the support polygon. For legs evenly
-    /// spread on the base circle the polygon inscribes that circle closely
-    /// enough for the conservative bound used here:
-    /// tips over when `tan(tilt) > base_radius / com_height`.
+    /// center-of-mass projection leaves the support polygon. Evenly spaced legs
+    /// on a circle of radius `base_radius` form a regular polygon whose nearest
+    /// support edge is at the inradius `base_radius · cos(π / count)`, so the
+    /// azimuth-independent critical lean is
+    /// `tan(tilt) = base_radius · cos(π / count) / com_height`.
     ///
     /// Boundary is exclusive: tilt exactly equal to the critical angle is
-    /// still stable (the CoM projection sits exactly above the foot line).
-    /// Degenerate geometry (no radius or no CoM height) cannot stand at all.
+    /// still stable (the CoM projection sits exactly above the support edge).
+    /// Degenerate geometry (no radius, fewer than three legs, or no CoM height)
+    /// cannot stand at all.
     pub fn tips_over(&self, tilt_deg: f64, com_height_m: f64) -> bool {
-        tilt_deg.to_radians() > topple_critical_angle_rad(self.base_radius_m, com_height_m)
+        tilt_deg.to_radians()
+            > topple_critical_angle_for_legs(self.base_radius_m, self.count, com_height_m)
+    }
+
+    /// Critical lean angle in radians for this gear installation.
+    pub fn critical_lean_angle_rad(&self, com_height_m: f64) -> f64 {
+        topple_critical_angle_for_legs(self.base_radius_m, self.count, com_height_m)
     }
 }
 
@@ -79,10 +87,35 @@ impl LandingGearSpec {
 /// foot plane can no longer right itself. Shared authority for gear-aware
 /// (`LandingGearSpec::tips_over`) and bare-hull checks alike.
 pub fn topple_critical_angle_rad(base_radius_m: f64, com_height_m: f64) -> f64 {
-    if base_radius_m <= 0.0 || com_height_m <= 0.0 {
+    if !base_radius_m.is_finite()
+        || !com_height_m.is_finite()
+        || base_radius_m <= 0.0
+        || com_height_m <= 0.0
+    {
         return 0.0; // degenerate geometry cannot stand at any tilt
     }
     base_radius_m.atan2(com_height_m)
+}
+
+/// Critical lean angle (radians) for a regular `leg_count`-leg support polygon
+/// with feet on a circle of circumradius `base_radius_m`.
+///
+/// The nearest support edge is the polygon apothem (inradius)
+/// `base_radius_m · cos(π / leg_count)`, not the foot-circle radius itself.
+/// Using the inradius gives the conservative critical angle for a lean in the
+/// worst azimuth (toward an edge midpoint): below it the COM projection is
+/// inside the support polygon for every azimuth. Fewer than three legs do not
+/// form a stable polygon, so the critical angle is zero.
+pub fn topple_critical_angle_for_legs(
+    base_radius_m: f64,
+    leg_count: u32,
+    com_height_m: f64,
+) -> f64 {
+    if leg_count < 3 || !base_radius_m.is_finite() {
+        return 0.0;
+    }
+    let inradius_m = base_radius_m * (std::f64::consts::PI / f64::from(leg_count)).cos();
+    topple_critical_angle_rad(inradius_m, com_height_m)
 }
 
 /// Rigid topple of a landed vehicle about a foot-plane edge, driven by
@@ -488,8 +521,12 @@ mod tests {
     fn tip_over_boundary_is_exclusive() {
         let spec = gear().spec;
         let com_h = 35.0_f64;
-        let critical = spec.base_radius_m.atan2(com_h).to_degrees();
+        let critical = spec.critical_lean_angle_rad(com_h).to_degrees();
         assert!(critical > 0.0 && critical < 90.0);
+        assert!(
+            critical < spec.base_radius_m.atan2(com_h).to_degrees(),
+            "the four-leg support inradius must be stricter than the foot circle"
+        );
         assert!(!spec.tips_over(critical, com_h));
         assert!(!spec.tips_over(critical - 0.1, com_h));
         assert!(spec.tips_over(critical + 0.1, com_h));
@@ -501,7 +538,33 @@ mod tests {
             ..spec
         };
         assert!(no_radius.tips_over(1.0, com_h));
+        let too_few_legs = LandingGearSpec { count: 2, ..spec };
+        assert!(too_few_legs.tips_over(1.0, com_h));
         assert!(spec.tips_over(1.0, 0.0));
+    }
+
+    #[test]
+    fn support_polygon_critical_angle_uses_the_inradius() {
+        let base_radius = 4.5_f64;
+        let com_h = 35.0_f64;
+        for (leg_count, expected_scale) in [
+            (3u32, 0.5_f64),                      // cos(60°)
+            (4, std::f64::consts::FRAC_1_SQRT_2), // cos(45°)
+            (6, 3.0_f64.sqrt() * 0.5),            // cos(30°)
+        ] {
+            let expected = (base_radius * expected_scale).atan2(com_h);
+            let actual = topple_critical_angle_for_legs(base_radius, leg_count, com_h);
+            assert!(
+                (actual - expected).abs() < 1e-12,
+                "{leg_count} legs: {actual} vs {expected}"
+            );
+            assert!(
+                actual < topple_critical_angle_rad(base_radius, com_h),
+                "the polygon inradius is always inside the foot circle"
+            );
+        }
+        assert_eq!(topple_critical_angle_for_legs(base_radius, 2, com_h), 0.0);
+        assert_eq!(topple_critical_angle_for_legs(f64::NAN, 4, com_h), 0.0);
     }
 
     #[test]
@@ -569,8 +632,8 @@ mod tests {
     fn critical_angle_matches_tips_over_boundary() {
         let spec = gear().spec;
         let com_h = 38.0_f64;
-        let critical = topple_critical_angle_rad(spec.base_radius_m, com_h).to_degrees();
-        assert!(!spec.tips_over(critical, com_h));
+        let critical = spec.critical_lean_angle_rad(com_h).to_degrees();
+        assert!(!spec.tips_over(critical - 1e-9, com_h));
         assert!(spec.tips_over(critical + 1e-6, com_h));
         // Degenerate geometry: zero critical angle, any tilt topples.
         assert_eq!(

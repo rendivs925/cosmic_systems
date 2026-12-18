@@ -48,6 +48,14 @@ The system SHALL deploy landing legs at a configured altitude/velocity gate and 
 - **WHEN** the stage touches down
 - **THEN** the collision system computes leg loads and reports if they exceed design limits
 
+#### Scenario: Support-polygon tip-over boundary
+
+- **WHEN** a deployed-leg vehicle leans past the inradius
+  `base_radius · cos(π / leg_count)` of its regular support polygon
+- **THEN** it is treated as beyond its critical lean angle and topples; a
+  bare-hull vehicle uses its circular radius and fewer than three legs cannot
+  form a stable stance
+
 ### Requirement: Drone ship station-keeping
 
 The system SHALL simulate a drone ship that holds position within a tolerance using its own thrusters, and the landing guidance targets the ship's predicted position.

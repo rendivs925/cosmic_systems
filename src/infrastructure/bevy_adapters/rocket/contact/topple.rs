@@ -120,6 +120,18 @@ pub(crate) fn record_scorecard(
     };
 }
 
+/// Critical lean angle for a grounded vehicle: the regular leg-support polygon
+/// inradius when deployed legs are present, or the circular bare-hull radius
+/// otherwise. Returns `(critical_angle_rad, com_height_m)`.
+fn ground_critical_angle(legs: Option<&LandingLegs>, geometry: &RocketGeometry) -> (f64, f64) {
+    let com_height_m = com_height_on_ground(legs, geometry);
+    let critical_rad = match legs.filter(|legs| legs.deployed()) {
+        Some(legs) => legs.gear.spec.critical_lean_angle_rad(com_height_m),
+        None => topple_critical_angle_rad(geometry.radius_m as f64, com_height_m),
+    };
+    (critical_rad, com_height_m)
+}
+
 /// Arm a topple immediately for a crashed vehicle beyond its critical lean.
 pub(crate) fn arm_topple_if_leaning(
     tip_over: &mut TipOverState,
@@ -130,17 +142,12 @@ pub(crate) fn arm_topple_if_leaning(
     if tip_over.is_toppling() {
         return false;
     }
-    let critical_rad = topple_critical_angle_rad(
-        legs.filter(|legs| legs.deployed())
-            .map(|legs| legs.gear.spec.base_radius_m)
-            .unwrap_or(geometry.radius_m as f64),
-        com_height_on_ground(legs, geometry),
-    );
+    let (critical_rad, com_height_m) = ground_critical_angle(legs, geometry);
     let lean_rad = tilt_deg.to_radians();
     if critical_rad <= 0.0 || lean_rad <= critical_rad {
         return false;
     }
-    tip_over.com_height_m = com_height_on_ground(legs, geometry);
+    tip_over.com_height_m = com_height_m;
     tip_over.fall = Some(ToppleFall::from_tilt(lean_rad));
     true
 }
@@ -158,12 +165,7 @@ pub(crate) fn monitor_grounded_topple(
     if tip_over.is_toppling() {
         return;
     }
-    let critical_rad = topple_critical_angle_rad(
-        legs.filter(|legs| legs.deployed())
-            .map(|legs| legs.gear.spec.base_radius_m)
-            .unwrap_or(geometry.radius_m as f64),
-        com_height_on_ground(legs, geometry),
-    );
+    let (critical_rad, com_height_m) = ground_critical_angle(legs, geometry);
     let lean_rad = tilt_deg.to_radians();
     if critical_rad <= 0.0 || lean_rad <= critical_rad {
         tip_over.exceeded_for_s = 0.0;
@@ -174,7 +176,7 @@ pub(crate) fn monitor_grounded_topple(
     if tip_over.exceeded_for_s < SUSTAINED_LEAN_DURATION_S {
         return;
     }
-    tip_over.com_height_m = com_height_on_ground(legs, geometry);
+    tip_over.com_height_m = com_height_m;
     tip_over.fall = Some(ToppleFall::from_tilt(lean_rad));
     info!(
         "Vehicle leaning {:.1} deg beyond the {:.1} deg critical angle; toppling",
