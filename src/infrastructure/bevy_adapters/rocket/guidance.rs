@@ -1057,6 +1057,7 @@ mod tests {
     use crate::domain::services::planet_factory::PlanetFactory;
     use crate::domain::services::reference_frames::{
         body_fixed_to_planet_inertial, geodetic_to_body_fixed, surface_velocity_in_planet_inertial,
+        terrain_site_to_body_fixed,
     };
     use crate::domain::services::rocket_dynamics::RocketDynamicsState;
     use crate::domain::value_objects::celestial_body_id::CelestialBodyId;
@@ -1387,10 +1388,8 @@ mod tests {
     fn ground_pad_target_follows_the_rotating_body() {
         let site = LaunchSiteCoordinates::default();
         let earth = PlanetFactory::create_by_name("Earth").expect("Earth exists");
-        let radius_m = earth.radius_km as f64 * 1000.0;
         let orientation = earth_orientation();
-        let pad_body_fixed =
-            geodetic_to_body_fixed(&site, &earth).normalize() * (radius_m + site.altitude_m);
+        let pad_body_fixed = terrain_site_to_body_fixed(&site, &earth);
         let pad_j2000 = body_fixed_to_planet_inertial(pad_body_fixed, &orientation);
 
         let mut app = insertion_app();

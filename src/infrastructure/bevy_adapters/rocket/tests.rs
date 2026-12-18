@@ -467,7 +467,8 @@ mod ground_contact_tests {
     };
     use crate::domain::services::landing_gear::{LandingGear, LandingGearSpec};
     use crate::domain::services::reference_frames::{
-        geodetic_to_body_fixed, planet_inertial_to_body_fixed, surface_velocity_in_planet_inertial,
+        planet_inertial_to_body_fixed, surface_velocity_in_planet_inertial,
+        terrain_lat_lon_to_body_fixed,
     };
     use crate::domain::services::rocket_dynamics::RocketDynamicsState;
     use crate::domain::services::simulation_time::SimulationTime;
@@ -752,19 +753,29 @@ mod ground_contact_tests {
             app.update();
         }
 
-        let earth = crate::domain::services::planet_factory::PlanetFactory::create_by_name("Earth")
-            .unwrap();
         let orientation = test_earth_orientation();
         let world = app.world_mut();
         let rocket = world.get::<RocketPhysicsState>(entity).unwrap();
         let position_bf = planet_inertial_to_body_fixed(rocket.dynamics.position_m, &orientation);
-        let expected_direction_bf = geodetic_to_body_fixed(&launch_site, &earth).normalize();
+        let (pad_latitude_deg, pad_longitude_deg) = ksc_terrain_coordinates();
+        let expected_direction_bf =
+            terrain_lat_lon_to_body_fixed(pad_latitude_deg, pad_longitude_deg);
         let expected_surface_velocity =
             surface_velocity_in_planet_inertial(rocket.dynamics.position_m, &orientation);
 
+        // Launch sites are terrain sites: the pad sits on the terrain-radial
+        // direction, not on the ellipsoid-normal direction produced by
+        // evaluating `geodetic_to_body_fixed` at the site's terrain altitude.
+        let direction_error = (position_bf.normalize() - expected_direction_bf).length();
         assert!(
-            position_bf.normalize().dot(expected_direction_bf) > 1.0 - 1e-12,
-            "pre-launch position drifted away from the launch site"
+            direction_error < 1.0e-12,
+            "pre-launch position drifted away from the launch site by {direction_error} rad"
+        );
+        let height_above_base_m = position_bf.length()
+            - (EARTH_RADIUS_M + super::ascent_pipeline_tests::KSC_BASELINE_LAUNCH_HEIGHT_M);
+        assert!(
+            (height_above_base_m - 5.0).abs() < 1.0e-6,
+            "pre-launch stack center should sit half-height above the pinned pad, got {height_above_base_m} m"
         );
         assert!(
             (rocket.dynamics.velocity_mps - expected_surface_velocity).length() < 1e-9,

@@ -11,8 +11,9 @@ use super::events::{
 };
 use crate::domain::services::reference_frames::{
     body_fixed_to_planet_inertial, body_fixed_to_planet_inertial_rotation,
-    body_fixed_to_terrain_lat_lon, enu_basis, geodetic_to_body_fixed, geodetic_to_terrain_lat_lon,
+    body_fixed_to_terrain_lat_lon, enu_basis, geodetic_to_terrain_lat_lon,
     planet_inertial_to_body_fixed, surface_velocity_in_planet_inertial,
+    terrain_lat_lon_to_body_fixed,
 };
 use crate::domain::services::rocket_dynamics::orientation_from_up_and_heading;
 use crate::domain::services::rocket_propulsion::stage_thrust_body;
@@ -302,8 +303,6 @@ pub fn resolve_ground_contact(
 
         if *mission_state == RocketMissionState::PreLaunch {
             if let Some(launch_site) = access.launch_site {
-                let pad_direction_bf =
-                    geodetic_to_body_fixed(launch_site, &planet.domain_planet).normalize();
                 let (pad_latitude_deg, pad_longitude_deg) =
                     geodetic_to_terrain_lat_lon(launch_site, &planet.domain_planet);
                 let pad_sample = surface_cache.as_deref().map_or_else(
@@ -325,8 +324,17 @@ pub fn resolve_ground_contact(
                         )
                     },
                 );
-                let pad_position_m =
-                    body_to_inertial * (pad_direction_bf * (radius_m + pad_sample.height_m));
+                // Launch sites are terrain sites: their altitude is a radial
+                // offset from the catalog mean sphere. Build the pad on the
+                // terrain-radial latitude/longitude, matching
+                // `terrain_site_to_body_fixed`. Using the geodetic-normal
+                // position at the site altitude would tilt the pad's radial
+                // direction by up to ~0.19° and move high-altitude pads
+                // horizontally relative to spawn and guidance targets.
+                let pad_position_bf =
+                    terrain_lat_lon_to_body_fixed(pad_latitude_deg, pad_longitude_deg)
+                        * (radius_m + pad_sample.height_m);
+                let pad_position_m = body_to_inertial * pad_position_bf;
                 let pad_normal = (body_to_inertial * pad_sample.normal).normalize_or_zero();
 
                 let (_, pad_north_bf, _) = enu_basis(pad_latitude_deg, pad_longitude_deg);
