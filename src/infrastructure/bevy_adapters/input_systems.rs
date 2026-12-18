@@ -5,6 +5,7 @@ use crate::domain::services::physics;
 use crate::domain::services::simulation_time::SimulationTime;
 use crate::domain::value_objects::solar_system_params::SolarSystemParameters;
 use crate::infrastructure::bevy_adapters::planet_systems::solar_map_render_translation;
+use crate::infrastructure::bevy_adapters::rendering::display_flip::unmirrored_camera_viewport_position;
 use bevy::input::mouse::MouseButton;
 use bevy::math::DVec3;
 use bevy::prelude::*;
@@ -116,8 +117,14 @@ pub fn handle_mouse_planet_selection(
         Some(pos) => pos,
         None => return,
     };
+    // Core3d is horizontally reflected at the display boundary, while
+    // `viewport_to_world` still expects coordinates in the unreflected image.
+    let Some(unmirrored_cursor_pos) = unmirrored_camera_viewport_position(camera, cursor_pos)
+    else {
+        return;
+    };
     let camera_global = GlobalTransform::from(*camera_transform);
-    let ray = match camera.viewport_to_world(&camera_global, cursor_pos) {
+    let ray = match camera.viewport_to_world(&camera_global, unmirrored_cursor_pos) {
         Ok(ray) => ray,
         Err(_) => return,
     };

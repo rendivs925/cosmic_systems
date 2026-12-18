@@ -42,10 +42,12 @@ pub fn update_camera_controller(
         }
 
         // Apply mouse sensitivity and update rotation only when left mouse is held.
+        // The Core3d display reflection reverses screen X, so horizontal look
+        // and strafe axes are negated relative to the unreflected camera basis.
         if mouse_delta != Vec2::ZERO && mouse_buttons.pressed(MouseButton::Left) {
             user_input = true;
             let sensitivity = controller.sensitivity;
-            let yaw = -mouse_delta.x * sensitivity;
+            let yaw = mouse_delta.x * sensitivity;
             let pitch = -mouse_delta.y * sensitivity;
 
             // Apply rotation to camera transform
@@ -83,7 +85,7 @@ pub fn update_camera_controller(
         if rotation_delta != Vec2::ZERO {
             user_input = true;
             let key_sensitivity = controller.sensitivity * 50.0; // Keyboard rotation sensitivity
-            let yaw = -rotation_delta.x * key_sensitivity;
+            let yaw = rotation_delta.x * key_sensitivity;
             let pitch = -rotation_delta.y * key_sensitivity;
 
             // Apply rotation to camera transform
@@ -113,10 +115,10 @@ pub fn update_camera_controller(
             movement -= *transform.forward(); // Backward
         }
         if keyboard.pressed(KeyCode::KeyA) {
-            movement -= *transform.right(); // Strafe left
+            movement += *transform.right(); // Displayed screen left after Core3d reflection
         }
         if keyboard.pressed(KeyCode::KeyD) {
-            movement += *transform.right(); // Strafe right
+            movement -= *transform.right(); // Displayed screen right after Core3d reflection
         }
 
         // Vertical movement (multiple options for flexibility)

@@ -85,8 +85,11 @@ render:                     camera-relative Bevy Vec3/Transform only
   it once at the render boundary: `rendering::display_flip` reflects every
   Core3d view horizontally after tonemapping and before UI compositing and
   upscaling; Core2d UI is untouched. Never change physics, mesh winding,
-  culling, or individual objects to compensate. Device visual verification is
-  still required for this presentation correction.
+  culling, or individual objects to compensate. Screen-space raycasts and
+  horizontal camera/control inputs must use the displayed reflected frame:
+  mirror cursor x about the camera viewport before `viewport_to_world`, and
+  keep mouse/touch orbit, strafe and yaw/roll signs tested against the
+  displayed screen. Device visual/interaction verification is still required.
 - A SPICE/DE state is barycentric ICRF/J2000 at TDB. Do not relabel it as
   heliocentric or use display units as an intermediary.
 - Heliocentric positions, planet-centered states, and render positions are

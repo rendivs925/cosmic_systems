@@ -273,8 +273,9 @@ fn touch_camera_controls(
                     match controller.mode {
                         CameraMode::FreeFlight => {
                             // Same rotation model as the desktop mouse-look path.
+                            // The Core3d display reflection reverses screen X.
                             let sensitivity = controller.sensitivity * 2.0;
-                            transform.rotate_y(-delta.x * sensitivity);
+                            transform.rotate_y(delta.x * sensitivity);
                             let right = *transform.right();
                             transform.rotate_axis(
                                 Dir3::new(right).unwrap_or(Dir3::X),
@@ -289,7 +290,9 @@ fn touch_camera_controls(
                                 Quat::from_euler(EulerRot::YXZ, euler.0, clamped, euler.2);
                         }
                         CameraMode::Orbit => {
-                            controller.orbit_angle -= delta.x * 0.005;
+                            // Horizontal drag input follows the displayed
+                            // (post-Core3d-reflection) screen direction.
+                            controller.orbit_angle += delta.x * 0.005;
                             let zoom = (1.0 + delta.y * 0.002).clamp(0.9, 1.1);
                             controller.orbit_distance =
                                 (controller.orbit_distance * zoom).clamp(20.0, 200_000.0);

@@ -266,11 +266,15 @@ pub fn desktop_flight_input_system(
                 bindings.key(FlightAction::RollLeft),
                 bindings.key(FlightAction::RollRight),
             );
+            // Body +Y is the longitudinal thrust/roll axis, so manual roll is
+            // about Y, yaw about lateral Z, and pitch about lateral X. The
+            // left/right signs follow the displayed physical axes after the
+            // Core3d display reflection.
             if pitch != 0.0 || yaw != 0.0 || roll != 0.0 {
                 player.target_attitude = (player.target_attitude
                     * DQuat::from_rotation_x(pitch * ATTITUDE_RATE_RADPS * dt_s)
-                    * DQuat::from_rotation_y(yaw * ATTITUDE_RATE_RADPS * dt_s)
-                    * DQuat::from_rotation_z(roll * ATTITUDE_RATE_RADPS * dt_s))
+                    * DQuat::from_rotation_z(yaw * ATTITUDE_RATE_RADPS * dt_s)
+                    * DQuat::from_rotation_y(roll * ATTITUDE_RATE_RADPS * dt_s))
                 .normalize();
             }
             player.target_attitude
@@ -462,6 +466,32 @@ mod tests {
         );
         let attitude = input.player_target_attitude.expect("player owns attitude");
         assert_ne!(attitude, DQuat::from_rotation_z(0.3));
+    }
+
+    #[test]
+    fn manual_attitude_controls_rotate_about_the_named_body_axes() {
+        let angle = ATTITUDE_RATE_RADPS * 0.1;
+        for (key, expected_local) in [
+            (KeyCode::ArrowUp, DQuat::from_rotation_x(angle)),
+            (KeyCode::ArrowLeft, DQuat::from_rotation_z(angle)),
+            (KeyCode::KeyQ, DQuat::from_rotation_y(angle)),
+        ] {
+            let (mut world, entity) = world_with_rocket(FlightControlMode::Direct);
+            world.resource_mut::<ButtonInput<KeyCode>>().press(key);
+            world
+                .run_system_once(desktop_flight_input_system)
+                .expect("input system runs");
+            let result = world
+                .get::<FlightCommandInput>(entity)
+                .unwrap()
+                .player_target_attitude
+                .expect("player owns attitude");
+            let local = DQuat::from_rotation_z(0.3).inverse() * result;
+            assert!(
+                local.dot(expected_local).abs() > 1.0 - 1.0e-12,
+                "key {key:?} produced {local:?}, expected {expected_local:?}"
+            );
+        }
     }
 
     #[test]

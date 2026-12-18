@@ -204,7 +204,8 @@ pub fn handle_free_camera_input(
             continue;
         }
         if dragging {
-            controller.free_orbit_yaw -= dx * 0.005;
+            // The Core3d display reflection reverses screen X.
+            controller.free_orbit_yaw += dx * 0.005;
             controller.free_orbit_pitch =
                 (controller.free_orbit_pitch + dy * 0.005).clamp(0.05, 1.45);
         }
@@ -284,7 +285,8 @@ pub fn handle_touch_camera_input(
             controller.free_orbit_distance = (config.chase_distance * 1.5).clamp(20.0, 40_000.0);
             controller.request_mode(RocketCameraMode::Free);
         }
-        controller.free_orbit_yaw -= delta.x * 0.005;
+        // The Core3d display reflection reverses screen X.
+        controller.free_orbit_yaw += delta.x * 0.005;
         controller.free_orbit_pitch =
             (controller.free_orbit_pitch + delta.y * 0.005).clamp(0.05, 1.45);
     }

@@ -37,6 +37,27 @@ pub const DISPLAY_FLIP_SHADER_PATH: &str = "shaders/display_flip.wgsl";
 const DISPLAY_FLIP_SHADER_SOURCE: &str =
     include_str!("../../../../assets/shaders/display_flip.wgsl");
 
+/// Reflect a logical viewport position about the viewport's vertical centre line.
+///
+/// The Core3d display node reflects the image horizontally, while Bevy's camera
+/// projection and `viewport_to_world` still work in the unreflected image.
+/// Screen-space raycasts must feed the unreflected position so a click lands on
+/// the body the user sees.
+pub fn mirror_viewport_position_horizontal(position: Vec2, viewport: Rect) -> Vec2 {
+    Vec2::new(viewport.min.x + viewport.max.x - position.x, position.y)
+}
+
+/// Map a displayed-window cursor position to the unreflected viewport position
+/// expected by [`bevy::camera::Camera::viewport_to_world`].
+pub fn unmirrored_camera_viewport_position(
+    camera: &Camera,
+    displayed_position: Vec2,
+) -> Option<Vec2> {
+    camera
+        .logical_viewport_rect()
+        .map(|viewport| mirror_viewport_position_horizontal(displayed_position, viewport))
+}
+
 /// Render graph label for the display-boundary horizontal reflection.
 #[derive(Debug, Hash, PartialEq, Eq, Clone, RenderLabel)]
 pub struct DisplayFlipLabel;
@@ -232,6 +253,27 @@ impl ViewNode for DisplayFlipNode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::math::Rect;
+
+    #[test]
+    fn viewport_mirror_reflects_about_the_viewport_center() {
+        let full = Rect::from_corners(Vec2::ZERO, Vec2::new(1280.0, 720.0));
+        let reflected = mirror_viewport_position_horizontal(Vec2::new(200.0, 300.0), full);
+        assert_eq!(reflected, Vec2::new(1080.0, 300.0));
+        assert_eq!(
+            mirror_viewport_position_horizontal(reflected, full),
+            Vec2::new(200.0, 300.0)
+        );
+
+        let centered = mirror_viewport_position_horizontal(Vec2::new(640.0, 360.0), full);
+        assert_eq!(centered, Vec2::new(640.0, 360.0));
+
+        let offset_viewport = Rect::from_corners(Vec2::new(100.0, 50.0), Vec2::new(300.0, 250.0));
+        assert_eq!(
+            mirror_viewport_position_horizontal(Vec2::new(120.0, 60.0), offset_viewport),
+            Vec2::new(280.0, 60.0)
+        );
+    }
 
     #[test]
     fn display_flip_shader_reflects_only_horizontal_uv() {

@@ -230,19 +230,20 @@ pub fn handle_craft_input(
             move_z += 1.0;
         }
         if keyboard.pressed(KeyCode::KeyA) {
-            move_x -= 1.0;
+            // Core3d display reflection reverses displayed screen X.
+            move_x += 1.0;
         }
         if keyboard.pressed(KeyCode::KeyD) {
-            move_x += 1.0;
+            move_x -= 1.0;
         }
         craft.move_input = Vec2::new(move_x, move_z);
 
         let roll =
-            (keyboard.pressed(KeyCode::KeyQ) as i8 - keyboard.pressed(KeyCode::KeyE) as i8) as f32;
+            (keyboard.pressed(KeyCode::KeyE) as i8 - keyboard.pressed(KeyCode::KeyQ) as i8) as f32;
         let pitch =
             (keyboard.pressed(KeyCode::KeyK) as i8 - keyboard.pressed(KeyCode::KeyJ) as i8) as f32;
         let yaw =
-            (keyboard.pressed(KeyCode::KeyH) as i8 - keyboard.pressed(KeyCode::KeyL) as i8) as f32;
+            (keyboard.pressed(KeyCode::KeyL) as i8 - keyboard.pressed(KeyCode::KeyH) as i8) as f32;
         craft.angular_input = Vec3::new(pitch * 2.0, yaw * 2.5, roll * 3.0);
 
         if keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight) {
@@ -303,7 +304,8 @@ pub fn update_craft_camera(
         CraftCameraMode::Chase => {
             let sensitivity = 0.006;
             if !cam_state.locked {
-                cam_state.orbit_yaw -= mouse_delta.x * sensitivity;
+                // The Core3d display reflection reverses screen X.
+                cam_state.orbit_yaw += mouse_delta.x * sensitivity;
                 cam_state.orbit_pitch =
                     (cam_state.orbit_pitch - mouse_delta.y * sensitivity).clamp(-0.8, 0.8);
             }
@@ -339,7 +341,8 @@ pub fn update_craft_camera(
         }
         CraftCameraMode::Orbit => {
             let sensitivity = 0.006;
-            cam_state.orbit_yaw -= mouse_delta.x * sensitivity;
+            // The Core3d display reflection reverses screen X.
+            cam_state.orbit_yaw += mouse_delta.x * sensitivity;
             cam_state.orbit_pitch =
                 (cam_state.orbit_pitch - mouse_delta.y * sensitivity).clamp(-1.2, 1.2);
             let dist = cam_state.target_distance;
@@ -359,7 +362,8 @@ pub fn update_craft_camera(
         }
         CraftCameraMode::FirstPerson => {
             let sensitivity = 0.005;
-            cam_state.orbit_yaw -= mouse_delta.x * sensitivity;
+            // The Core3d display reflection reverses screen X.
+            cam_state.orbit_yaw += mouse_delta.x * sensitivity;
             cam_state.orbit_pitch =
                 (cam_state.orbit_pitch - mouse_delta.y * sensitivity).clamp(-1.5, 1.5);
             let view_rot = Quat::from_rotation_y(cam_state.orbit_yaw)
@@ -373,7 +377,8 @@ pub fn update_craft_camera(
         }
         CraftCameraMode::Free => {
             let sensitivity = 0.004;
-            cam_state.orbit_yaw -= mouse_delta.x * sensitivity;
+            // The Core3d display reflection reverses screen X.
+            cam_state.orbit_yaw += mouse_delta.x * sensitivity;
             cam_state.orbit_pitch =
                 (cam_state.orbit_pitch - mouse_delta.y * sensitivity).clamp(-1.2, 1.2);
             if cam_state.smooth_position == Vec3::ZERO {
