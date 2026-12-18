@@ -99,6 +99,27 @@ chirality is documented as a presentation decision, not silently changed.
     catalog ellipsoid-to-mean-radius offset so their mounted surfaces lie on
     their reference ellipsoids, not the catalog mean spheres.
 
+13. **Invalid geodetic input hardening.** `ellipsoid_mean_sphere_offset_m` /
+    `wgs84_mean_sphere_offset_m` now return `0.0` for non-finite latitude or
+    invalid ellipsoid parameters instead of `−mean_radius`; the DEM source
+    guards non-finite latitude/longitude in `radial_datum_offset_m` and
+    `sea_level_height_m`. `body_fixed_to_geodetic` and `_in_datum` now return
+    `Result<LaunchSiteCoordinates, GeodeticConversionError>` and reject
+    non-finite positions and the planetary centre instead of fabricating the
+    north pole.
+
+14. **Runtime terrain-site conversion.** Added
+    `terrain_site_to_body_fixed`, which applies a terrain-datum site altitude
+    to the catalog mean radius on the geodetic surface direction.
+    `rocket_spawning` and guidance now use it; `geodetic_to_body_fixed` stays
+    the pure ellipsoidal conversion, with the `LaunchSiteCoordinates` contract
+    documented.
+
+15. **TDB duration convention.** Long-arc horizons/checkpoints and ephemeris
+    orbit-sampling offsets are documented as TDB coordinate seconds; TT elapsed
+    simulation time must convert through the LSK model before entering those
+    APIs.
+
 ## Documented, not changed
 
 - The project solar-inertial frame is an improper reflection of ICRF. A
@@ -125,15 +146,17 @@ cargo fmt --check                                      clean
 cargo_android.sh check --tests --features dem          clean
 cargo_android.sh clippy --lib --tests --features dem   5 pre-existing test warnings, 0 crate warnings
 targeted wgs84 / datum / uv sphere / degenerate tests  4 + 1 + 1 passed
-reference_frames filter                                28 passed
+reference_frames filter                                30 passed
 rocket_spawning filter                                 12 passed
 dem_terrain_source filter                              21 passed
 planet_factory filter                                  11 passed
 contact / flight_conditions filters                     4 passed
 simulation_time / simulation_epoch filters             19 + 9 passed
 rocket::planet filter                                  16 passed
+rocket::guidance filter                                11 passed
+long_arc_propagation filter                            13 passed
 physics_orbital / simulation_analysis filters          31 + 6 passed
-full --lib suite                                       1494 passed, 7 failed, 1 ignored
+full --lib suite                                       1496 passed, 7 failed, 1 ignored
 scripts/validate_ephemeris.sh                          15 passed, 0 failed, 0 unverified (KSC residual 0.4034 m)
 ```
 

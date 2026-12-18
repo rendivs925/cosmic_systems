@@ -89,7 +89,10 @@ render:                     camera-relative Bevy Vec3/Transform only
 - Never silently mix kilometers, meters, solar display units, degrees, radians,
   real time, and simulation time. Name values with units.
 - `LaunchSiteCoordinates` latitude, longitude and altitude are f64. Keep them
-  f64 through conversion; do not round a site record to f32.
+  f64 through conversion; do not round a site record to f32. Its altitude for a
+  runtime site is a terrain-datum radial offset: use
+  `terrain_site_to_body_fixed`, not the pure ellipsoidal `geodetic_to_body_fixed`.
+  `body_fixed_to_geodetic` returns `Result` and rejects the planetary centre.
 - `SimulationTime::sim_time_s` is elapsed TT seconds. Derive the TDB coordinate
   through `LeapSecondTable::epoch_from_tt_julian_date` (LSK `DELTET` model);
   never add the duration directly to a TDB Julian date. TDB−TT is a bounded
