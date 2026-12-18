@@ -69,6 +69,17 @@ render:                     camera-relative Bevy Vec3/Transform only
   `*_in_datum` path exists for sourced parameters; never invent them. A
   non-Earth body whose terrain is mean-radius-backed must add the same
   ellipsoid offset to its DEM so the mounted surface stays on the ellipsoid.
+- Terrain heights and runtime launch sites are radial mean-sphere offsets:
+  use `terrain_site_to_body_fixed` (or `terrain_lat_lon_to_body_fixed` times
+  the terrain radius in ad-hoc contact code), never
+  `geodetic_to_body_fixed(site_at_terrain_altitude).normalize()`. The pure
+  geodetic conversion follows the ellipsoid normal and is for ellipsoidal
+  heights; the two placements differ horizontally with altitude (up to ~33 m
+  at 10 km on WGS-84 near 45° geodetic latitude).
+- `icrf_j2000_to_solar_inertial` uses the fixed IAU 1976 J2000 mean obliquity
+  (84381.448 arcsec) and no frame bias, precession or nutation. Treat it as a
+  fixed J2000 mean-ecliptic convention, not the true ecliptic of date; external
+  true-of-date comparisons must apply the missing model first.
 - The solar-inertial frame is an improper reflection of ICRF. A standard
   right-handed Bevy camera renders a mirrored image; this is a presentation
   decision handled once at the render boundary, never by changing physics or

@@ -24,6 +24,30 @@
 //! Positions and velocities in every domain frame use f64 SI units. The
 //! presentation adapter owns meter-to-display conversion.
 //!
+//! # Fixed J2000 mean-ecliptic convention
+//!
+//! [`icrf_j2000_to_solar_inertial`] rotates ICRF/J2000 equatorial axes by the
+//! fixed IAU 1976 J2000 mean obliquity (84381.448 arcsec) and then swaps the
+//! last two axes. It does not apply ICRF frame bias (~0.02 arcsec, about 15 km
+//! at 1 AU), precession, or nutation: the destination is a fixed J2000
+//! mean-ecliptic convention, not the true ecliptic of date (which additionally
+//! precesses by roughly 50 arcsec per year). Every project frame and ephemeris
+//! consumer uses this same fixed mapping, so flight and presentation are
+//! internally consistent; comparisons against external true-of-date ecliptic
+//! coordinates must apply the missing frame-bias or precession model first.
+//!
+//! # Terrain radial height versus ellipsoidal geodetic height
+//!
+//! Terrain heights and runtime launch-site altitudes are radial offsets from
+//! the catalog mean sphere, so [`terrain_site_to_body_fixed`] places them along
+//! the terrain-radial direction. [`geodetic_to_body_fixed`] instead follows the
+//! reference ellipsoid normal for an ellipsoidal height. At the same geodetic
+//! latitude the two placements differ horizontally with altitude: on WGS-84
+//! the normal is up to ~0.19° from the radial direction (near 45° geodetic
+//! latitude), giving ~33 m of horizontal separation at 10 km altitude. That is
+//! intentional for the radial cube-sphere terrain model; geodetic products
+//! such as launch-site validation must use [`geodetic_to_body_fixed`].
+//!
 //! # Rendering handedness
 //!
 //! [`icrf_j2000_to_solar_inertial`] is an improper orthogonal transform
@@ -76,9 +100,11 @@ pub fn barycentric_to_relative_state(
     })
 }
 
-/// J2000 mean obliquity, in radians. This is the fixed ICRF-equatorial to
-/// J2000-ecliptic rotation used by the existing solar-map/flight inertial
-/// convention, whose axes are +X, +ecliptic-north, +ecliptic-Y.
+/// J2000 mean obliquity (IAU 1976, 84381.448 arcsec), in radians. This is the
+/// fixed ICRF-equatorial to J2000-mean-ecliptic rotation used by the existing
+/// solar-map/flight inertial convention, whose axes are +X, +ecliptic-north,
+/// +ecliptic-Y. It deliberately omits frame bias, precession and nutation; see
+/// the module's fixed J2000 convention notes.
 const J2000_OBLIQUITY_RAD: f64 = 84_381.448_f64.to_radians() / 3_600.0;
 
 /// Transform an ICRF/J2000 vector into the project's solar-inertial axes.
@@ -312,6 +338,12 @@ pub fn geodetic_datum(planet: &Planet) -> GeodeticDatum {
 
 /// Map geodetic latitude/longitude/ellipsoidal height to the terrain
 /// body-fixed axes in meters for the body's selected datum.
+///
+/// `site.altitude_m` here is an ellipsoidal height measured along the
+/// reference-ellipsoid normal. For a runtime terrain site whose height is a
+/// radial offset from the catalog mean sphere, use
+/// [`terrain_site_to_body_fixed`] instead; the two differ horizontally with
+/// altitude (see the module's radial-height notes).
 pub fn geodetic_to_body_fixed(site: &LaunchSiteCoordinates, planet: &Planet) -> DVec3 {
     geodetic_to_body_fixed_in_datum(site, geodetic_datum(planet))
 }
@@ -370,6 +402,11 @@ pub fn geodetic_to_body_fixed_in_datum(
 /// on the body's reference surface. Use this for runtime terrain sites rather
 /// than calling [`geodetic_to_body_fixed`] on a terrain-datum altitude, which
 /// expects a pure ellipsoidal height.
+///
+/// The resulting placement is radial, matching the cube-sphere terrain height
+/// field, not along the ellipsoid normal. At high altitude above an oblate
+/// body the radial and ellipsoid-normal placements separate horizontally (up
+/// to ~33 m at 10 km on WGS-84 near 45° geodetic latitude).
 pub fn terrain_site_to_body_fixed(site: &LaunchSiteCoordinates, planet: &Planet) -> DVec3 {
     let surface_site = LaunchSiteCoordinates::new(
         site.planet_id.clone(),
@@ -1643,6 +1680,71 @@ mod tests {
             LaunchSiteCoordinates::new(CelestialBodyId::earth(), 28.5721, -80.6480, 2_235.16);
         let position = terrain_site_to_body_fixed(&site, &planet);
         assert!((position.length() - (planet_radius_m(&planet) + site.altitude_m)).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn fixed_j2000_ecliptic_map_round_trips_and_maps_ecliptic_north() {
+        let ecliptic_north_icrf =
+            DVec3::new(0.0, -J2000_OBLIQUITY_RAD.sin(), J2000_OBLIQUITY_RAD.cos());
+        assert!((icrf_j2000_to_solar_inertial(ecliptic_north_icrf) - DVec3::Y).length() < 1.0e-15);
+        assert!((solar_inertial_to_icrf_j2000(DVec3::Y) - ecliptic_north_icrf).length() < 1.0e-15);
+
+        let vector_icrf = DVec3::new(1.0e11, -2.0e10, 3.0e10);
+        let round_trip = solar_inertial_to_icrf_j2000(icrf_j2000_to_solar_inertial(vector_icrf));
+        assert!(
+            (round_trip - vector_icrf).length() < 1.0e-4,
+            "inverse mismatch {} m at 1 AU scale",
+            (round_trip - vector_icrf).length()
+        );
+    }
+
+    #[test]
+    fn terrain_radial_and_ellipsoid_normal_altitudes_separate_horizontally() {
+        let planet = earth();
+        let geodetic_latitude_deg = 45.0;
+        let longitude_deg = 0.0;
+        let surface_site = LaunchSiteCoordinates::new(
+            CelestialBodyId::earth(),
+            geodetic_latitude_deg,
+            longitude_deg,
+            0.0,
+        );
+        let surface_bf = geodetic_to_body_fixed(&surface_site, &planet);
+        let (terrain_latitude_deg, _) = body_fixed_to_terrain_lat_lon(surface_bf);
+        let ellipsoid_radius_m =
+            wgs84_ellipsoid_radius_at_geocentric_latitude_m(terrain_latitude_deg);
+        let altitude_m = 10_000.0;
+
+        // Terrain places height radially from the mean sphere; the pure
+        // geodetic conversion places ellipsoidal height along the WGS-84
+        // normal. Build both representing the same altitude above the same
+        // ellipsoid surface point.
+        let terrain_site = LaunchSiteCoordinates::new(
+            CelestialBodyId::earth(),
+            geodetic_latitude_deg,
+            longitude_deg,
+            ellipsoid_radius_m + altitude_m - planet_radius_m(&planet),
+        );
+        let radial = terrain_site_to_body_fixed(&terrain_site, &planet);
+        let normal_site = LaunchSiteCoordinates::new(
+            CelestialBodyId::earth(),
+            geodetic_latitude_deg,
+            longitude_deg,
+            altitude_m,
+        );
+        let normal = geodetic_to_body_fixed(&normal_site, &planet);
+
+        assert!(
+            (radial.normalize() - surface_bf.normalize()).length() < 1.0e-15,
+            "terrain altitude must only scale the terrain-radial direction"
+        );
+        let delta = radial - normal;
+        let radial_component = delta.dot(radial.normalize());
+        let horizontal_m = (delta - radial.normalize() * radial_component).length();
+        assert!(
+            (horizontal_m - 33.584).abs() < 0.05,
+            "radial vs normal horizontal offset at 10 km was {horizontal_m} m"
+        );
     }
 
     #[test]
