@@ -82,6 +82,11 @@ impl RocketDynamicsState {
 
     /// Integrate translation with semi-implicit Euler: `v += (F/m)·dt`,
     /// then `p += v·dt`.
+    ///
+    /// This is the translation-only component update. It advances the
+    /// geometric-origin state without rotational coupling, so callers that
+    /// also apply torque must use [`Self::integrate_rigid_body`] to keep the
+    /// center-of-mass offset consistent.
     pub fn integrate_translation(&mut self, net_force_n: DVec3, dt: f64) {
         if self.mass_kg > 0.0 {
             self.velocity_mps += net_force_n / self.mass_kg * dt;
@@ -92,6 +97,9 @@ impl RocketDynamicsState {
     /// Integrate rotation with Euler for angular velocity and a normalized
     /// quaternion step: `α = I⁻¹(τ − ω × (Iω))`, `ω += α·dt`,
     /// `q = normalize(q · from_scaled_axis(ω·dt))`.
+    ///
+    /// This is the rotation-only component update. For the authoritative
+    /// coupled step use [`Self::integrate_rigid_body`].
     pub fn integrate_rotation(&mut self, net_torque_nm: DVec3, dt: f64) {
         let angular_momentum = self.inertia_body * self.angular_velocity_radps;
         let gyroscopic = self.angular_velocity_radps.cross(angular_momentum);
@@ -100,6 +108,48 @@ impl RocketDynamicsState {
         self.angular_velocity_radps += alpha * dt;
         let delta = DQuat::from_scaled_axis(self.angular_velocity_radps * dt);
         self.orientation = (self.orientation * delta).normalize();
+    }
+
+    /// Authoritative 6-DOF semi-implicit Euler step with the state carried at
+    /// the assembly **geometric origin**.
+    ///
+    /// The external force accelerates the **center of mass** (`v_C += F/m·dt`,
+    /// `r_C += v_C·dt`) while torque updates body angular velocity and the
+    /// body→world orientation exactly as in [`Self::integrate_rotation`]. The
+    /// result is then converted back to geometric-origin coordinates using
+    /// `r_O = r_C − R·c` and `v_O = v_C − ω_world × (R·c)`, where
+    /// `c = center_of_mass_m`. This reproduces the rotational coupling
+    /// `a_O = F/m − α_world × (R·c) − ω_world × (ω_world × (R·c))` and
+    /// reduces bit-for-bit to the separate translation/rotation updates when
+    /// `center_of_mass_m` is zero.
+    pub fn integrate_rigid_body(&mut self, net_force_n: DVec3, net_torque_nm: DVec3, dt: f64) {
+        let center_of_mass_world_old = self.orientation * self.center_of_mass_m;
+        let omega_world_old = self.orientation * self.angular_velocity_radps;
+        let center_of_mass_velocity_mps =
+            self.velocity_mps + omega_world_old.cross(center_of_mass_world_old);
+
+        let angular_momentum = self.inertia_body * self.angular_velocity_radps;
+        let gyroscopic = self.angular_velocity_radps.cross(angular_momentum);
+        let alpha = self.inertia_body.inverse() * (net_torque_nm - gyroscopic);
+        self.angular_acceleration_radps2 = alpha;
+        self.angular_velocity_radps += alpha * dt;
+        let delta = DQuat::from_scaled_axis(self.angular_velocity_radps * dt);
+        self.orientation = (self.orientation * delta).normalize();
+
+        let center_of_mass_velocity_new_mps = if self.mass_kg > 0.0 {
+            center_of_mass_velocity_mps + net_force_n / self.mass_kg * dt
+        } else {
+            center_of_mass_velocity_mps
+        };
+        let center_of_mass_world_new = self.orientation * self.center_of_mass_m;
+        let omega_world_new = self.orientation * self.angular_velocity_radps;
+        // Write the COM displacement incrementally into the geometric origin
+        // instead of subtracting two absolute planet-scale positions, which
+        // would add avoidable f64 cancellation in `p_O = r_C − R·c`.
+        self.position_m += center_of_mass_velocity_new_mps * dt
+            + (center_of_mass_world_old - center_of_mass_world_new);
+        self.velocity_mps =
+            center_of_mass_velocity_new_mps - omega_world_new.cross(center_of_mass_world_new);
     }
 
     /// Normal impulse for a perfectly inelastic contact at
@@ -386,6 +436,113 @@ mod tests {
         state.integrate_translation(force, 0.01);
         assert!(state.velocity_mps.x < 0.0, "should fall toward the body");
         assert!(state.position_m.x < 6_371_000.0);
+    }
+
+    fn off_center_state() -> RocketDynamicsState {
+        RocketDynamicsState::new(
+            DVec3::new(7_000_000.0, 0.0, 0.0),
+            DVec3::new(0.0, 7_500.0, 0.0),
+            DQuat::from_rotation_z(0.3),
+            1_000.0,
+            DMat3::from_diagonal(DVec3::new(100.0, 200.0, 150.0)),
+            DVec3::new(0.5, -2.0, 0.3),
+        )
+    }
+
+    fn center_of_mass_position_and_velocity(state: &RocketDynamicsState) -> (DVec3, DVec3) {
+        let center_of_mass_world = state.orientation * state.center_of_mass_m;
+        let omega_world = state.orientation * state.angular_velocity_radps;
+        (
+            state.position_m + center_of_mass_world,
+            state.velocity_mps + omega_world.cross(center_of_mass_world),
+        )
+    }
+
+    #[test]
+    fn rigid_body_step_matches_separate_steps_when_com_is_zero() {
+        let mut combined = test_state();
+        combined.center_of_mass_m = DVec3::ZERO;
+        let mut separate = combined;
+        let force = DVec3::new(120_000.0, -40_000.0, 25_000.0);
+        let torque = DVec3::new(3_000.0, -1_500.0, 800.0);
+        let dt = 0.01;
+
+        combined.integrate_rigid_body(force, torque, dt);
+        separate.integrate_translation(force, dt);
+        separate.integrate_rotation(torque, dt);
+
+        assert_eq!(combined.position_m, separate.position_m);
+        assert_eq!(combined.velocity_mps, separate.velocity_mps);
+        assert_eq!(combined.orientation, separate.orientation);
+        assert_eq!(
+            combined.angular_velocity_radps,
+            separate.angular_velocity_radps
+        );
+        assert_eq!(
+            combined.angular_acceleration_radps2,
+            separate.angular_acceleration_radps2
+        );
+    }
+
+    #[test]
+    fn zero_force_spin_keeps_the_off_center_com_inertial() {
+        let mut state = off_center_state();
+        state.angular_velocity_radps = DVec3::new(0.0, 0.5, 0.0);
+        let (com_before, com_velocity_before) = center_of_mass_position_and_velocity(&state);
+        let origin_before = state.position_m;
+        let orientation_before = state.orientation;
+        let dt = 0.001;
+        let total_s = dt * 1_000.0;
+        for _ in 0..1_000 {
+            state.integrate_rigid_body(DVec3::ZERO, DVec3::ZERO, dt);
+        }
+
+        let (com_after, com_velocity_after) = center_of_mass_position_and_velocity(&state);
+        let expected_com = com_before + com_velocity_before * total_s;
+        assert!(
+            (com_after - expected_com).length() < 1.0e-8,
+            "torque-free COM drifted from inertial motion by {} m",
+            (com_after - expected_com).length()
+        );
+        assert!(
+            (com_velocity_after - com_velocity_before).length() < 1.0e-9,
+            "torque-free COM velocity changed by {} m/s",
+            (com_velocity_after - com_velocity_before).length()
+        );
+        assert!(
+            (state.orientation - orientation_before).length() > 0.1,
+            "the body must rotate"
+        );
+        assert!(
+            (state.position_m - origin_before).length() > 0.1,
+            "a rotating off-center body must move its geometric origin around the fixed COM"
+        );
+    }
+
+    #[test]
+    fn zero_force_torque_rotates_the_origin_about_a_fixed_com() {
+        let mut state = off_center_state();
+        let dt = 0.1;
+        let (com_before, com_velocity_before) = center_of_mass_position_and_velocity(&state);
+        let origin_before = state.position_m;
+        // Rotate about body +Z, whose inertia is not aligned with the COM
+        // offset, so the orientation update must move the geometric origin.
+        state.integrate_rigid_body(DVec3::ZERO, DVec3::new(0.0, 0.0, 100.0), dt);
+        let (com_after, com_velocity_after) = center_of_mass_position_and_velocity(&state);
+        let expected_com = com_before + com_velocity_before * dt;
+
+        assert!(
+            (com_after - expected_com).length() < 1.0e-12,
+            "zero force must leave the COM on its inertial line"
+        );
+        assert!(
+            (com_velocity_after - com_velocity_before).length() < 1.0e-12,
+            "zero force must leave the COM velocity fixed"
+        );
+        assert!(
+            (state.position_m - origin_before).length() > 1.0e-3,
+            "rotating around an off-center COM must move the geometric origin"
+        );
     }
 
     #[test]

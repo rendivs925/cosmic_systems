@@ -50,7 +50,11 @@ The existing zero-COM and along-normal regression tests still pass. No
 committed ascent/gravity-turn/insertion baseline changed; all full-suite
 baseline tests still pass.
 
-## Recorded residual (not fixed)
+## Recorded residual (fixed later same day)
+
+**Superseded:** fixed by `integrate_rigid_body` in
+`docs/progress/2026-12-18-coupled-rigid-body-integration.md`. The original
+residual record is kept below for history.
 
 `integrate_translation` advances the geometric-origin velocity by `F/m`. For a
 rigid body whose state is the geometric origin, the exact equation is

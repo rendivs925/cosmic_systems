@@ -19,6 +19,21 @@ REGRESSION_TEST_FILTER=determinism_regression_tests::<test-name> \
 
 Review the fixture audit metadata, state samples, and hash chain before commit.
 
+## 2026-12-18 coupled COM/origin rigid-body update
+
+`ascent-gravity-turn` and `leo-insertion-safe` were re-recorded after the
+fixed-step integrator was corrected to integrate translation at the center of
+mass while carrying state at the assembly geometric origin. The old step
+advanced geometric-origin velocity by `F/m` and rotated about the origin,
+ignoring `center_of_mass_m`; the coupled step includes
+`a_O = F/m − α_world × (R·c) − ω_world × (ω_world × (R·c))`.
+`ascent` (the first 4 s, before attitude motion couples measurably) is
+unchanged. `ascent-gravity-turn` first exceeds the 1 mm/s velocity tolerance at
+tick 855 (13.36 s) and the 1 mm position tolerance at tick 973 (15.20 s),
+reaching 0.0755 m and 0.0377 m/s by tick 1280 (20 s). `leo-insertion-safe`
+changes by 5.22e-5 m and 3.34e-3 m/s at tick 2 and still reaches `Orbit` with
+thrust cut. No guidance, propulsion, control, fixed step, or tolerance changed.
+
 ## 2026-11-11 per-thruster RCS and gimbal-split update
 
 `ascent-gravity-turn` was re-recorded after the RCS model became a per-thruster

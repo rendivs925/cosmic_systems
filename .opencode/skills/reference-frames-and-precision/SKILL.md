@@ -138,6 +138,14 @@ use the existing mapping between them.
   applying an inertial impulse at a contact point, pass
   `contact_offset_from_origin − orientation * center_of_mass_m`, and update the
   origin velocity by `J/m − Δω_world × (orientation * center_of_mass_m)`.
+- The authoritative fixed step is
+  `RocketDynamicsState::integrate_rigid_body`: it integrates translation at
+  the COM (`v_C += F/m·dt`, `r_C += v_C·dt`) and rotation as before, then
+  converts back to the geometric origin with `r_O = r_C − R·c` and
+  `v_O = v_C − ω_world × (R·c)` (written incrementally to avoid planet-scale
+  cancellation). Do not split the authoritative step into
+  `integrate_translation` + `integrate_rotation` for a non-zero COM offset;
+  the separate helpers are component operations only.
 - Use body-fixed coordinates for rotating launch pads and terrain sampling.
 - Subtract `surface_velocity_in_planet_inertial` for atmosphere-relative or
   terrain-relative velocity, where applicable.

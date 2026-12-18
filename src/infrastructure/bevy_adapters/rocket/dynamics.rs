@@ -55,11 +55,12 @@ pub fn integrate_6dof(
             specific_force.value =
                 net_force_n / rocket.dynamics.mass_kg.max(f64::MIN_POSITIVE) - gravity_mps2;
         }
-        rocket.dynamics.integrate_translation(net_force_n, dt);
+        rocket
+            .dynamics
+            .integrate_rigid_body(net_force_n, net_torque_nm, dt);
         if let Some(mut pre_contact) = pre_contact {
             pre_contact.value = rocket.dynamics.velocity_mps;
         }
-        rocket.dynamics.integrate_rotation(net_torque_nm, dt);
     }
 }
 
