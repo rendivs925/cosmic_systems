@@ -188,7 +188,14 @@ pub fn ellipsoid_mean_sphere_offset_m(
     inverse_flattening: f64,
     mean_radius_m: f64,
 ) -> f64 {
-    if !mean_radius_m.is_finite() || mean_radius_m <= 0.0 {
+    if !latitude_deg.is_finite()
+        || !mean_radius_m.is_finite()
+        || mean_radius_m <= 0.0
+        || !semi_major_axis_m.is_finite()
+        || semi_major_axis_m <= 0.0
+        || !inverse_flattening.is_finite()
+        || inverse_flattening <= 1.0
+    {
         return 0.0;
     }
     ellipsoid_radius_at_geocentric_latitude_m(latitude_deg, semi_major_axis_m, inverse_flattening)
@@ -260,6 +267,22 @@ fn valid_ellipsoid(semi_major_axis_m: f64, inverse_flattening: f64) -> bool {
         && inverse_flattening.is_finite()
         && inverse_flattening > 1.0
 }
+
+/// Reasons a body-fixed position cannot be converted to a geodetic site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GeodeticConversionError {
+    /// The body-fixed position is non-finite or at the planetary centre, where
+    /// latitude and longitude are undefined.
+    InvalidBodyFixedPosition,
+}
+
+impl std::fmt::Display for GeodeticConversionError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("body-fixed position is non-finite or at the planetary centre")
+    }
+}
+
+impl std::error::Error for GeodeticConversionError {}
 
 /// Earth uses WGS-84. Other bodies use their catalog-declared reference
 /// ellipsoid when present; bodies without one retain the explicit
@@ -339,6 +362,28 @@ pub fn geodetic_to_body_fixed_in_datum(
     }
 }
 
+/// Convert a runtime terrain site to body-fixed meters.
+///
+/// `site.altitude_m` is a radial offset above the catalog mean-radius terrain
+/// datum (it includes the catalog ellipsoid-to-mean-sphere term when the body
+/// has an ellipsoid). The direction comes from the geodetic latitude/longitude
+/// on the body's reference surface. Use this for runtime terrain sites rather
+/// than calling [`geodetic_to_body_fixed`] on a terrain-datum altitude, which
+/// expects a pure ellipsoidal height.
+pub fn terrain_site_to_body_fixed(site: &LaunchSiteCoordinates, planet: &Planet) -> DVec3 {
+    let surface_site = LaunchSiteCoordinates::new(
+        site.planet_id.clone(),
+        site.latitude_deg,
+        site.longitude_deg,
+        0.0,
+    );
+    let direction = geodetic_to_body_fixed(&surface_site, planet).normalize_or_zero();
+    if direction.length_squared() < 0.5 {
+        return DVec3::ZERO;
+    }
+    direction * (planet_radius_m(planet) + site.altitude_m)
+}
+
 fn ellipsoid_to_body_fixed(
     lat_rad: f64,
     lon_rad: f64,
@@ -406,9 +451,16 @@ pub fn terrain_lat_lon_to_body_fixed(latitude_deg: f64, longitude_deg: f64) -> D
     )
 }
 
-/// Map a terrain body-fixed position (meters) back to its body's
-/// documented geodetic datum.
-pub fn body_fixed_to_geodetic(pos_bf: DVec3, planet: &Planet) -> LaunchSiteCoordinates {
+/// Map a terrain body-fixed position (meters) back to its body's documented
+/// geodetic datum.
+///
+/// Returns [`GeodeticConversionError::InvalidBodyFixedPosition`] for a
+/// non-finite position or the planetary centre, where latitude and longitude
+/// are undefined rather than fabricating a pole.
+pub fn body_fixed_to_geodetic(
+    pos_bf: DVec3,
+    planet: &Planet,
+) -> Result<LaunchSiteCoordinates, GeodeticConversionError> {
     let planet_id = CelestialBodyId::new(planet.name.clone())
         .expect("planet names are validated at catalog construction");
     body_fixed_to_geodetic_in_datum(pos_bf, &planet_id, geodetic_datum(planet))
@@ -421,7 +473,10 @@ pub fn body_fixed_to_geodetic_in_datum(
     pos_bf: DVec3,
     planet_id: &CelestialBodyId,
     datum: GeodeticDatum,
-) -> LaunchSiteCoordinates {
+) -> Result<LaunchSiteCoordinates, GeodeticConversionError> {
+    if !pos_bf.is_finite() || pos_bf.length_squared() <= 1.0e-18 {
+        return Err(GeodeticConversionError::InvalidBodyFixedPosition);
+    }
     let (lat_rad, lon_rad, height_m) = match datum {
         GeodeticDatum::Wgs84 => body_fixed_to_geodetic_ellipsoid(
             pos_bf,
@@ -446,12 +501,12 @@ pub fn body_fixed_to_geodetic_in_datum(
         }
         GeodeticDatum::Spherical { radius_m } => body_fixed_to_geodetic_sphere(pos_bf, radius_m),
     };
-    LaunchSiteCoordinates::new(
+    Ok(LaunchSiteCoordinates::new(
         planet_id.clone(),
         lat_rad.to_degrees(),
         lon_rad.to_degrees(),
         height_m,
-    )
+    ))
 }
 
 fn body_fixed_to_geodetic_ellipsoid(
@@ -827,7 +882,7 @@ mod tests {
         let planet = earth();
         let site = ksc();
         let bf = geodetic_to_body_fixed(&site, &planet);
-        let back = body_fixed_to_geodetic(bf, &planet);
+        let back = body_fixed_to_geodetic(bf, &planet).unwrap();
         assert!((back.latitude_deg - site.latitude_deg).abs() < 1e-4);
         assert!((back.longitude_deg - site.longitude_deg).abs() < 1e-4);
         assert!((back.altitude_m - site.altitude_m).abs() < 0.1);
@@ -1070,7 +1125,7 @@ mod tests {
         assert!(bf.length() < WGS84_SEMI_MAJOR_AXIS_M + 10.0);
 
         // The WGS-84 inverse returns the original geodetic latitude and longitude.
-        let back = body_fixed_to_geodetic(bf, &planet);
+        let back = body_fixed_to_geodetic(bf, &planet).unwrap();
         assert!((back.latitude_deg - site.latitude_deg).abs() < 1e-4);
         assert!((back.longitude_deg - site.longitude_deg).abs() < 1e-4);
 
@@ -1152,7 +1207,7 @@ mod tests {
             }
         );
         assert!((position.length() - (planet_radius_m(&venus) + 100.0)).abs() < 1e-6);
-        let back = body_fixed_to_geodetic(position, &venus);
+        let back = body_fixed_to_geodetic(position, &venus).unwrap();
         assert!((back.latitude_deg - site.latitude_deg).abs() < 1e-4);
         assert!((back.longitude_deg - site.longitude_deg).abs() < 1e-4);
         assert!((back.altitude_m - site.altitude_m).abs() < 1e-3);
@@ -1183,7 +1238,7 @@ mod tests {
             (position.length() - (semi_major_axis_m + 1_000.0)).abs() < 1.0e-6,
             "equatorial Mars radius must be the catalog equatorial radius"
         );
-        let back = body_fixed_to_geodetic(position, &mars);
+        let back = body_fixed_to_geodetic(position, &mars).unwrap();
         assert!((back.latitude_deg - site.latitude_deg).abs() < 1.0e-4);
         assert!((back.longitude_deg - site.longitude_deg).abs() < 1.0e-4);
         assert!((back.altitude_m - site.altitude_m).abs() < 0.1);
@@ -1488,7 +1543,7 @@ mod tests {
 
         let round_trip_bf = planet_inertial_to_body_fixed(site_pci, &orientation);
         assert!(round_trip_bf.distance(site_bf) < 1.0e-6);
-        let round_trip_site = body_fixed_to_geodetic(round_trip_bf, &planet);
+        let round_trip_site = body_fixed_to_geodetic(round_trip_bf, &planet).unwrap();
         assert!((round_trip_site.latitude_deg - site.latitude_deg).abs() < 1.0e-4);
         assert!((round_trip_site.longitude_deg - site.longitude_deg).abs() < 1e-4);
         assert!((round_trip_site.altitude_m - site.altitude_m).abs() < 0.1);
@@ -1507,7 +1562,8 @@ mod tests {
         assert!((wgs84 - explicit).length() < 1.0e-9);
 
         let back =
-            body_fixed_to_geodetic_in_datum(explicit, &CelestialBodyId::earth(), explicit_datum);
+            body_fixed_to_geodetic_in_datum(explicit, &CelestialBodyId::earth(), explicit_datum)
+                .unwrap();
         assert!((back.latitude_deg - site.latitude_deg).abs() < 1.0e-4);
         assert!((back.longitude_deg - site.longitude_deg).abs() < 1.0e-4);
         assert!((back.altitude_m - site.altitude_m).abs() < 0.1);
@@ -1521,7 +1577,8 @@ mod tests {
         let site = LaunchSiteCoordinates::new(CelestialBodyId::earth(), 35.0, 140.0, 1_200.0);
         let position = geodetic_to_body_fixed_in_datum(&site, synthetic);
         let recovered =
-            body_fixed_to_geodetic_in_datum(position, &CelestialBodyId::earth(), synthetic);
+            body_fixed_to_geodetic_in_datum(position, &CelestialBodyId::earth(), synthetic)
+                .unwrap();
         assert!((recovered.latitude_deg - site.latitude_deg).abs() < 1.0e-4);
         assert!((recovered.longitude_deg - site.longitude_deg).abs() < 1.0e-4);
         assert!((recovered.altitude_m - site.altitude_m).abs() < 0.1);
@@ -1544,6 +1601,48 @@ mod tests {
             time_days,
         );
         assert!((from_planet - from_parameters).length() < 1.0e-15);
+    }
+
+    #[test]
+    fn invalid_ellipsoid_offset_latitude_is_zero_and_origin_is_rejected() {
+        let mean_radius_m = 6_371_000.0;
+        assert_eq!(wgs84_mean_sphere_offset_m(f64::NAN, mean_radius_m), 0.0);
+        assert_eq!(
+            wgs84_mean_sphere_offset_m(f64::INFINITY, mean_radius_m),
+            0.0
+        );
+        assert_eq!(
+            ellipsoid_mean_sphere_offset_m(
+                f64::NAN,
+                WGS84_SEMI_MAJOR_AXIS_M,
+                WGS84_INVERSE_FLATTENING,
+                mean_radius_m,
+            ),
+            0.0
+        );
+        assert_eq!(
+            ellipsoid_mean_sphere_offset_m(0.0, f64::NAN, 298.0, mean_radius_m),
+            0.0
+        );
+
+        let planet = earth();
+        assert!(matches!(
+            body_fixed_to_geodetic(DVec3::ZERO, &planet),
+            Err(GeodeticConversionError::InvalidBodyFixedPosition)
+        ));
+        assert!(matches!(
+            body_fixed_to_geodetic(DVec3::new(f64::NAN, 0.0, 0.0), &planet),
+            Err(GeodeticConversionError::InvalidBodyFixedPosition)
+        ));
+    }
+
+    #[test]
+    fn terrain_site_radius_uses_mean_radius_plus_terrain_offset() {
+        let planet = earth();
+        let site =
+            LaunchSiteCoordinates::new(CelestialBodyId::earth(), 28.5721, -80.6480, 2_235.16);
+        let position = terrain_site_to_body_fixed(&site, &planet);
+        assert!((position.length() - (planet_radius_m(&planet) + site.altitude_m)).abs() < 1.0e-6);
     }
 
     #[test]

@@ -10,8 +10,8 @@ use crate::domain::services::guidance::{
 };
 use crate::domain::services::physics_orbital::orbital_elements_from_state_in_reflected_frame;
 use crate::domain::services::reference_frames::{
-    body_fixed_to_planet_inertial, geodetic_to_body_fixed, inertial_equatorial_reference_x_axis,
-    planet_inertial_rotation_axis, planet_inertial_spin_axis,
+    body_fixed_to_planet_inertial, inertial_equatorial_reference_x_axis,
+    planet_inertial_rotation_axis, planet_inertial_spin_axis, terrain_site_to_body_fixed,
 };
 use crate::domain::services::rocket_propulsion::{
     engine_subset, stage_available_thrust_body, STANDARD_GRAVITY_MPS2,
@@ -286,9 +286,7 @@ pub fn guidance_system(
         // flight. A moving-deck target owns the command input when present.
         if !drone_ship_target_present {
             if let Some(launch_site) = launch_site {
-                let pad_body_fixed = geodetic_to_body_fixed(launch_site, &planet.domain_planet)
-                    .normalize()
-                    * (radius_m + launch_site.altitude_m);
+                let pad_body_fixed = terrain_site_to_body_fixed(launch_site, &planet.domain_planet);
                 autopilot.target_landing_position_m =
                     body_fixed_to_planet_inertial(pad_body_fixed, orientation);
             }

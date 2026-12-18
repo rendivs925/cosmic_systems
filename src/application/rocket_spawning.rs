@@ -9,8 +9,8 @@ use crate::domain::services::landing_gear::{LandingGear, LandingGearSpec};
 use crate::domain::services::planet_factory::PlanetFactory;
 use crate::domain::services::rcs::REPRESENTATIVE_RCS_ISP_S;
 use crate::domain::services::reference_frames::{
-    body_fixed_to_planet_inertial_rotation, enu_basis, geodetic_to_body_fixed,
-    geodetic_to_terrain_lat_lon, surface_velocity_in_planet_inertial,
+    body_fixed_to_planet_inertial_rotation, enu_basis, geodetic_to_terrain_lat_lon,
+    surface_velocity_in_planet_inertial, terrain_site_to_body_fixed,
 };
 use crate::domain::services::rocket_dynamics::{
     orientation_from_up_and_heading, RocketDynamicsState,
@@ -157,8 +157,7 @@ fn build_launch_setup(
     // that datum by the terrain source, so this radius is the physical
     // ellipsoid surface. Use the WGS-84-derived radial direction for the site
     // latitude, but let the shared terrain surface define the launch radius.
-    let position_body_fixed_m = geodetic_to_body_fixed(&launch_site, &earth).normalize()
-        * (earth_radius_m + terrain_sample.height_m);
+    let position_body_fixed_m = terrain_site_to_body_fixed(&launch_site, &earth);
     let body_to_inertial = body_fixed_to_planet_inertial_rotation(earth_orientation);
     // Stand on the procedural pad normal while preserving a deterministic
     // northward heading. This is the held physical prelaunch attitude, not a

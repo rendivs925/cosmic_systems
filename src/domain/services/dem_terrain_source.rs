@@ -672,6 +672,9 @@ pub enum DemVerticalDatum {
 
 impl DemVerticalDatum {
     fn offset_m(self, latitude_deg: f64) -> f64 {
+        if !latitude_deg.is_finite() {
+            return 0.0;
+        }
         match self {
             Self::MeanRadius => 0.0,
             Self::Wgs84Ellipsoidal { mean_radius_m } => {
@@ -846,6 +849,9 @@ impl TerrainSource for DemTerrainSource {
     }
 
     fn radial_datum_offset_m(&self, latitude_deg: f64, _longitude_deg: f64) -> f64 {
+        if !latitude_deg.is_finite() {
+            return 0.0;
+        }
         self.datum.offset_m(latitude_deg)
     }
 
@@ -871,6 +877,9 @@ impl TerrainSource for DemTerrainSource {
     }
 
     fn sea_level_height_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
+        if !latitude_deg.is_finite() || !longitude_deg.is_finite() {
+            return 0.0;
+        }
         let geoid_m = self
             .geoid
             .as_ref()
@@ -1401,6 +1410,9 @@ mod tests {
         let bounds = source.elevation_bounds_m();
         assert!(bounds.min_m <= -14_247.0);
         assert!(bounds.max_m >= 7_137.0);
+        assert_eq!(source.radial_datum_offset_m(f64::NAN, 0.0), 0.0);
+        assert_eq!(source.sea_level_height_m(f64::NAN, 0.0), 0.0);
+        assert_eq!(source.sea_level_height_m(0.0, f64::INFINITY), 0.0);
     }
 
     #[test]

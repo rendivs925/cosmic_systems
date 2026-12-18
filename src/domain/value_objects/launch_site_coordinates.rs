@@ -20,10 +20,12 @@ pub struct LaunchSiteCoordinates {
     ///
     /// For a runtime measured Earth site this is the mean-radius terrain
     /// offset produced by the DEM source, which includes the WGS-84
-    /// ellipsoid-to-mean-sphere term. It is therefore not directly the
-    /// ellipsoidal height expected by `reference_frames::geodetic_to_body_fixed`;
-    /// that function is for pure geodetic reference points. Fallback and
-    /// procedural terrain keep the catalog-radius spherical datum.
+    /// ellipsoid-to-mean-sphere term. Use
+    /// `reference_frames::terrain_site_to_body_fixed` for such a runtime site;
+    /// `reference_frames::geodetic_to_body_fixed` is the pure ellipsoidal
+    /// conversion and expects an ellipsoidal height (for example the
+    /// independent launch-site validation input). Fallback and procedural
+    /// terrain keep the catalog-radius spherical datum.
     pub altitude_m: f64,
 }
 
