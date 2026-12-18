@@ -803,14 +803,16 @@ pub fn catalog_body_fixed_to_inertial_rotation(planet: &Planet, time_days: f64) 
 }
 
 /// Parameter form of [`catalog_body_fixed_to_inertial_rotation`] for
-/// presentation proxies that retain only the body's spin parameters.
+/// presentation proxies that retain only the body's spin parameters. A
+/// negative `rotation_period_hours` is the catalog's retrograde-spin encoding:
+/// it reverses the rotation sense rather than being rejected as invalid.
 pub fn catalog_body_fixed_to_inertial_rotation_from_parameters(
     axial_tilt_deg: f32,
     rotation_period_hours: f32,
     time_days: f64,
 ) -> DQuat {
     let spin_rad = if rotation_period_hours.is_finite()
-        && rotation_period_hours > 0.0
+        && rotation_period_hours != 0.0
         && time_days.is_finite()
     {
         std::f64::consts::TAU * time_days * 24.0 / f64::from(rotation_period_hours)
@@ -1640,6 +1642,32 @@ mod tests {
             time_days,
         );
         assert!((from_planet - from_parameters).length() < 1.0e-15);
+    }
+
+    #[test]
+    fn catalog_fallback_spin_honours_a_retrograde_negative_period() {
+        let time_days = 0.25; // quarter of a 24-hour rotation
+        let prograde =
+            catalog_body_fixed_to_inertial_rotation_from_parameters(0.0, 24.0, time_days);
+        let retrograde =
+            catalog_body_fixed_to_inertial_rotation_from_parameters(0.0, -24.0, time_days);
+        let expected_prograde = DQuat::from_rotation_y(std::f64::consts::FRAC_PI_2);
+        let expected_retrograde = DQuat::from_rotation_y(-std::f64::consts::FRAC_PI_2);
+        assert!((prograde - expected_prograde).length() < 1.0e-12);
+        assert!(
+            (retrograde - expected_retrograde).length() < 1.0e-12,
+            "a negative rotation period must spin retrograde, got {retrograde:?}"
+        );
+        assert!(
+            (retrograde - prograde).length() > 0.1,
+            "retrograde and prograde spins must differ"
+        );
+        assert!(
+            (catalog_body_fixed_to_inertial_rotation_from_parameters(0.0, 0.0, time_days)
+                - DQuat::IDENTITY)
+                .length()
+                < 1.0e-12
+        );
     }
 
     #[test]

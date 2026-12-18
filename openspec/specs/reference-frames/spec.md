@@ -109,6 +109,13 @@ prime-meridian convention.
 - **THEN** it consumes the authoritative body orientation without becoming a
   source of physical orientation
 
+#### Scenario: Retrograde catalog fallback spin
+
+- **WHEN** a presentation-only body has no kernel orientation and its catalog
+  rotation period is negative (retrograde)
+- **THEN** the catalog spin fallback rotates in the reversed sense instead of
+  freezing, while a zero period stays fixed
+
 ### Requirement: Earth geodesy distinguishes ellipsoidal and spherical bodies
 
 The system SHALL use WGS-84 ellipsoidal geodetic conversions for Earth flight,

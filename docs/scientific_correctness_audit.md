@@ -2170,6 +2170,21 @@ case, all four sign combinations, and the PID torque direction and equality.
 The three committed flight baselines are unchanged by the canonicalization.
 No device or visual verification applies to this pure domain fix.
 
+## SC-30 — Catalog fallback spin froze retrograde bodies
+
+`catalog_body_fixed_to_inertial_rotation_from_parameters` guarded the spin
+angle with `rotation_period_hours > 0.0`. The catalog encodes retrograde rotation
+with a negative period (Venus −5832.6 h, Uranus −17.24 h), so a presentation
+proxy using this fallback received `spin_rad = 0` and stayed fixed instead of
+rotating retrograde. A zero period still means no spin for fixed test bodies.
+
+The guard now accepts any finite non-zero period, letting the sign reverse the
+spin direction as the catalog intends. Regression test
+`catalog_fallback_spin_honours_a_retrograde_negative_period` checks quarter-turn
+prograde versus retrograde rotations and the zero-period identity. The committed
+flight baselines are unaffected because their paths consume kernel-backed
+orientations, not this fallback.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
