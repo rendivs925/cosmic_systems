@@ -74,6 +74,7 @@ use crate::infrastructure::bevy_adapters::planet_systems::{
 };
 use crate::infrastructure::bevy_adapters::rendering::atmosphere::AtmosphereShellPlugin;
 use crate::infrastructure::bevy_adapters::rendering::cloud_assets::setup_cloud_noise_assets;
+use crate::infrastructure::bevy_adapters::rendering::display_flip::DisplayFlipPlugin;
 use crate::infrastructure::bevy_adapters::rendering::sky::SkyPresentation;
 use crate::infrastructure::bevy_adapters::rocket::assist::flight_assist_system;
 use crate::infrastructure::bevy_adapters::rocket::atmospheric_effects::{
@@ -237,6 +238,9 @@ pub struct SharedSimulationPlugin;
 
 impl Plugin for SharedSimulationPlugin {
     fn build(&self, app: &mut App) {
+        // The solar-inertial domain is the reflected image of ICRF. Correct
+        // only the final 3D view image at the render boundary.
+        app.add_plugins(DisplayFlipPlugin);
         // Shared clock and ephemeris authority are initialized once for all
         // modes before mode-specific plugins register consumers.
         app.init_resource::<SimulationTime>();

@@ -81,9 +81,12 @@ render:                     camera-relative Bevy Vec3/Transform only
   fixed J2000 mean-ecliptic convention, not the true ecliptic of date; external
   true-of-date comparisons must apply the missing model first.
 - The solar-inertial frame is an improper reflection of ICRF. A standard
-  right-handed Bevy camera renders a mirrored image; this is a presentation
-  decision handled once at the render boundary, never by changing physics or
-  flipping individual objects.
+  right-handed Bevy camera renders a mirrored image, so presentation corrects
+  it once at the render boundary: `rendering::display_flip` reflects every
+  Core3d view horizontally after tonemapping and before UI compositing and
+  upscaling; Core2d UI is untouched. Never change physics, mesh winding,
+  culling, or individual objects to compensate. Device visual verification is
+  still required for this presentation correction.
 - A SPICE/DE state is barycentric ICRF/J2000 at TDB. Do not relabel it as
   heliocentric or use display units as an intermediary.
 - Heliocentric positions, planet-centered states, and render positions are

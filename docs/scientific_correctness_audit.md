@@ -112,6 +112,13 @@ azimuth check is the pinned SPICE launch-site case.
 **The risk materialized.** Orbital inclination was measured about the geometric
 pole, which is antiparallel to the rotation axis in this frame. See SC-08.
 
+**Display-boundary correction (2026-12-18).** The presentation now reflects
+each Core3d view horizontally once after tonemapping and before UI
+compositing/upscaling (`rendering::display_flip`). Physics, mesh winding,
+culling, lighting and Core2d UI remain unmodified. This fixes the mirrored
+display mathematically; on-device visual verification is still required because
+the hosts used here have no display or adb.
+
 ## SC-03 — Aerodynamic axes and center of pressure
 
 **Model as found.** Body `+Y` is longitudinal. The X-plane flow angle is

@@ -54,9 +54,11 @@
 //! (determinant −1), so the project's physical frames are a reflected image of
 //! ICRF. Physics is self-consistent, but a standard right-handed Bevy camera
 //! (`Transform::looking_at` builds `right = up × back`) produces a mirrored
-//! screen image of the reflected scene. Presentation must either accept that
-//! display convention explicitly or apply one render-boundary reflection; do
-//! not "fix" it by changing scientific state or individual objects.
+//! screen image of the reflected scene. Presentation corrects this once at the
+//! render boundary: `rendering::display_flip` reflects every Core3d view
+//! horizontally after tonemapping and before UI compositing and upscaling;
+//! Core2d UI is never flipped. Never "fix" it by changing scientific state,
+//! mesh winding, or individual objects.
 
 use crate::domain::entities::planet::Planet;
 use crate::domain::math::{DMat3, DQuat, DVec3};
