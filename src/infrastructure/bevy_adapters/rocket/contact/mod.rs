@@ -534,15 +534,21 @@ pub fn resolve_ground_contact(
                 // that point speed alone (the old projection) pumped energy into
                 // the wreck and launched it off the surface. Absorb the normal
                 // closing speed with an impulse applied at the contact point, so
-                // the same impulse changes translation and rotation.
-                let impulse_n_s =
-                    rocket
-                        .dynamics
-                        .contact_normal_impulse(lower_offset_world_m, normal, velocity);
+                // the same impulse changes translation and rotation. The state
+                // position/velocity are the assembly geometric origin, while the
+                // impulse lever arm and torque use the center of mass.
+                let com_world_m = rocket.dynamics.orientation * rocket.dynamics.center_of_mass_m;
+                let contact_offset_from_com_world_m = lower_offset_world_m - com_world_m;
+                let impulse_n_s = rocket.dynamics.contact_normal_impulse(
+                    contact_offset_from_com_world_m,
+                    normal,
+                    velocity,
+                );
                 if impulse_n_s > 0.0 {
-                    rocket
-                        .dynamics
-                        .apply_contact_impulse(normal * impulse_n_s, lower_offset_world_m);
+                    rocket.dynamics.apply_contact_impulse(
+                        normal * impulse_n_s,
+                        contact_offset_from_com_world_m,
+                    );
                 }
             } else {
                 let into_ground = velocity.dot(normal).min(0.0);

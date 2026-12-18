@@ -8,7 +8,13 @@
 //! section 41).
 //!
 //! Conventions:
-//! - Position/velocity are in the planet-centered inertial meter frame.
+//! - Position/velocity are the **assembly geometric origin** in the
+//!   planet-centered inertial meter frame. `center_of_mass_m` locates the
+//!   center of mass in the body frame; external forces accelerate the center
+//!   of mass, and accumulators express torque about the center of mass.
+//!   Contact offsets and impulse lever arms are measured from the center of
+//!   mass, while the contact point is the geometric origin plus the body-frame
+//!   lower-extent offset.
 //! - Orientation is a body→world quaternion; angular velocity and torque are
 //!   in the body frame.
 //! - The body frame is right-handed with `X × Y = Z`.
@@ -33,7 +39,11 @@ use crate::domain::math::{DMat3, DQuat, DVec3};
 pub struct RocketDynamicsState {
     /// Planet-centered inertial position, meters.
     pub position_m: DVec3,
-    /// Velocity, m/s.
+    /// Velocity of the assembly geometric origin, m/s.
+    ///
+    /// The center-of-mass velocity is
+    /// `velocity_mps + (orientation * angular_velocity_radps)
+    /// .cross(orientation * center_of_mass_m)`.
     pub velocity_mps: DVec3,
     /// Body→world orientation.
     pub orientation: DQuat,
@@ -92,15 +102,15 @@ impl RocketDynamicsState {
         self.orientation = (self.orientation * delta).normalize();
     }
 
-    /// Normal impulse for a perfectly inelastic contact at `offset_world_m`
-    /// from the center of mass. Returns zero when the contact point is already
-    /// separating. The denominator is the contact-point effective inverse mass
-    /// `1/m + ((I⁻¹(r × n)) × r)·n`, so the impulse changes translation and
-    /// rotation together instead of applying the full point-velocity correction
-    /// to the center of mass alone.
+    /// Normal impulse for a perfectly inelastic contact at
+    /// `offset_world_from_com_m` from the center of mass. Returns zero when the
+    /// contact point is already separating. The denominator is the contact-point
+    /// effective inverse mass `1/m + ((I⁻¹(r × n)) × r)·n`, so the impulse
+    /// changes translation and rotation together instead of applying the full
+    /// point-velocity correction to the center of mass alone.
     pub fn contact_normal_impulse(
         &self,
-        offset_world_m: DVec3,
+        offset_world_from_com_m: DVec3,
         normal_world: DVec3,
         contact_velocity_mps: DVec3,
     ) -> f64 {
@@ -110,10 +120,11 @@ impl RocketDynamicsState {
         }
         let mut inverse_effective_mass = 1.0 / self.mass_kg;
         if self.inertia_body.determinant().abs() > 1e-12 {
-            let r_cross_n_body = self.orientation.inverse() * offset_world_m.cross(normal_world);
+            let r_cross_n_body =
+                self.orientation.inverse() * offset_world_from_com_m.cross(normal_world);
             let angular_velocity_per_impulse_body = self.inertia_body.inverse() * r_cross_n_body;
             let angular_term = (self.orientation * angular_velocity_per_impulse_body)
-                .cross(offset_world_m)
+                .cross(offset_world_from_com_m)
                 .dot(normal_world);
             if angular_term.is_finite() {
                 inverse_effective_mass += angular_term;
@@ -125,11 +136,23 @@ impl RocketDynamicsState {
         -closing_speed_mps / inverse_effective_mass
     }
 
-    /// Apply an inertial-frame impulse at `offset_world_m` from the center of
-    /// mass. The angular impulse is rotated into the body frame before the
-    /// body-frame inertia tensor is applied, because angular velocity and
-    /// inertia live in the body frame.
-    pub fn apply_contact_impulse(&mut self, impulse_world_n_s: DVec3, offset_world_m: DVec3) {
+    /// Apply an inertial-frame impulse at `offset_world_from_com_m` from the
+    /// center of mass. The angular impulse is rotated into the body frame
+    /// before the body-frame inertia tensor is applied, because angular
+    /// velocity and inertia live in the body frame.
+    ///
+    /// `velocity_mps` is the velocity of the assembly geometric origin, while
+    /// the impulse changes the center-of-mass velocity by `J/m`. The rotational
+    /// change makes the geometric origin pick up
+    /// `−Δω_world × c_world`, where `c_world` is the body-frame center of mass
+    /// rotated into the inertial frame; removing that term keeps
+    /// `velocity_mps = velocity_of(origin)` consistent for contact and
+    /// separation consumers.
+    pub fn apply_contact_impulse(
+        &mut self,
+        impulse_world_n_s: DVec3,
+        offset_world_from_com_m: DVec3,
+    ) {
         if self.mass_kg > 0.0 {
             self.velocity_mps += impulse_world_n_s / self.mass_kg;
         }
@@ -137,10 +160,13 @@ impl RocketDynamicsState {
             return;
         }
         let angular_impulse_body =
-            self.orientation.inverse() * offset_world_m.cross(impulse_world_n_s);
+            self.orientation.inverse() * offset_world_from_com_m.cross(impulse_world_n_s);
         let delta_omega_radps = self.inertia_body.inverse() * angular_impulse_body;
         if delta_omega_radps.is_finite() {
             self.angular_velocity_radps += delta_omega_radps;
+            let delta_omega_world = self.orientation * delta_omega_radps;
+            let center_of_mass_world_m = self.orientation * self.center_of_mass_m;
+            self.velocity_mps -= delta_omega_world.cross(center_of_mass_world_m);
         }
     }
 }
@@ -583,6 +609,86 @@ mod tests {
             state.angular_velocity_radps.length() > 3.0,
             "the offset impulse must transfer part of the correction into spin"
         );
+    }
+
+    #[test]
+    fn contact_impulse_uses_com_lever_arm_and_preserves_origin_velocity_convention() {
+        let orientation = DQuat::from_rotation_z(0.4) * DQuat::from_rotation_x(-0.2);
+        let center_of_mass_body = DVec3::new(0.4, -2.0, 0.3);
+        let contact_offset_body_from_origin = DVec3::new(-0.5, -4.0, 0.6);
+        let inertia = DMat3::from_diagonal(DVec3::new(100.0, 200.0, 150.0));
+        let mut state = RocketDynamicsState::new(
+            DVec3::new(6_371_000.0, 0.0, 0.0),
+            DVec3::ZERO,
+            orientation,
+            1_000.0,
+            inertia,
+            center_of_mass_body,
+        );
+        state.angular_velocity_radps = DVec3::new(0.05, -0.1, 0.2);
+
+        let normal_world = (orientation * DVec3::Y).normalize();
+        let contact_offset_world_from_origin = orientation * contact_offset_body_from_origin;
+        let center_of_mass_world = orientation * center_of_mass_body;
+        let contact_offset_world_from_com = contact_offset_world_from_origin - center_of_mass_world;
+        let omega_world = orientation * state.angular_velocity_radps;
+        let mut contact_before =
+            state.velocity_mps + omega_world.cross(contact_offset_world_from_origin);
+        if contact_before.dot(normal_world) > -1.0 {
+            state.velocity_mps -= normal_world * (contact_before.dot(normal_world) + 2.0);
+            contact_before =
+                state.velocity_mps + omega_world.cross(contact_offset_world_from_origin);
+        }
+        let contact_normal_before = contact_before.dot(normal_world);
+        assert!(contact_normal_before < -1.0);
+
+        let origin_velocity_before = state.velocity_mps;
+        let angular_velocity_before = state.angular_velocity_radps;
+        let total_kinetic_energy_j = |state: &RocketDynamicsState| {
+            let omega_world = state.orientation * state.angular_velocity_radps;
+            let com_velocity_world = state.velocity_mps + omega_world.cross(center_of_mass_world);
+            0.5 * state.mass_kg * com_velocity_world.length_squared()
+                + 0.5
+                    * state
+                        .angular_velocity_radps
+                        .dot(state.inertia_body * state.angular_velocity_radps)
+        };
+        let energy_before = total_kinetic_energy_j(&state);
+        let impulse = state.contact_normal_impulse(
+            contact_offset_world_from_com,
+            normal_world,
+            contact_before,
+        );
+        assert!(impulse > 0.0);
+        let impulse_world = normal_world * impulse;
+        state.apply_contact_impulse(impulse_world, contact_offset_world_from_com);
+
+        // The state velocity is the geometry-origin velocity: the impulse
+        // changes COM momentum by J/m, then the induced rotation carries the
+        // origin by -delta_omega_world x c_world.
+        let expected_delta_omega_body = state.inertia_body.inverse()
+            * (orientation.inverse() * contact_offset_world_from_com.cross(impulse_world));
+        assert!(
+            (state.angular_velocity_radps - angular_velocity_before - expected_delta_omega_body)
+                .length()
+                < 1.0e-9
+        );
+        let expected_origin_delta = impulse_world / state.mass_kg
+            - (orientation * expected_delta_omega_body).cross(center_of_mass_world);
+        assert!(
+            (state.velocity_mps - origin_velocity_before - expected_origin_delta).length() < 1.0e-9,
+            "geometric-origin velocity update must include the COM-rotation term"
+        );
+
+        let omega_world_after = orientation * state.angular_velocity_radps;
+        let contact_after = state.velocity_mps
+            + omega_world_after.cross(orientation * contact_offset_body_from_origin);
+        assert!(
+            contact_after.dot(normal_world).abs() < 1.0e-9,
+            "contact normal speed after impulse was {}",
+            contact_after.dot(normal_world)
+        );
+        assert!(total_kinetic_energy_j(&state) < energy_before);
     }
 
     #[test]

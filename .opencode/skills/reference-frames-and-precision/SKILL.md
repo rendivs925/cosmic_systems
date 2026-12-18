@@ -132,6 +132,12 @@ use the existing mapping between them.
 
 - Integrate rocket motion in planet-centered inertial coordinates before any
   body-fixed/terrain conversion. Do not introduce fictitious forces accidentally.
+- `RocketDynamicsState.position_m`/`velocity_mps` are the assembly geometric
+  origin, not the center of mass. `center_of_mass_m` is in the body frame;
+  torque accumulators and contact impulse lever arms are about the COM. When
+  applying an inertial impulse at a contact point, pass
+  `contact_offset_from_origin − orientation * center_of_mass_m`, and update the
+  origin velocity by `J/m − Δω_world × (orientation * center_of_mass_m)`.
 - Use body-fixed coordinates for rotating launch pads and terrain sampling.
 - Subtract `surface_velocity_in_planet_inertial` for atmosphere-relative or
   terrain-relative velocity, where applicable.
