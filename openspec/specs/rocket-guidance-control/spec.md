@@ -41,6 +41,13 @@ The control layer SHALL convert guidance attitude targets and current state into
 - **WHEN** the rocket attitude differs from the commanded target
 - **THEN** control produces commands that drive the attitude toward the target with bounded overshoot
 
+#### Scenario: Shortest-rotation error
+
+- **WHEN** target and current attitudes differ, including when either stored
+  quaternion has the opposite sign for the same physical attitude
+- **THEN** the attitude error vector and its magnitude describe the shortest
+  rotation in `[0, 180°]` and are invariant under negating either quaternion
+
 #### Scenario: Command bounds
 
 - **WHEN** the controller produces a command

@@ -50,11 +50,26 @@ impl Default for PidGains {
     }
 }
 
-/// The attitude error as a body-frame rotation vector (axis × angle): the
-/// rotation the vehicle must perform about its own body axes to reach the
-/// target attitude.
-pub fn attitude_error_body(target: DQuat, current: DQuat) -> DVec3 {
+/// Relative rotation from `current` to `target` with the quaternion double
+/// cover resolved to the shortest rotation (`w >= 0`).
+///
+/// `q` and `-q` represent the same attitude. Without this canonicalisation the
+/// sign of the stored orientation or target changes the error rotation vector,
+/// which can command a slew longer than 180° in the opposite direction.
+fn shortest_target_error_rotation(target: DQuat, current: DQuat) -> DQuat {
     let q_err = target * current.conjugate();
+    if q_err.w < 0.0 {
+        DQuat::from_xyzw(-q_err.x, -q_err.y, -q_err.z, -q_err.w)
+    } else {
+        q_err
+    }
+}
+
+/// The attitude error as a body-frame rotation vector (axis × angle): the
+/// shortest rotation the vehicle must perform about its own body axes to reach
+/// the target attitude.
+pub fn attitude_error_body(target: DQuat, current: DQuat) -> DVec3 {
+    let q_err = shortest_target_error_rotation(target, current);
     let axis = q_err.xyz();
     let len = axis.length();
     if len < 1e-12 {
@@ -66,10 +81,11 @@ pub fn attitude_error_body(target: DQuat, current: DQuat) -> DVec3 {
     current.conjugate() * rotation_world
 }
 
-/// The attitude error magnitude in radians.
+/// The attitude error magnitude in radians, in `[0, π]` after resolving the
+/// quaternion double cover to the shortest rotation.
 pub fn attitude_error_angle(target: DQuat, current: DQuat) -> f64 {
-    let q_err = target * current.conjugate();
-    2.0 * q_err.xyz().length().atan2(q_err.w).abs()
+    let q_err = shortest_target_error_rotation(target, current);
+    2.0 * q_err.xyz().length().atan2(q_err.w)
 }
 
 /// Update the integral term with anti-windup (clamp before accumulation).
@@ -154,6 +170,76 @@ mod tests {
         let error = attitude_error_body(target, current);
         assert!(error.y < 0.0, "must rotate back about -Y");
         assert!((attitude_error_angle(target, current) - 90.0_f64.to_radians()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn error_uses_the_shortest_rotation_and_ignores_quaternion_sign() {
+        // A 190° about +Y is equivalent to −170° about +Y, so the shortest
+        // correction back to the target is +170° about +Y. The old code
+        // reported −190° about +Y: equivalent as a final attitude, but with the
+        // opposite torque direction and a larger magnitude.
+        let target = DQuat::IDENTITY;
+        let current = DQuat::from_rotation_y(190.0_f64.to_radians());
+        let error = attitude_error_body(target, current);
+        let expected_angle = 170.0_f64.to_radians();
+        let expected = DVec3::new(0.0, expected_angle, 0.0);
+        assert!(
+            (error - expected).length() < 1e-12,
+            "shortest error was {error:?}, expected {expected:?}"
+        );
+        assert!((attitude_error_angle(target, current) - expected_angle).abs() < 1e-12);
+
+        // Negating either quaternion is the same physical attitude and must not
+        // change the error vector or its magnitude.
+        let negated_target = DQuat::from_xyzw(-target.x, -target.y, -target.z, -target.w);
+        let negated_current = DQuat::from_xyzw(-current.x, -current.y, -current.z, -current.w);
+        for (t, c) in [
+            (negated_target, current),
+            (target, negated_current),
+            (negated_target, negated_current),
+        ] {
+            let variant = attitude_error_body(t, c);
+            assert!(
+                (variant - error).length() < 1e-12,
+                "quaternion sign changed the error: {variant:?} vs {error:?}"
+            );
+            assert!(
+                (attitude_error_angle(t, c) - expected_angle).abs() < 1e-12,
+                "quaternion sign changed the error magnitude"
+            );
+        }
+
+        // The PID torque itself must point along the shortest correction and
+        // stay identical when either quaternion is negated.
+        let gains = PidGains::default();
+        let mut integral = DVec3::ZERO;
+        let torque = control_torque_body(
+            target,
+            current,
+            DVec3::ZERO,
+            DVec3::splat(10.0),
+            &gains,
+            &mut integral,
+            0.01,
+        );
+        assert!(
+            torque.y > 0.0,
+            "shortest correction must command +Y: {torque:?}"
+        );
+        let mut negated_integral = DVec3::ZERO;
+        let negated_torque = control_torque_body(
+            negated_target,
+            negated_current,
+            DVec3::ZERO,
+            DVec3::splat(10.0),
+            &gains,
+            &mut negated_integral,
+            0.01,
+        );
+        assert!(
+            (negated_torque - torque).length() < 1e-12,
+            "quaternion sign changed the control torque: {negated_torque:?} vs {torque:?}"
+        );
     }
 
     #[test]

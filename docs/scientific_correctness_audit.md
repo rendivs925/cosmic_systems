@@ -2152,6 +2152,24 @@ under SOI selection while acceleration dominance already picks the Sun; a
 nested Earth/Moon list picks the Moon inside its SOI and Earth between the
 Moon and Earth SOIs.
 
+## SC-29 — Attitude error assumed a quaternion sign
+
+`attitude_error_body` and `attitude_error_angle` used
+`2·atan2(|xyz|, w)` directly on `target * current.conjugate()` without resolving
+the quaternion double cover. For a 190° stored rotation about +Y the old code
+returned a −190° vector about +Y; the physical shortest correction is +170°.
+The error magnitude exceeded 180° and the PID commanded the opposite torque
+direction. Negating either target or current also changed the commanded torque
+even though the physical attitude was unchanged.
+
+Both functions now canonicalize `w < 0` through
+`shortest_target_error_rotation`, so the error is the shortest rotation in
+`[0, π]` and is invariant under quaternion negation. Regression test
+`error_uses_the_shortest_rotation_and_ignores_quaternion_sign` checks the 190°
+case, all four sign combinations, and the PID torque direction and equality.
+The three committed flight baselines are unchanged by the canonicalization.
+No device or visual verification applies to this pure domain fix.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
