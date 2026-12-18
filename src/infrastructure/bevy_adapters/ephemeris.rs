@@ -68,7 +68,8 @@ impl EphemerisAuthority {
 
     /// Sample target positions relative to a same-epoch center in the solar
     /// presentation axes. This produces visual geometry only; it does not
-    /// create a second runtime body-state authority.
+    /// create a second runtime body-state authority. `period_seconds` and the
+    /// sample offsets are TDB coordinate seconds like the ephemeris epochs.
     pub fn sample_relative_orbit_in_solar_inertial(
         &self,
         target: NaifBodyId,

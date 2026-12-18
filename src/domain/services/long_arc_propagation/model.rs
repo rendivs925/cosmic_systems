@@ -187,9 +187,9 @@ pub struct LongArcPropagationRequest {
     pub reference_frame: LongArcReferenceFrame,
     pub force_model: ForceModelConfig,
     pub settings: LongArcIntegrationSettings,
-    /// Propagation duration after `start_epoch`, seconds.
+    /// Propagation duration after `start_epoch`, in TDB coordinate seconds.
     pub horizon_s: f64,
-    /// Ordered output times after `start_epoch`, seconds.
+    /// Ordered output times after `start_epoch`, in TDB coordinate seconds.
     pub checkpoint_offsets_s: Vec<f64>,
 }
 
@@ -247,6 +247,12 @@ impl LongArcPropagationRequest {
         Ok(())
     }
 
+    /// Convert a checkpoint offset to the TDB epoch of `start_epoch`.
+    ///
+    /// Offsets are TDB coordinate seconds, matching the integrator's
+    /// independent variable. A duration measured by the TT elapsed simulation
+    /// clock must be converted through the shared LSK model before entering
+    /// `LongArcPropagationRequest`; do not relabel TT seconds as TDB seconds.
     pub fn epoch_at_offset_s(&self, offset_s: f64) -> Result<TdbEpoch, LongArcPropagationError> {
         if !offset_s.is_finite() || offset_s < 0.0 || offset_s > self.horizon_s {
             return Err(LongArcPropagationError::InvalidCheckpoint { index: 0 });
