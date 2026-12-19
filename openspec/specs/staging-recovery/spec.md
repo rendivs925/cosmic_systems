@@ -78,6 +78,11 @@ The system SHALL simulate a drone ship that holds position within a tolerance us
 - **WHEN** the ship moves due to waves/wind
 - **THEN** the guidance divert adjusts the target point in real time
 
+#### Scenario: Deck floats on the terrain sea-level datum
+
+- **WHEN** a body-fixed drone-ship deck is anchored on a body with measured terrain
+- **THEN** its sea-surface radius is the catalog mean radius plus the authoritative terrain source's `sea_level_height_m` at the deck coordinates (including Earth's geoid undulation and WGS-84 mean-sphere offset), not the bare mean-radius sphere
+
 ### Requirement: Catch tower chopstick capture
 
 The system SHALL model a catch tower with articulated arms that can capture a descending stage by its hardpoints.

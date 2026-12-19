@@ -25,6 +25,7 @@ use crate::domain::services::terrain_collision::{
 };
 use crate::domain::value_objects::celestial_body_id::CelestialBodyId;
 use crate::domain::value_objects::recovery_deck::RecoveryDeckCoordinates;
+use crate::infrastructure::bevy_adapters::entity_components::{PlanetComponent, PlanetTerrain};
 use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 use crate::infrastructure::bevy_adapters::physical_scale::PhysicalScale;
 use crate::infrastructure::bevy_adapters::rocket::presentation::PresentationBodyRotation;
@@ -71,7 +72,9 @@ pub fn spawn_recovery_decks(mut commands: Commands, request: Option<Res<Recovery
     };
     // Terrain heights and the launch pad are radial offsets from the catalog
     // mean radius, not WGS-84 ellipsoid heights. The deck coordinate is
-    // terrain-radial, so the sea surface is exactly that fixed radius.
+    // terrain-radial; `anchor_recovery_decks` re-evaluates the local sea-level
+    // datum against the authoritative terrain source once planets exist. The
+    // spawn value is the catalog mean-radius sphere for the first frame.
     let sea_surface_m = planet.radius_km as f64 * 1_000.0;
     let position_body_fixed_m = request.0.position_body_fixed(sea_surface_m);
     let entity = commands
@@ -93,6 +96,7 @@ pub fn spawn_recovery_decks(mut commands: Commands, request: Option<Res<Recovery
             },
             RecoveryDeckAnchor {
                 planet_name: CelestialBodyId::earth(),
+                coordinates: request.0,
                 position_body_fixed_m,
             },
             Name::new("RecoveryDeck"),
@@ -115,14 +119,43 @@ pub fn spawn_recovery_decks(mut commands: Commands, request: Option<Res<Recovery
 /// re-derive their own deck coordinates.
 pub fn anchor_recovery_decks(
     ephemeris_snapshot: Res<EphemerisSnapshot>,
-    mut decks: Query<(&RecoveryDeckAnchor, &mut DroneShip)>,
+    planet_query: Query<(&PlanetComponent, &PlanetTerrain)>,
+    mut decks: Query<(&mut RecoveryDeckAnchor, &mut DroneShip)>,
 ) {
-    for (anchor, mut deck) in &mut decks {
+    for (mut anchor, mut deck) in &mut decks {
         let Some(orientation) =
             ephemeris_snapshot.orientation_for_catalog_body(anchor.planet_name.as_str())
         else {
             continue;
         };
+        // The sea surface is the terrain source's own datum, not zero: measured
+        // Earth terrain carries the EGM2008 geoid undulation plus the WGS-84
+        // mean-sphere offset. Resolve it every tick from the same source that
+        // ocean contact and radar altitude consume.
+        let (planet_radius_m, sea_level_height_m) = planet_query
+            .iter()
+            .find(|(planet, _)| planet.matches_body(&anchor.planet_name))
+            .map_or_else(
+                || {
+                    (
+                        PlanetFactory::create_by_id(&anchor.planet_name)
+                            .map_or(6_371_000.0, |planet| planet.radius_km as f64 * 1_000.0),
+                        0.0,
+                    )
+                },
+                |(planet, terrain)| {
+                    (
+                        planet.domain_planet.radius_km as f64 * 1_000.0,
+                        terrain.source.sea_level_height_m(
+                            anchor.coordinates.latitude_deg,
+                            anchor.coordinates.longitude_deg,
+                        ),
+                    )
+                },
+            );
+        anchor.position_body_fixed_m = anchor
+            .coordinates
+            .position_body_fixed(planet_radius_m + sea_level_height_m);
         let position_m = body_fixed_to_planet_inertial(anchor.position_body_fixed_m, orientation);
         deck.state.position_m = position_m;
         deck.state.velocity_mps = surface_velocity_in_planet_inertial(position_m, orientation);
@@ -460,7 +493,12 @@ mod tests {
         app.insert_resource(earth_snapshot(orientation.clone()));
         app.insert_resource(SimulationTime::new(DEFAULT_FIXED_TIMESTEP_S));
         app.add_systems(Update, anchor_recovery_decks);
-        let position_bf = DVec3::new(6_378_137.0, 0.0, 0.0);
+        let coordinates = RecoveryDeckCoordinates::try_new(0.0, 0.0).expect("valid deck");
+        let earth_radius_m = PlanetFactory::create_by_name("Earth")
+            .expect("Earth exists")
+            .radius_km as f64
+            * 1_000.0;
+        let position_bf = coordinates.position_body_fixed(earth_radius_m);
         app.world_mut().spawn((
             DroneShip {
                 state: DomainDroneShip {
@@ -479,6 +517,7 @@ mod tests {
             },
             RecoveryDeckAnchor {
                 planet_name: CelestialBodyId::earth(),
+                coordinates,
                 position_body_fixed_m: position_bf,
             },
         ));
@@ -527,5 +566,95 @@ mod tests {
             .get::<RecoveryDeckAnchor>(deck)
             .expect("deck keeps its body-fixed anchor");
         assert!(anchor.position_body_fixed_m.length() > 6_000_000.0);
+    }
+
+    #[derive(Debug)]
+    struct FixedDatumTerrain {
+        sea_level_m: f64,
+    }
+
+    impl crate::domain::services::terrain_source::TerrainSource for FixedDatumTerrain {
+        fn height_m(&self, _latitude_deg: f64, _longitude_deg: f64) -> f64 {
+            self.sea_level_m - 100.0
+        }
+
+        fn sea_level_height_m(&self, _latitude_deg: f64, _longitude_deg: f64) -> f64 {
+            self.sea_level_m
+        }
+
+        fn elevation_bounds_m(&self) -> crate::domain::services::terrain_source::ElevationBounds {
+            crate::domain::services::terrain_source::ElevationBounds::new(-1_000.0, 1_000.0)
+        }
+    }
+
+    /// A deck must float on the authoritative terrain source's sea-level datum,
+    /// not the catalog mean-radius sphere: measured Earth terrain carries the
+    /// EGM2008 undulation and WGS-84 mean-sphere offset.
+    #[test]
+    fn deck_anchor_uses_terrain_sea_level_datum() {
+        let orientation = earth_orientation_at(DQuat::IDENTITY);
+        let earth = PlanetFactory::create_by_id(&CelestialBodyId::earth()).expect("Earth exists");
+        let earth_radius_m = earth.radius_km as f64 * 1_000.0;
+        let datum_m = 27.2;
+        let coordinates =
+            RecoveryDeckCoordinates::try_new(25.57427, -89.31169).expect("valid deck");
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(earth_snapshot(orientation.clone()));
+        app.insert_resource(SimulationTime::new(DEFAULT_FIXED_TIMESTEP_S));
+        app.add_systems(Update, anchor_recovery_decks);
+        app.world_mut().spawn((
+            PlanetComponent {
+                domain_planet: earth,
+                material: bevy::asset::Handle::default(),
+                has_texture: false,
+                base_reflectance: 1.0,
+                base_roughness: 1.0,
+            },
+            PlanetTerrain {
+                source: std::sync::Arc::new(FixedDatumTerrain {
+                    sea_level_m: datum_m,
+                }),
+            },
+        ));
+        app.world_mut().spawn((
+            DroneShip {
+                state: DomainDroneShip {
+                    position_m: DVec3::ZERO,
+                    velocity_mps: DVec3::ZERO,
+                    external_accel_mps2: DVec3::ZERO,
+                    mass_kg: 1.0e7,
+                },
+                station_target_position_m: DVec3::ZERO,
+                station_keeper: StationKeeper {
+                    kp: 0.05,
+                    kd: 0.2,
+                    max_thrust_n: 5.0e6,
+                },
+                deck_half_extent_m: 25.0,
+            },
+            RecoveryDeckAnchor {
+                planet_name: CelestialBodyId::earth(),
+                coordinates,
+                position_body_fixed_m: coordinates.position_body_fixed(earth_radius_m),
+            },
+        ));
+
+        app.update();
+        let world = app.world_mut();
+        let mut query = world.query::<(&RecoveryDeckAnchor, &DroneShip)>();
+        let (anchor, deck) = query.single(world).expect("one deck");
+        let expected_bf = coordinates.position_body_fixed(earth_radius_m + datum_m);
+        assert!(
+            (anchor.position_body_fixed_m - expected_bf).length() < 1.0e-6,
+            "deck radius {} != expected {}",
+            anchor.position_body_fixed_m.length(),
+            earth_radius_m + datum_m
+        );
+        let expected_inertial = body_fixed_to_planet_inertial(expected_bf, &orientation);
+        assert!(
+            (deck.state.position_m - expected_inertial).length() < 1.0,
+            "deck inertial position does not follow terrain datum"
+        );
     }
 }

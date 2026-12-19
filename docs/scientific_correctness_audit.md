@@ -2270,6 +2270,30 @@ delivered torque from `stage_gimbal_torque_body` matches the command, and that
 depleted/off-only sets return `(0, 0)`. Committed flight baselines run their
 burns with all stage engines running and are unchanged.
 
+## SC-36 — Recovery deck floated on the unsourced mean-radius sphere
+
+`spawn_recovery_decks` placed a body-fixed drone-ship deck at
+`planet.radius_km · 1000` above the body center. Terrain heights are radial
+offsets above the catalog mean radius, and Earth's measured terrain carries
+the EGM2008 geoid undulation plus the WGS-84 mean-sphere offset through
+`TerrainSource::sea_level_height_m`. Collision, radar altitude, and launch-site
+placement already consume that source-specific datum; the deck did not. When
+the measured ETOPO2022+geoid package is present the sea surface at the deck
+coordinates is displaced from the bare mean-radius sphere (roughly 27 m in the
+documented case), so the deck plane could sit below or above the ocean surface
+that touchdown logic and visuals display.
+
+`anchor_recovery_decks` now resolves the planet's authoritative terrain source
+each fixed tick and sets `anchor.position_body_fixed_m` to
+`coordinates.position_body_fixed(catalog_radius_m + source.sea_level_height_m(lat, lon))`,
+falling back to the catalog radius and zero datum only when no terrain-bearing
+planet entity exists (unit-only). `RecoveryDeckAnchor` carries the deck
+coordinates so the datum can be re-evaluated. Regression test
+`deck_anchor_uses_terrain_sea_level_datum` attaches a terrain source with a
+27.2 m datum and pins both the body-fixed radius and the inertial deck state.
+The local checkout resolves Earth to ETOPO1 with zero datum, so the committed
+flight baselines and existing deck tests are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

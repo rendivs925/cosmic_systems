@@ -17,6 +17,7 @@ use crate::domain::services::rocket_propulsion::{
 };
 use crate::domain::services::terrain_collision::GroundContact;
 use crate::domain::value_objects::celestial_body_id::CelestialBodyId;
+use crate::domain::value_objects::recovery_deck::RecoveryDeckCoordinates;
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 use std::ops::Deref;
@@ -1175,6 +1176,7 @@ pub struct DroneShipLandingTarget {
 #[derive(Component, Debug, Clone)]
 pub struct RecoveryDeckAnchor {
     pub planet_name: CelestialBodyId,
+    pub coordinates: RecoveryDeckCoordinates,
     pub position_body_fixed_m: DVec3,
 }
 
