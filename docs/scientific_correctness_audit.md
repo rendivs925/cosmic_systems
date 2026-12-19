@@ -2366,6 +2366,20 @@ and the regression test `non_finite_property_inputs_are_rejected` exercises
 `NaN` and both infinities across all helpers while confirming finite physical
 inputs still produce finite values. Committed flight baselines are unchanged.
 
+## SC-41 — Touchdown verdict accepted non-finite measurements
+
+`evaluate_touchdown` rejects a state only when a measured value is `>` its
+criterion limit. A `NaN` descent speed, lateral speed, slope, tilt, angular
+rate, or limit fails every comparison and returned `GroundContact::Landed`
+instead of crashing; negative infinity was also accepted. On a safety verdict,
+unknown state must fail closed.
+
+The function now returns `GroundContact::Crash` unless all five measured
+values and all five criterion limits are finite, then applies the existing
+limit comparisons unchanged. Regression test `non_finite_touchdown_inputs_crash`
+covers `NaN` and both infinities in every measurement and in each criterion
+limit. Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

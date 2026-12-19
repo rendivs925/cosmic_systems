@@ -304,6 +304,21 @@ pub fn evaluate_touchdown(
     angular_rate_radps: f64,
     criteria: &TouchdownCriteria,
 ) -> GroundContact {
+    // Every rejection below is a `>` test, so a NaN measurement or limit would
+    // pass all comparisons and report a landing. Unknown state is a crash.
+    if !descent_speed_mps.is_finite()
+        || !lateral_speed_mps.is_finite()
+        || !slope_deg.is_finite()
+        || !tilt_deg.is_finite()
+        || !angular_rate_radps.is_finite()
+        || !criteria.max_vertical_speed_mps.is_finite()
+        || !criteria.max_lateral_speed_mps.is_finite()
+        || !criteria.max_slope_deg.is_finite()
+        || !criteria.max_tilt_deg.is_finite()
+        || !criteria.max_angular_rate_radps.is_finite()
+    {
+        return GroundContact::Crash;
+    }
     if descent_speed_mps > criteria.max_vertical_speed_mps
         || lateral_speed_mps > criteria.max_lateral_speed_mps
         || slope_deg > criteria.max_slope_deg
@@ -494,6 +509,49 @@ mod tests {
             evaluate_touchdown(0.15, 2.9, 5.0, 0.9, 0.0, &criteria),
             GroundContact::Landed
         );
+    }
+
+    #[test]
+    fn non_finite_touchdown_inputs_crash() {
+        let criteria = TouchdownCriteria::default();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                evaluate_touchdown(bad, 0.0, 0.0, 0.0, 0.0, &criteria),
+                GroundContact::Crash
+            );
+            assert_eq!(
+                evaluate_touchdown(0.0, bad, 0.0, 0.0, 0.0, &criteria),
+                GroundContact::Crash
+            );
+            assert_eq!(
+                evaluate_touchdown(0.0, 0.0, bad, 0.0, 0.0, &criteria),
+                GroundContact::Crash
+            );
+            assert_eq!(
+                evaluate_touchdown(0.0, 0.0, 0.0, bad, 0.0, &criteria),
+                GroundContact::Crash
+            );
+            assert_eq!(
+                evaluate_touchdown(0.0, 0.0, 0.0, 0.0, bad, &criteria),
+                GroundContact::Crash
+            );
+        }
+        // Invalid acceptance limits must not silently accept any state.
+        for mutate in [
+            (|c: &mut TouchdownCriteria| c.max_vertical_speed_mps = f64::NAN)
+                as fn(&mut TouchdownCriteria),
+            |c: &mut TouchdownCriteria| c.max_lateral_speed_mps = f64::INFINITY,
+            |c: &mut TouchdownCriteria| c.max_slope_deg = f64::NAN,
+            |c: &mut TouchdownCriteria| c.max_tilt_deg = f64::NEG_INFINITY,
+            |c: &mut TouchdownCriteria| c.max_angular_rate_radps = f64::NAN,
+        ] {
+            let mut invalid = criteria;
+            mutate(&mut invalid);
+            assert_eq!(
+                evaluate_touchdown(0.0, 0.0, 0.0, 0.0, 0.0, &invalid),
+                GroundContact::Crash
+            );
+        }
     }
 
     #[test]

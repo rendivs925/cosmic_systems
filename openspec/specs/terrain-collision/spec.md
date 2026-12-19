@@ -42,6 +42,11 @@ The system SHALL detect ground contact and support landing: altitude above terra
 - **WHEN** the rocket contacts the ground with excessive velocity or attitude
 - **THEN** the system reports a crash condition
 
+#### Scenario: Non-finite touchdown state
+
+- **WHEN** any touchdown measurement or acceptance limit is non-finite
+- **THEN** the system reports a crash condition rather than accepting the state as landed
+
 ### Requirement: Collision sampling uses the shared terrain source
 
 Collision SHALL sample height from the same composed `TerrainSource` surface used by rendered terrain tiles, including global base elevation, available local DEM elevation, and active procedural detail.
