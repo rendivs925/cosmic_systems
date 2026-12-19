@@ -2380,6 +2380,22 @@ limit comparisons unchanged. Regression test `non_finite_touchdown_inputs_crash`
 covers `NaN` and both infinities in every measurement and in each criterion
 limit. Committed flight baselines are unchanged.
 
+## SC-42 — Catch-tower verdict accepted non-finite state
+
+`catch_verdict` decided capture with upper-bound `>` comparisons. A `NaN` stage
+position, velocity, attitude error, or tower limit made every comparison false,
+so the function returned `CatchVerdict::Captured`; infinities were also
+uncapped where negative. A corrupt or undefined approach state could therefore
+report a successful tower capture.
+
+The function now checks finiteness in criterion order and returns the matching
+miss: non-finite position/capture point/radius -> `CaptureMiss::Position`,
+non-finite velocity/velocity limit -> `CaptureMiss::Velocity`, and non-finite
+attitude error/limit -> `CaptureMiss::Attitude`. Regression test
+`catch_verdict_fails_closed_on_non_finite_state` covers `NaN` and both
+infinities in each stage input and each tower limit. Committed flight
+baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

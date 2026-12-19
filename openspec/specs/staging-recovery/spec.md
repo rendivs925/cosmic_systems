@@ -96,3 +96,8 @@ The system SHALL model a catch tower with articulated arms that can capture a de
 
 - **WHEN** the arms engage
 - **THEN** success requires relative velocity < threshold, attitude within limits, and hardpoint alignment
+
+#### Scenario: Non-finite capture state
+
+- **WHEN** the stage position, velocity, attitude error, or a tower limit is non-finite
+- **THEN** the verdict is the corresponding capture miss, never captured

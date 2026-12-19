@@ -121,13 +121,25 @@ pub fn catch_verdict(
     stage_attitude_error_rad: f64,
     tower: &CatchTower,
 ) -> CatchVerdict {
+    if !stage_position_m.is_finite()
+        || !tower.capture_position_m.is_finite()
+        || !tower.capture_radius_m.is_finite()
+    {
+        return CatchVerdict::Missed(CaptureMiss::Position);
+    }
     let radial_distance = (stage_position_m - tower.capture_position_m).length();
     if radial_distance > tower.capture_radius_m {
         return CatchVerdict::Missed(CaptureMiss::Position);
     }
+    if !stage_velocity_mps.is_finite() || !tower.max_relative_velocity_mps.is_finite() {
+        return CatchVerdict::Missed(CaptureMiss::Velocity);
+    }
     let relative_speed = stage_velocity_mps.length();
     if relative_speed > tower.max_relative_velocity_mps {
         return CatchVerdict::Missed(CaptureMiss::Velocity);
+    }
+    if !stage_attitude_error_rad.is_finite() || !tower.max_attitude_error_rad.is_finite() {
+        return CatchVerdict::Missed(CaptureMiss::Attitude);
     }
     if stage_attitude_error_rad.abs() > tower.max_attitude_error_rad {
         return CatchVerdict::Missed(CaptureMiss::Attitude);
@@ -263,6 +275,55 @@ mod tests {
                 &tower
             ),
             CatchVerdict::Captured
+        );
+    }
+
+    #[test]
+    fn catch_verdict_fails_closed_on_non_finite_state() {
+        let tower = CatchTower {
+            capture_position_m: DVec3::ZERO,
+            capture_radius_m: 2.0,
+            max_relative_velocity_mps: 1.0,
+            max_attitude_error_rad: 0.1,
+        };
+        for bad in [
+            DVec3::new(f64::NAN, 0.0, 0.0),
+            DVec3::new(f64::INFINITY, 0.0, 0.0),
+            DVec3::new(0.0, f64::NEG_INFINITY, 0.0),
+        ] {
+            assert_eq!(
+                catch_verdict(bad, DVec3::ZERO, 0.0, &tower),
+                CatchVerdict::Missed(CaptureMiss::Position)
+            );
+            assert_eq!(
+                catch_verdict(DVec3::ZERO, bad, 0.0, &tower),
+                CatchVerdict::Missed(CaptureMiss::Velocity)
+            );
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                catch_verdict(DVec3::ZERO, DVec3::ZERO, bad, &tower),
+                CatchVerdict::Missed(CaptureMiss::Attitude)
+            );
+        }
+        // Non-finite tower limits cannot accept a capture either.
+        let mut invalid = tower;
+        invalid.capture_position_m.x = f64::NAN;
+        assert_eq!(
+            catch_verdict(DVec3::ZERO, DVec3::ZERO, 0.0, &invalid),
+            CatchVerdict::Missed(CaptureMiss::Position)
+        );
+        let mut invalid = tower;
+        invalid.max_relative_velocity_mps = f64::NAN;
+        assert_eq!(
+            catch_verdict(DVec3::ZERO, DVec3::ZERO, 0.0, &invalid),
+            CatchVerdict::Missed(CaptureMiss::Velocity)
+        );
+        let mut invalid = tower;
+        invalid.max_attitude_error_rad = f64::INFINITY;
+        assert_eq!(
+            catch_verdict(DVec3::ZERO, DVec3::ZERO, 0.0, &invalid),
+            CatchVerdict::Missed(CaptureMiss::Attitude)
         );
     }
 }
