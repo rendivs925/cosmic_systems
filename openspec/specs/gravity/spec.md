@@ -63,6 +63,13 @@ GM data and SHALL be labelled as an approximation.
 - **THEN** the point-mass component of gravitational acceleration decreases to
   approximately one quarter
 
+#### Scenario: Non-finite bulk-property inputs are rejected
+
+- **WHEN** surface gravity, escape velocity, mean density, or mean orbital speed
+  is requested with a non-finite mass, gravitational parameter, radius, or
+  period
+- **THEN** the helper returns no value instead of `NaN` or an infinite value
+
 ### Requirement: One authoritative gravity implementation
 
 The system SHALL provide a single gravity implementation reused by all vehicle and terrain consumers, with no duplicate gravity calculations in different subsystems.

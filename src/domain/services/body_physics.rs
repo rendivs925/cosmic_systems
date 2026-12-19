@@ -24,7 +24,7 @@ use crate::domain::services::gravity::gravitational_parameter;
 /// non-positive or non-finite radius or parameter.
 pub fn surface_gravity_from_mu_mps2(mu_m3_s2: f64, radius_km: f32) -> Option<f64> {
     let radius_m = f64::from(radius_km) * 1_000.0;
-    if radius_m <= 0.0 || !mu_m3_s2.is_finite() || mu_m3_s2 <= 0.0 {
+    if !radius_m.is_finite() || radius_m <= 0.0 || !mu_m3_s2.is_finite() || mu_m3_s2 <= 0.0 {
         return None;
     }
     Some(mu_m3_s2 / (radius_m * radius_m))
@@ -42,7 +42,7 @@ pub fn escape_velocity_from_mu_mps(mu_m3_s2: f64, radius_km: f32) -> Option<f64>
 /// It differs from flight gravity by about 3.4e-5 relative for Earth because
 /// `G × catalog_mass` is not the DE440 GM.
 pub fn surface_gravity_mps2(mass_kg: f64, radius_km: f32) -> Option<f64> {
-    if mass_kg <= 0.0 {
+    if !mass_kg.is_finite() || mass_kg <= 0.0 {
         return None;
     }
     surface_gravity_from_mu_mps2(gravitational_parameter(mass_kg), radius_km)
@@ -50,7 +50,7 @@ pub fn surface_gravity_mps2(mass_kg: f64, radius_km: f32) -> Option<f64> {
 
 /// Escape velocity from the surface, m/s, from `v = sqrt(2GM/r)`.
 pub fn escape_velocity_mps(mass_kg: f64, radius_km: f32) -> Option<f64> {
-    if mass_kg <= 0.0 {
+    if !mass_kg.is_finite() || mass_kg <= 0.0 {
         return None;
     }
     escape_velocity_from_mu_mps(gravitational_parameter(mass_kg), radius_km)
@@ -59,7 +59,7 @@ pub fn escape_velocity_mps(mass_kg: f64, radius_km: f32) -> Option<f64> {
 /// Mean density, kg/m^3, from `rho = M / (4/3 pi r^3)`.
 pub fn mean_density_kgm3(mass_kg: f64, radius_km: f32) -> Option<f64> {
     let radius_m = f64::from(radius_km) * 1_000.0;
-    if radius_m <= 0.0 || mass_kg <= 0.0 {
+    if !radius_m.is_finite() || radius_m <= 0.0 || !mass_kg.is_finite() || mass_kg <= 0.0 {
         return None;
     }
     let volume = 4.0 / 3.0 * std::f64::consts::PI * radius_m.powi(3);
@@ -73,7 +73,11 @@ pub fn mean_density_kgm3(mass_kg: f64, radius_km: f32) -> Option<f64> {
 /// period. A circular approximation: real orbits are ellipses, so this is the
 /// mean speed, not the speed at any one point.
 pub fn mean_orbital_speed_mps(orbital_distance_au: f32, orbital_period_days: f32) -> Option<f64> {
-    if orbital_distance_au <= 0.0 || orbital_period_days <= 0.0 {
+    if !orbital_distance_au.is_finite()
+        || orbital_distance_au <= 0.0
+        || !orbital_period_days.is_finite()
+        || orbital_period_days <= 0.0
+    {
         return None;
     }
     let semi_major_m = f64::from(orbital_distance_au) * crate::domain::units::AU_IN_METERS;
@@ -131,5 +135,36 @@ mod tests {
         assert!(surface_gravity_mps2(1.0, 0.0).is_none());
         assert!(mean_density_kgm3(1.0, -5.0).is_none());
         assert!(mean_orbital_speed_mps(1.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn non_finite_property_inputs_are_rejected() {
+        let mu = 3.986_004_355_070_227e14;
+        for radius_km in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(surface_gravity_from_mu_mps2(mu, radius_km).is_none());
+            assert!(escape_velocity_from_mu_mps(mu, radius_km).is_none());
+            assert!(surface_gravity_mps2(EARTH_MASS_KG, radius_km).is_none());
+            assert!(escape_velocity_mps(EARTH_MASS_KG, radius_km).is_none());
+            assert!(mean_density_kgm3(EARTH_MASS_KG, radius_km).is_none());
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(surface_gravity_from_mu_mps2(bad, EARTH_RADIUS_KM).is_none());
+            assert!(escape_velocity_from_mu_mps(bad, EARTH_RADIUS_KM).is_none());
+            assert!(surface_gravity_mps2(bad, EARTH_RADIUS_KM).is_none());
+            assert!(escape_velocity_mps(bad, EARTH_RADIUS_KM).is_none());
+            assert!(mean_density_kgm3(bad, EARTH_RADIUS_KM).is_none());
+        }
+        for (distance, period) in [
+            (f32::NAN, 365.256),
+            (f32::INFINITY, 365.256),
+            (1.0, f32::NAN),
+            (1.0, f32::INFINITY),
+        ] {
+            assert!(mean_orbital_speed_mps(distance, period).is_none());
+        }
+        // Finite physical inputs still produce finite values.
+        let g = surface_gravity_from_mu_mps2(mu, EARTH_RADIUS_KM).unwrap();
+        assert!(g.is_finite() && g > 0.0);
+        assert!(mean_orbital_speed_mps(1.0, 365.256).unwrap().is_finite());
     }
 }

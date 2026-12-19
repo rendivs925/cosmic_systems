@@ -2351,6 +2351,21 @@ infinity, and negative infinity through both APIs, accrues warp, and asserts
 the pending backlog stays finite and fixed steps still execute. Committed
 flight baselines are unchanged.
 
+## SC-40 — Bulk body-property helpers accepted non-finite inputs
+
+`surface_gravity_from_mu_mps2` documented `None` for a non-positive or
+non-finite radius or parameter but checked only `radius_m <= 0.0` and finite
+`mu`; a `NaN` radius returned `Some(NaN)` and an infinite radius returned
+`Some(0)`. `mean_density_kgm3` and `mean_orbital_speed_mps` had the same
+`<= 0`-only guards, and the catalog-mass wrappers did not reject non-finite
+mass. This is the display/education path for surface gravity, escape speed,
+density, and orbital speed.
+
+The guards now reject non-finite mass/parameter/radius/period before computing,
+and the regression test `non_finite_property_inputs_are_rejected` exercises
+`NaN` and both infinities across all helpers while confirming finite physical
+inputs still produce finite values. Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
