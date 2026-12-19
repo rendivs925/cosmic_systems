@@ -48,6 +48,14 @@ The system SHALL deploy landing legs at a configured altitude/velocity gate and 
 - **WHEN** the stage touches down
 - **THEN** the collision system computes leg loads and reports if they exceed design limits
 
+#### Scenario: Landing-gear energy capacity includes gravity work
+
+- **WHEN** deployed gear spring capacity is checked against a touchdown
+- **THEN** the absorbed energy includes both the touchdown kinetic energy and
+  the gravitational potential released over the strut stroke, and spring
+  stiffness is sized so that total fits within the full stroke by spring work
+  alone (damping is additional margin)
+
 #### Scenario: Support-polygon tip-over boundary
 
 - **WHEN** a deployed-leg vehicle leans past the inradius

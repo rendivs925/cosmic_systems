@@ -182,16 +182,20 @@ impl LandingGear {
     /// - static requirement: full design mass at rest compresses the strut
     ///   to [`STATIC_RIDE_HEIGHT_FRACTION`] of stroke, `k = m·g/(f·x_max)`,
     /// - dynamic requirement: stopping `v_design` within the full stroke
-    ///   using spring work alone, `k = m·v²/x_max²`.
+    ///   using spring work alone across the whole compression, including the
+    ///   gravitational potential `m·g·x_max` released over that stroke:
+    ///   `½·k·x_max² >= ½·m·v² + m·g·x_max`.
     ///
-    /// Damping is critically-scaled: `c = 2ζ√(k·m)` with ζ =
-    /// [`LEG_DAMPING_RATIO`].
+    /// Damping is critically-scaled additional margin (`c = 2ζ√(k·m)` with
+    /// ζ = [`LEG_DAMPING_RATIO`]) and is not counted toward spring capacity.
     pub fn new(spec: LandingGearSpec, gross_vehicle_mass_kg: f64) -> Self {
         let m = spec.design_mass_kg(gross_vehicle_mass_kg).max(1e-6);
         let x = spec.stroke_m.max(1e-6);
         let k_static = m * STANDARD_GRAVITY_MPS2 / (STATIC_RIDE_HEIGHT_FRACTION * x);
-        let k_dynamic = m * DESIGN_TOUCHDOWN_SPEED_MPS * DESIGN_TOUCHDOWN_SPEED_MPS / (x * x);
-        let k = k_static.max(k_dynamic);
+        let k_dynamic_with_gravity = m * DESIGN_TOUCHDOWN_SPEED_MPS * DESIGN_TOUCHDOWN_SPEED_MPS
+            / (x * x)
+            + 2.0 * m * STANDARD_GRAVITY_MPS2 / x;
+        let k = k_static.max(k_dynamic_with_gravity);
         let c = 2.0 * LEG_DAMPING_RATIO * (k * m).sqrt();
         Self {
             spec,
@@ -236,13 +240,32 @@ impl LandingGear {
             .max(0.0)
     }
 
-    /// True when the struts' spring work alone can absorb the kinetic energy
-    /// of `mass_kg` at `speed_mps` within the full stroke. Damping is
-    /// deliberately excluded: it is margin, not capacity.
+    /// Spring work stored at full stroke, J.
+    fn spring_energy_capacity_j(&self) -> f64 {
+        0.5 * self.spring.stiffness_n_per_m * self.spec.stroke_m.powi(2)
+    }
+
+    /// True when the struts' spring work alone can absorb both the kinetic
+    /// energy of `mass_kg` at `speed_mps` and the gravitational potential
+    /// `mass·g·stroke` released while compressing from full extension to the
+    /// full stroke. Damping is deliberately excluded: it is margin, not
+    /// capacity.
     pub fn absorbs_touchdown_energy(&self, mass_kg: f64, speed_mps: f64) -> bool {
+        if !mass_kg.is_finite()
+            || mass_kg <= 0.0
+            || !speed_mps.is_finite()
+            || !self.spec.stroke_m.is_finite()
+            || self.spec.stroke_m <= 0.0
+        {
+            return false;
+        }
         let kinetic_j = 0.5 * mass_kg * speed_mps * speed_mps;
-        let capacity_j = 0.5 * self.spring.stiffness_n_per_m * self.spec.stroke_m.powi(2);
-        kinetic_j <= capacity_j
+        let gravitational_work_j = mass_kg * STANDARD_GRAVITY_MPS2 * self.spec.stroke_m;
+        let capacity_j = self.spring_energy_capacity_j();
+        if !capacity_j.is_finite() || capacity_j <= 0.0 {
+            return false;
+        }
+        kinetic_j + gravitational_work_j <= capacity_j * (1.0 + 1.0e-12)
     }
 
     /// True when the actual touchdown mass is within the configured gear
@@ -384,7 +407,18 @@ mod tests {
             static_compression <= STATIC_RIDE_HEIGHT_FRACTION * STROKE + 1e-9,
             "static sag {static_compression} exceeds half stroke"
         );
-        // Dynamic: design-speed kinetic energy fits within the full stroke.
+        // Dynamic: with half-stroke static sizing, the governing stiffness
+        // includes both design kinetic energy and the weight released over
+        // the full stroke.
+        let expected_k = DESIGN_MASS
+            * (DESIGN_TOUCHDOWN_SPEED_MPS * DESIGN_TOUCHDOWN_SPEED_MPS / (STROKE * STROKE)
+                + 2.0 * STANDARD_GRAVITY_MPS2 / STROKE);
+        assert!(
+            (g.spring.stiffness_n_per_m - expected_k).abs() < 1e-9,
+            "spring stiffness {} != expected {}",
+            g.spring.stiffness_n_per_m,
+            expected_k
+        );
         assert!(g.absorbs_touchdown_energy(DESIGN_MASS, DESIGN_TOUCHDOWN_SPEED_MPS));
     }
 
@@ -571,15 +605,27 @@ mod tests {
     fn energy_check_respects_capacity_margin() {
         let g = gear();
         assert!(g.absorbs_touchdown_energy(DESIGN_MASS, DESIGN_TOUCHDOWN_SPEED_MPS));
-        // Static-load sizing dominates the stiffness here, so the pure
-        // spring work covers the design speed with headroom; well beyond it
-        // the capacity is exceeded (damping excluded from capacity by
-        // definition).
-        let capacity_speed = (g.spring.stiffness_n_per_m * STROKE * STROKE / DESIGN_MASS).sqrt();
+        // Available spring work after paying the gravitational potential over
+        // the stroke bounds the kinetic energy, not the raw spring capacity.
+        let available_j = 0.5 * g.spring.stiffness_n_per_m * STROKE * STROKE
+            - DESIGN_MASS * STANDARD_GRAVITY_MPS2 * STROKE;
+        let capacity_speed = (2.0 * available_j / DESIGN_MASS).sqrt();
         assert!(
-            !g.absorbs_touchdown_energy(DESIGN_MASS, capacity_speed * 1.1),
-            "energy beyond spring capacity must not fit the stroke"
+            (capacity_speed - DESIGN_TOUCHDOWN_SPEED_MPS).abs() < 1e-9,
+            "capacity speed {capacity_speed} != design {}",
+            DESIGN_TOUCHDOWN_SPEED_MPS
         );
+        assert!(g.absorbs_touchdown_energy(DESIGN_MASS, capacity_speed * 0.999));
+        assert!(
+            !g.absorbs_touchdown_energy(DESIGN_MASS, capacity_speed * 1.001),
+            "energy beyond the gravity-adjusted spring capacity must not fit the stroke"
+        );
+        // Without gravity work, the old check would falsely accept this
+        // higher speed because it used the raw ½kx² capacity.
+        let raw_capacity_speed =
+            (g.spring.stiffness_n_per_m * STROKE * STROKE / DESIGN_MASS).sqrt();
+        assert!(raw_capacity_speed > DESIGN_TOUCHDOWN_SPEED_MPS * 1.1);
+        assert!(!g.absorbs_touchdown_energy(DESIGN_MASS, raw_capacity_speed));
     }
 
     #[test]

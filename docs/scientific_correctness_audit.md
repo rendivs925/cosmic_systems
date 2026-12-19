@@ -2234,6 +2234,22 @@ reefed and fully inflated main contributions add to the drogue instead of
 replacing it. The committed flight baselines contain no parachute flight and
 are unchanged.
 
+## SC-34 — Landing-gear energy check ignored gravitational work
+
+`LandingGear::absorbs_touchdown_energy` compared only `½·m·v²` against the
+full-stroke spring work `½·k·x²`, and `LandingGear::new` sized `k` as
+`max(m·g/(f·x), m·v²/x²)`. Compression from full extension to the stroke also
+releases gravitational potential `m·g·x`, so the spring must store
+`½·m·v² + m·g·x`. With the previous static-dominated stiffness
+`k = 2·m·g/x`, full-stroke spring work equalled `m·g·x` exactly, leaving zero
+spring-only capacity for kinetic energy at the design mass while the check
+still reported acceptance. The sizing now uses
+`max(k_static, m·v²/x² + 2·m·g/x)`, and the capacity check compares
+`½·m·v² + m·g·x` with full-stroke spring work plus a numerical tolerance.
+Damping remains uncounted margin. Regression tests pin the gravity-adjusted
+stiffness, the exact design-speed boundary, rejection just above it, and the
+fact that the old raw-capacity speed is rejected.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
