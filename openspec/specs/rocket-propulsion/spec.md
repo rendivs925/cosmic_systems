@@ -79,6 +79,11 @@ The system SHALL apply gimbal deflection within the engine's range to produce a 
 - **WHEN** a gimbal command exceeds the engine range
 - **THEN** the deflection is clamped to the engine's `gimbal_range_deg`
 
+#### Scenario: Gimbal allocation matches running engines
+
+- **WHEN** the control allocator inverts commanded torque into gimbal pitch/yaw
+- **THEN** only engines in the Running state contribute to the inverted torque map; off or depleted engines are ignored and no running engine yields zero deflection
+
 ### Requirement: Propulsion feeds the dynamics pipeline
 
 Thrust forces and gimbal torques SHALL be delivered to the 6-DOF force/torque accumulator; propulsion SHALL NOT write the rocket transform directly.

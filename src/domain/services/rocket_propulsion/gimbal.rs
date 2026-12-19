@@ -73,10 +73,12 @@ pub fn gimbaled_thrust_direction_body(
 
 /// Map a commanded body-frame torque into gimbal pitch/yaw deflections for the
 /// active stage's engines by inverting the real gimbal torque coupling at the
-/// current stage geometry. The sign/magnitude therefore match the actual engine
-/// layout (including a flipped sign when the engines sit above the COM, as on
-/// the second stage). Returns `(pitch_rad, yaw_rad)` before the mechanical
-/// range clamp.
+/// current stage geometry. Only [`EngineState::Running`] engines contribute,
+/// matching [`stage_gimbal_torque_body`] and the thrust consumers; off or
+/// depleted engines are ignored (and no running engine yields zero command).
+/// The sign/magnitude therefore match the actual engine layout (including a
+/// flipped sign when the engines sit above the COM, as on the second stage).
+/// Returns `(pitch_rad, yaw_rad)` before the mechanical range clamp.
 pub fn allocate_gimbal_deflections(
     engines: &[RocketEngine],
     center_of_mass_m: DVec3,
@@ -118,7 +120,10 @@ pub fn allocate_gimbal_deflections_at_stage_origin(
 
     let torque_for = |pitch: f64, yaw: f64| -> DVec3 {
         let mut total = DVec3::ZERO;
-        for engine in engines {
+        for engine in engines
+            .iter()
+            .filter(|engine| engine.state == EngineState::Running)
+        {
             total += gimbal_torque_body(
                 stage_origin_in_stack_m + engine.position_m.as_dvec3(),
                 center_of_mass_m,
@@ -251,6 +256,64 @@ mod tests {
         assert!(
             produced.length() < 10.0,
             "trim must cancel the static torque, produced {produced:?}"
+        );
+    }
+
+    #[test]
+    fn gimbal_allocation_uses_only_running_engines() {
+        let running = ring_engine();
+        let mut off = ring_engine();
+        off.state = EngineState::Off;
+        let commanded = DVec3::new(1.0e5, 0.0, 0.0);
+
+        let (pitch, yaw) = allocate_gimbal_deflections(
+            &[running.clone(), off.clone()],
+            DVec3::ZERO,
+            commanded,
+            1.0,
+            0.0,
+            false,
+        );
+        // The off engine at the same station must not dilute the inversion;
+        // the single-running-engine command reproduces the requested torque.
+        let (single_pitch, single_yaw) = allocate_gimbal_deflections(
+            std::slice::from_ref(&running),
+            DVec3::ZERO,
+            commanded,
+            1.0,
+            0.0,
+            false,
+        );
+        assert_eq!((pitch, yaw), (single_pitch, single_yaw));
+        let produced = stage_gimbal_torque_body(
+            &[running.clone(), off],
+            DVec3::ZERO,
+            DVec3::ZERO,
+            1.0,
+            0.0,
+            f64::from(pitch),
+            f64::from(yaw),
+        );
+        assert!(
+            (produced.x - commanded.x).abs() < 1.0,
+            "allocation ignored engine state: produced {produced:?}, commanded {commanded:?}"
+        );
+
+        // No running engine means no torque authority and no phantom trim.
+        let mut depleted = running.clone();
+        depleted.state = EngineState::Depleted;
+        let mut stopped = running;
+        stopped.state = EngineState::Off;
+        assert_eq!(
+            allocate_gimbal_deflections(
+                &[depleted, stopped],
+                DVec3::ZERO,
+                commanded,
+                1.0,
+                0.0,
+                true
+            ),
+            (0.0, 0.0)
         );
     }
 

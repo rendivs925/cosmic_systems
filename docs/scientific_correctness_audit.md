@@ -2250,6 +2250,26 @@ Damping remains uncounted margin. Regression tests pin the gravity-adjusted
 stiffness, the exact design-speed boundary, rejection just above it, and the
 fact that the old raw-capacity speed is rejected.
 
+## SC-35 — Gimbal allocator included non-running engines
+
+`allocate_gimbal_deflections_at_stage_origin` inverted the commanded torque
+using `engine_thrust_n` for every engine in the supplied slice, regardless of
+`EngineState`. The physical torque and thrust consumers
+(`stage_gimbal_torque_body`, `stage_gimbaled_thrust_body`, `stage_thrust_body`)
+include only `EngineState::Running` engines. When a selected engine set
+contained an off or depleted engine, the allocator diluted the apparent thrust
+and lever arm with phantom thrust, so the delivered gimbal torque did not match
+the command; with no running engine it could still return a nonzero static trim
+that had no physical effect.
+
+The allocator now filters to `EngineState::Running` before evaluating the
+zero-deflection and test-deflection torques, matching the consumers exactly.
+Regression test `gimbal_allocation_uses_only_running_engines` verifies that an
+off engine at the same station does not dilute the inversion, that the
+delivered torque from `stage_gimbal_torque_body` matches the command, and that
+depleted/off-only sets return `(0, 0)`. Committed flight baselines run their
+burns with all stage engines running and are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
