@@ -2333,6 +2333,24 @@ covers `NaN`/infinite offsets, normals, velocities, orientation, and inertia
 for both helpers, while existing finite contact tests verify normal behaviour
 is unchanged. Committed flight baselines are unchanged.
 
+## SC-39 — Non-finite time acceleration poisoned the warp backlog
+
+`SimulationTime::set_time_acceleration` clamped the request with
+`f64::clamp`, which returns `NaN` unchanged. The next `accrue_warp` then added
+`real_dt_s * NaN` to `pending_simulation_s`, permanently poisoning the backlog:
+`take_pending_fixed_steps` could no longer return steps, so the authoritative
+clock stopped advancing. The existing `gated_time_acceleration` helper already
+fell back to real time for non-finite requests, but the direct setter did not,
+and `stepped_time_acceleration` also propagated a non-finite current value.
+
+`set_time_acceleration` now stores real time (`1×`) for any non-finite request
+before clamping finite values to `[0.1, 10000]`. `stepped_time_acceleration`
+returns real time when the current acceleration is non-finite. Regression test
+`non_finite_time_acceleration_falls_back_to_realtime` checks `NaN`, positive
+infinity, and negative infinity through both APIs, accrues warp, and asserts
+the pending backlog stays finite and fixed steps still execute. Committed
+flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

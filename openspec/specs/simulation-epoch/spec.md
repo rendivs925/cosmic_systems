@@ -21,6 +21,12 @@ wall-clock, fixed-clock, or presentation-scale clocks.
 - **THEN** it changes the rate at which the authoritative epoch advances without
   changing the epoch represented by an already completed fixed tick
 
+#### Scenario: Non-finite time acceleration
+
+- **WHEN** a time-acceleration request is `NaN` or infinite
+- **THEN** the clock falls back to real time (`1×`) and the queued-warp backlog
+  remains finite, so fixed ticks continue to advance the authoritative epoch
+
 #### Scenario: Cross-mode epoch agreement
 
 - **WHEN** normal, craft, and rocket modes start with the same epoch and run the

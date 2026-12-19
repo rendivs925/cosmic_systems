@@ -186,8 +186,14 @@ impl SimulationTime {
     }
 
     /// Set time acceleration factor. Pausing is controlled separately.
+    /// A non-finite request falls back to real time instead of storing `NaN`
+    /// and poisoning the queued-warp backlog.
     pub fn set_time_acceleration(&mut self, factor: f64) {
-        self.time_acceleration = factor.clamp(TIME_ACCELERATION_MIN, Self::ACCEL_10000X);
+        self.time_acceleration = if factor.is_finite() {
+            factor.clamp(TIME_ACCELERATION_MIN, Self::ACCEL_10000X)
+        } else {
+            Self::REALTIME
+        };
     }
 
     /// Stop the clock and record why it stopped.
@@ -287,6 +293,9 @@ pub const TIME_ACCELERATION_MIN: f64 = 0.1;
 /// [`TIME_ACCELERATION_MIN`..=`SimulationTime::ACCEL_10000X`]. Pure function;
 /// the key-binding system consumes it.
 pub fn stepped_time_acceleration(current: f64, direction: i32) -> f64 {
+    if !current.is_finite() {
+        return SimulationTime::REALTIME;
+    }
     match direction.signum() {
         1 => (current * 10.0).clamp(TIME_ACCELERATION_MIN, SimulationTime::ACCEL_10000X),
         -1 => (current / 10.0).clamp(TIME_ACCELERATION_MIN, SimulationTime::ACCEL_10000X),
@@ -685,6 +694,33 @@ mod tests {
         assert_eq!(sim.time_acceleration, TIME_ACCELERATION_MIN);
         sim.set_time_acceleration(20000.0);
         assert_eq!(sim.time_acceleration, 10000.0);
+    }
+
+    #[test]
+    fn non_finite_time_acceleration_falls_back_to_realtime() {
+        let mut sim = SimulationTime::new(1.0);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            sim.set_time_acceleration(10.0);
+            sim.set_time_acceleration(bad);
+            assert_eq!(sim.time_acceleration, SimulationTime::REALTIME);
+            sim.accrue_warp(2.0);
+            assert!(
+                sim.pending_simulation_s().is_finite(),
+                "non-finite acceleration poisoned the warp backlog"
+            );
+            assert_eq!(
+                sim.take_pending_fixed_steps(),
+                2,
+                "clock must keep advancing after a rejected acceleration"
+            );
+            assert_eq!(sim.pending_simulation_s(), 0.0);
+            for direction in [-1, 0, 1] {
+                assert_eq!(
+                    stepped_time_acceleration(bad, direction),
+                    SimulationTime::REALTIME
+                );
+            }
+        }
     }
 
     #[test]
