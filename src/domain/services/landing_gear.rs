@@ -72,6 +72,9 @@ impl LandingGearSpec {
     /// Degenerate geometry (no radius, fewer than three legs, or no CoM height)
     /// cannot stand at all.
     pub fn tips_over(&self, tilt_deg: f64, com_height_m: f64) -> bool {
+        if !tilt_deg.is_finite() || !com_height_m.is_finite() {
+            return true;
+        }
         tilt_deg.to_radians()
             > topple_critical_angle_for_legs(self.base_radius_m, self.count, com_height_m)
     }
@@ -575,6 +578,12 @@ mod tests {
         let too_few_legs = LandingGearSpec { count: 2, ..spec };
         assert!(too_few_legs.tips_over(1.0, com_h));
         assert!(spec.tips_over(1.0, 0.0));
+        // Unknown tilt or CoM height fails closed as tipped over.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(spec.tips_over(bad, com_h));
+            assert!(spec.tips_over(0.0, bad));
+            assert!(spec.tips_over(1.0, bad));
+        }
     }
 
     #[test]

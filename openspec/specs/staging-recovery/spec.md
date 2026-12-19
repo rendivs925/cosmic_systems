@@ -62,7 +62,7 @@ The system SHALL deploy landing legs at a configured altitude/velocity gate and 
   `base_radius · cos(π / leg_count)` of its regular support polygon
 - **THEN** it is treated as beyond its critical lean angle and topples; a
   bare-hull vehicle uses its circular radius and fewer than three legs cannot
-  form a stable stance
+  form a stable stance; a non-finite tilt or CoM height is treated as tipped over
 
 ### Requirement: Drone ship station-keeping
 

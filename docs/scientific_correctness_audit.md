@@ -2396,6 +2396,17 @@ attitude error/limit -> `CaptureMiss::Attitude`. Regression test
 infinities in each stage input and each tower limit. Committed flight
 baselines are unchanged.
 
+## SC-43 — Tip-over test treated non-finite tilt as stable
+
+`LandingGearSpec::tips_over` used only `tilt_deg.to_radians() > critical`.
+For a `NaN` tilt the strict comparison is false, so an undefined attitude was
+reported as stable, as was a non-finite CoM height at zero tilt (the critical
+angle falls back to zero but the zero-tilt boundary is exclusive). The check
+now returns `true` (tipped over) immediately for any non-finite tilt or CoM
+height, preserving the finite exclusive boundary. The existing
+`tip_over_boundary_is_exclusive` was extended with `NaN` and both infinities
+for tilt and CoM height. Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
