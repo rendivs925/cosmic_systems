@@ -254,13 +254,34 @@ pub struct ParachuteDeploymentState {
     pub main_reefed: bool,
     pub main_fully_inflated: bool,
     pub main_timer_s: f64,
-    /// Current combined drag coefficient of all deployed canopies.
-    pub current_cd: f64,
-    /// Current combined reference area of all deployed canopies [m²].
-    pub current_reference_area_m2: f64,
+    /// Current summed drag area `Σ(Cd_i·A_i)` of all deployed canopies [m²].
+    /// Drag is `0.5·ρ·v²` times this area, so a drogue still deployed while the
+    /// main opens contributes alongside the main rather than being replaced.
+    pub current_drag_area_m2: f64,
 }
 
 impl ParachuteDeploymentState {
+    fn refresh_drag_area_m2(&mut self, config: &ParachuteConfig) {
+        let mut drag_area_m2 = 0.0;
+        if self.drogue_deployed {
+            let cd = if self.drogue_fully_inflated {
+                config.drogue.full_cd
+            } else {
+                config.drogue.reef_cd
+            };
+            drag_area_m2 += cd * config.drogue.reference_area_m2;
+        }
+        if self.main_deployed {
+            let cd = if self.main_fully_inflated {
+                config.main.full_cd
+            } else {
+                config.main.reef_cd
+            };
+            drag_area_m2 += cd * config.main.reference_area_m2;
+        }
+        self.current_drag_area_m2 = drag_area_m2;
+    }
+
     /// Advance the deployment sequence by `dt`. Deployment requires descent:
     /// `vertical_speed_mps < 0` along the local up direction (a mortar charge
     /// fired into an ascending airstream would collapse the canopy).
@@ -282,8 +303,7 @@ impl ParachuteDeploymentState {
                 self.drogue_deployed = true;
                 self.drogue_reefed = true;
                 self.drogue_timer_s = 0.0;
-                self.current_cd = config.drogue.reef_cd;
-                self.current_reference_area_m2 = config.drogue.reference_area_m2;
+                self.refresh_drag_area_m2(config);
                 transitions.drogue_deployed = true;
             }
             return transitions;
@@ -295,8 +315,7 @@ impl ParachuteDeploymentState {
             if self.drogue_timer_s >= config.drogue.reef_time_s {
                 self.drogue_fully_inflated = true;
                 self.drogue_reefed = false;
-                self.current_cd = config.drogue.full_cd;
-                self.current_reference_area_m2 = config.drogue.reference_area_m2;
+                self.refresh_drag_area_m2(config);
                 transitions.drogue_inflated = true;
             }
             return transitions;
@@ -307,8 +326,7 @@ impl ParachuteDeploymentState {
             self.main_deployed = true;
             self.main_reefed = true;
             self.main_timer_s = 0.0;
-            self.current_cd = config.main.reef_cd;
-            self.current_reference_area_m2 = config.main.reference_area_m2;
+            self.refresh_drag_area_m2(config);
             transitions.main_deployed = true;
             return transitions;
         }
@@ -319,8 +337,7 @@ impl ParachuteDeploymentState {
             if self.main_timer_s >= config.main.reef_time_s {
                 self.main_fully_inflated = true;
                 self.main_reefed = false;
-                self.current_cd = config.main.full_cd;
-                self.current_reference_area_m2 = config.main.reference_area_m2;
+                self.refresh_drag_area_m2(config);
                 transitions.main_inflated = true;
             }
         }
@@ -332,11 +349,7 @@ impl ParachuteDeploymentState {
         if !(self.drogue_deployed || self.main_deployed) {
             return 0.0;
         }
-        0.5 * density_kg_m3
-            * speed_mps
-            * speed_mps
-            * self.current_cd
-            * self.current_reference_area_m2
+        0.5 * density_kg_m3 * speed_mps * speed_mps * self.current_drag_area_m2
     }
 }
 
@@ -530,7 +543,11 @@ mod tests {
         let mut state = ParachuteDeploymentState::default();
 
         state.advance(&config, 14_000.0, 2.0, -200.0, dt);
-        assert!(state.current_cd > 0.0 && state.current_cd < config.drogue.full_cd);
+        assert!(
+            (state.current_drag_area_m2 - config.drogue.reef_cd * config.drogue.reference_area_m2)
+                .abs()
+                < 1e-12
+        );
 
         // Reef phase: no transitions while the timer runs (well short of the
         // 5 s reef time, immune to float drift).
@@ -550,16 +567,22 @@ mod tests {
             }
         }
         assert!(inflated, "drogue must inflate after reef_time");
-        assert_eq!(state.current_cd, config.drogue.full_cd);
+        assert!(
+            (state.current_drag_area_m2 - config.drogue.full_cd * config.drogue.reference_area_m2)
+                .abs()
+                < 1e-12
+        );
 
         // Above the main gate: nothing deploys.
         let t = state.advance(&config, 4_000.0, 0.8, -70.0, dt);
         assert!(!t.any());
 
-        // Below the main gate: deploys reefed.
+        // Below the main gate: deploys reefed alongside the still-deployed drogue.
         let t = state.advance(&config, 2_500.0, 0.5, -60.0, dt);
         assert!(t.main_deployed);
-        assert_eq!(state.current_cd, config.main.reef_cd);
+        let expected_reefed_main = config.drogue.full_cd * config.drogue.reference_area_m2
+            + config.main.reef_cd * config.main.reference_area_m2;
+        assert!((state.current_drag_area_m2 - expected_reefed_main).abs() < 1e-12);
 
         // Main reef phase: quiet until its timer completes (3 s).
         for _ in 0..20 {
@@ -578,11 +601,9 @@ mod tests {
         }
         assert!(main_inflated, "main must inflate after reef_time");
         assert!(state.main_fully_inflated);
-        assert_eq!(state.current_cd, config.main.full_cd);
-        assert_eq!(
-            state.current_reference_area_m2,
-            config.main.reference_area_m2
-        );
+        let expected_full_main = config.drogue.full_cd * config.drogue.reference_area_m2
+            + config.main.full_cd * config.main.reference_area_m2;
+        assert!((state.current_drag_area_m2 - expected_full_main).abs() < 1e-12);
     }
 
     #[test]
@@ -603,6 +624,45 @@ mod tests {
         let expected =
             0.5 * 0.3 * 300.0_f64.powi(2) * config.drogue.reef_cd * config.drogue.reference_area_m2;
         assert!((state.drag_force_n(0.3, 300.0) - expected).abs() < 1e-6);
+    }
+
+    #[test]
+    fn deployed_drogue_and_main_canopies_sum_their_drag() {
+        let config = earth_config();
+        let dt = 0.1;
+        let mut state = ParachuteDeploymentState::default();
+
+        // Fully inflate the drogue (5 s reef timer), then deploy and fully
+        // inflate the main (3 s reef timer).
+        for _ in 0..60 {
+            state.advance(&config, 12_000.0, 1.5, -80.0, dt);
+        }
+        assert!(state.drogue_fully_inflated);
+        let drogue_drag = config.drogue.full_cd * config.drogue.reference_area_m2;
+
+        state.advance(&config, 2_500.0, 0.5, -60.0, dt);
+        assert!(state.main_deployed);
+        let reefed_main_drag = config.main.reef_cd * config.main.reference_area_m2;
+        assert!(
+            (state.drag_force_n(0.3, 50.0)
+                - 0.5 * 0.3 * 50.0_f64.powi(2) * (drogue_drag + reefed_main_drag))
+                .abs()
+                < 1e-9,
+            "reefed main must add to, not replace, deployed drogue drag"
+        );
+
+        for _ in 0..40 {
+            state.advance(&config, 2_000.0, 0.4, -55.0, dt);
+        }
+        assert!(state.main_fully_inflated);
+        let full_main_drag = config.main.full_cd * config.main.reference_area_m2;
+        assert!(
+            (state.drag_force_n(0.3, 50.0)
+                - 0.5 * 0.3 * 50.0_f64.powi(2) * (drogue_drag + full_main_drag))
+                .abs()
+                < 1e-9,
+            "inflated main must retain the drogue contribution"
+        );
     }
 
     // -----------------------------------------------------------------------

@@ -655,7 +655,7 @@ mod tests {
                 ParachuteState {
                     deployment: crate::domain::services::entry_physics::ParachuteDeploymentState {
                         drogue_deployed: true,
-                        current_cd: 1.5,
+                        current_drag_area_m2: 30.0,
                         ..default()
                     },
                     canopy_attach_point_body: DVec3::new(0.0, -3.0, 0.0),

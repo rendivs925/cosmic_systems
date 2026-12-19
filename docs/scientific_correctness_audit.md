@@ -2219,6 +2219,21 @@ Regression test `selected_utc_start_discards_unexecuted_warp_backlog` accrues
 5 s of backlog, selects a new UTC epoch, and asserts both `sim_time_s` and
 pending time are zero and `take_pending_fixed_steps` returns zero.
 
+## SC-33 — Main parachute replaced the drogue's drag
+
+`ParachuteDeploymentState::advance` stored one `current_cd` and one
+`current_reference_area_m2`, overwriting both whenever a canopy changed phase.
+When the main deployed, its reefed drag replaced the already-inflated drogue's
+drag, and main inflation dropped the drogue contribution entirely, even though
+the drogue state remained deployed and comments described the fields as
+combined. The state now exposes one authoritative summed drag area
+`current_drag_area_m2 = Σ(Cd_i · A_i)` refreshed from the deployed canopy
+phases, and `drag_force_n` uses `0.5 · ρ · v² · current_drag_area_m2`.
+Regression test `deployed_drogue_and_main_canopies_sum_their_drag` checks the
+reefed and fully inflated main contributions add to the drogue instead of
+replacing it. The committed flight baselines contain no parachute flight and
+are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

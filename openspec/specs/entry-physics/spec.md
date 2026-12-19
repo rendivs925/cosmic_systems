@@ -71,6 +71,12 @@ The system SHALL model mortar deployment, reefing stages, and inflation dynamics
 - **WHEN** the vehicle reaches main deployment altitude
 - **THEN** the main parachute deploys, reefs, and inflates to terminal descent velocity
 
+#### Scenario: Deployed canopies combine drag
+
+- **WHEN** the main parachute deploys while the fully inflated drogue remains attached
+- **THEN** total drag uses the sum of each deployed canopy's `Cd · A` rather than
+  replacing the drogue contribution with the main
+
 #### Scenario: Parachute drag in accumulator
 
 - **WHEN** parachutes are inflated
