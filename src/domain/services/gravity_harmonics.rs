@@ -277,8 +277,11 @@ pub fn spherical_harmonic_acceleration(
     position_body_fixed_m: DVec3,
     model: &SphericalHarmonicGravityModel,
 ) -> DVec3 {
+    if !mu_m3_s2.is_finite() || mu_m3_s2 <= 0.0 || !position_body_fixed_m.is_finite() {
+        return DVec3::ZERO;
+    }
     let r_sq = position_body_fixed_m.length_squared();
-    if !mu_m3_s2.is_finite() || mu_m3_s2 <= 0.0 || r_sq < 1.0 {
+    if !r_sq.is_finite() || r_sq < 1.0 {
         return DVec3::ZERO;
     }
     let minimum_valid_radius_m = model.reference_radius_m * MIN_VALID_RADIUS_RATIO;
@@ -460,6 +463,21 @@ mod tests {
         let b = spherical_harmonic_acceleration(MU, rotated, &model);
         assert!((a.length() - b.length()).abs() < a.length() * 1.0e-12);
         assert!((a.z - b.z).abs() < a.z.abs().max(1.0e-12) * 1.0e-12);
+    }
+
+    #[test]
+    fn non_finite_harmonic_inputs_fail_closed() {
+        let model = j2_degree_two(1.082_626_173_852_222_7e-3);
+        for bad in [
+            DVec3::new(f64::NAN, 0.0, 0.0),
+            DVec3::new(f64::INFINITY, 0.0, 0.0),
+            DVec3::new(0.0, 0.0, f64::NEG_INFINITY),
+        ] {
+            assert_eq!(
+                spherical_harmonic_acceleration(MU, bad, &model),
+                DVec3::ZERO
+            );
+        }
     }
 
     #[test]

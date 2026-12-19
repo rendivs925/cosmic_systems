@@ -2294,6 +2294,25 @@ coordinates so the datum can be re-evaluated. Regression test
 The local checkout resolves Earth to ETOPO1 with zero datum, so the committed
 flight baselines and existing deck tests are unchanged.
 
+## SC-37 — Non-finite gravity inputs propagated NaN
+
+The gravity authority failed closed for an invalid `mu` or a singular/finite
+radius, but did not validate non-finite vectors. `gravitational_acceleration_from_mu`
+with a `NaN` position computed `r_sq = NaN`, skipped the `< 1.0` singularity
+branch, and returned a `NaN` vector. `earth_j2_acceleration` similarly
+accepted a non-finite position or pole axis, and the spherical-harmonic helper
+relied only on its final output check while still entering the expansion.
+`differential_gravitational_acceleration_from_mu` could also return a partial
+nonzero difference when one endpoint was non-finite because one term collapsed
+to zero and the other did not.
+
+The helpers now validate `is_finite` for positions, the J2 pole axis, and the
+differential endpoints (as well as bounded `r_sq`/`spin_axis_sq`) before
+evaluating; the J2 result is additionally guarded to finite output. Regression
+tests cover `NaN` and infinities for point-mass, J2, differential, and
+degree-two spherical-harmonic accelerations and verify valid inputs still
+produce finite nonzero acceleration. Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

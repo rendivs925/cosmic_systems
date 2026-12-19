@@ -201,8 +201,11 @@ pub fn gravitational_acceleration_from_mu(
     body_position_m: DVec3,
 ) -> DVec3 {
     let r = position_m - body_position_m;
+    if !mu_m3_s2.is_finite() || mu_m3_s2 <= 0.0 || !r.is_finite() {
+        return DVec3::ZERO;
+    }
     let r_sq = r.length_squared();
-    if !mu_m3_s2.is_finite() || mu_m3_s2 <= 0.0 || r_sq < 1.0 {
+    if !r_sq.is_finite() || r_sq < 1.0 {
         return DVec3::ZERO;
     }
     -mu_m3_s2 / r_sq * r.normalize()
@@ -220,15 +223,17 @@ pub fn earth_j2_acceleration(
     spin_axis_inertial: DVec3,
     model: &EarthJ2GravityModel,
 ) -> DVec3 {
-    let r_sq = position_m.length_squared();
-    let spin_axis_sq = spin_axis_inertial.length_squared();
     if !mu_m3_s2.is_finite()
         || mu_m3_s2 <= 0.0
-        || r_sq < 1.0
-        || !spin_axis_sq.is_finite()
-        || spin_axis_sq < f64::EPSILON
+        || !position_m.is_finite()
+        || !spin_axis_inertial.is_finite()
         || !model.is_valid()
     {
+        return DVec3::ZERO;
+    }
+    let r_sq = position_m.length_squared();
+    let spin_axis_sq = spin_axis_inertial.length_squared();
+    if !r_sq.is_finite() || r_sq < 1.0 || !spin_axis_sq.is_finite() || spin_axis_sq < f64::EPSILON {
         return DVec3::ZERO;
     }
 
@@ -241,7 +246,13 @@ pub fn earth_j2_acceleration(
         return DVec3::ZERO;
     }
 
-    factor * (position_m * (5.0 * z_ratio_squared - 1.0) - 2.0 * z_m * spin_axis)
+    let acceleration =
+        factor * (position_m * (5.0 * z_ratio_squared - 1.0) - 2.0 * z_m * spin_axis);
+    if acceleration.is_finite() {
+        acceleration
+    } else {
+        DVec3::ZERO
+    }
 }
 
 /// Gravitational acceleration relative to an accelerating inertial-frame
@@ -272,6 +283,14 @@ pub fn differential_gravitational_acceleration_from_mu(
     reference_origin_position_m: DVec3,
     perturbing_body_position_m: DVec3,
 ) -> DVec3 {
+    if !perturbing_mu_m3_s2.is_finite()
+        || perturbing_mu_m3_s2 <= 0.0
+        || !vehicle_position_m.is_finite()
+        || !reference_origin_position_m.is_finite()
+        || !perturbing_body_position_m.is_finite()
+    {
+        return DVec3::ZERO;
+    }
     gravitational_acceleration_from_mu(
         perturbing_mu_m3_s2,
         vehicle_position_m,
@@ -420,6 +439,42 @@ mod tests {
     fn singularity_returns_zero() {
         let a = gravitational_acceleration(EARTH_MASS_KG, DVec3::ZERO, DVec3::ZERO);
         assert_eq!(a, DVec3::ZERO);
+    }
+
+    #[test]
+    fn non_finite_gravity_inputs_fail_closed() {
+        let mu = 3.986_004_355_070_227e14;
+        let bad_vectors = [
+            DVec3::new(f64::NAN, 0.0, 0.0),
+            DVec3::new(f64::INFINITY, 0.0, 0.0),
+            DVec3::new(0.0, f64::NEG_INFINITY, 0.0),
+        ];
+        for bad in bad_vectors {
+            assert_eq!(
+                gravitational_acceleration_from_mu(mu, bad, DVec3::ZERO),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                gravitational_acceleration_from_mu(mu, DVec3::X * 7.0e6, bad),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                differential_gravitational_acceleration_from_mu(mu, bad, DVec3::ZERO, DVec3::X),
+                DVec3::ZERO
+            );
+            let model = earth_j2_model();
+            assert_eq!(
+                earth_j2_acceleration(mu, bad, DVec3::Z, &model),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                earth_j2_acceleration(mu, DVec3::X * 7.0e6, bad, &model),
+                DVec3::ZERO
+            );
+        }
+        // Valid inputs still produce finite nonzero accelerations.
+        let valid = earth_j2_acceleration(mu, DVec3::X * 7.0e6, DVec3::Z, &earth_j2_model());
+        assert!(valid.is_finite() && valid.length() > 0.0);
     }
 
     fn earth_j2_model() -> EarthJ2GravityModel {

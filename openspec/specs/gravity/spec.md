@@ -104,3 +104,9 @@ Gravity calculations SHALL be pure functions testable without launching the appl
 
 - **WHEN** an orbital velocity consistent with the computed gravity is applied
 - **THEN** the resulting orbit period matches the Keplerian prediction within a documented tolerance
+
+#### Scenario: Non-finite gravity inputs fail closed
+
+- **WHEN** a point-mass, Earth J2, spherical-harmonic, or differential acceleration
+  helper receives a non-finite position, pole axis, or gravitational parameter
+- **THEN** the helper returns zero acceleration instead of propagating `NaN` or infinity
