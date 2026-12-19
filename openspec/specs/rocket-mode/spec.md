@@ -28,6 +28,19 @@ The system SHALL provide a `rocket` application mode selected by `cargo run -- r
 - **WHEN** a user passes a mode argument that is not `rocket` or `craft`
 - **THEN** the application reports an invalid launch option without starting a mode
 
+### Requirement: Craft-mode physics shares the vacuum-physics authority
+
+Craft lift and ZPE power SHALL delegate to the single `vacuum_physics`
+formulas used by the education panel rather than maintaining a second,
+differently clamped implementation.
+
+#### Scenario: Out-of-range duty cycle or pulse
+
+- **WHEN** craft physics evaluates lift or ZPE power at duty cycle or pulse
+  values outside `[0, 1]`
+- **THEN** it produces the same clamped result as `vacuum_physics::lift_force`
+  and `vacuum_physics::zpe_power`
+
 ### Requirement: Rocket mode reuses shared solar-system infrastructure
 
 The rocket mode SHALL compose the shared solar-system world (celestial bodies, gravity source data, rendering, camera plumbing, assets) rather than constructing a separate scene.

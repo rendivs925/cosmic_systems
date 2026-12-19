@@ -1,7 +1,5 @@
 use crate::domain::entities::craft::Craft;
-use crate::domain::services::vacuum_physics::{
-    parametric_gain_active, PARAMETRIC_GAIN_SLOPE, PARAMETRIC_RESONANCE_THRESHOLD,
-};
+use crate::domain::services::vacuum_physics::{lift_force, parametric_gain_active, zpe_power};
 
 #[derive(Debug, Clone)]
 pub struct CraftPhysicsState {
@@ -30,19 +28,17 @@ impl Default for CraftPhysicsState {
 
 const GRAVITY: f32 = 0.29;
 
+/// Lift at the current duty cycle. Delegates to the single vacuum-physics
+/// authority so craft flight and the education panel cannot diverge.
 pub fn calculate_lift(dc: f32) -> f32 {
-    (47.0 * dc.powf(1.35)).min(65.0)
+    lift_force(dc)
 }
 
+/// ZPE power at the current pulse/duty cycle. Delegates to the single
+/// vacuum-physics authority so craft flight and the education panel cannot
+/// diverge.
 pub fn calculate_zpe(pulse: f32, dc: f32) -> f32 {
-    let base = 210.0 * pulse.powf(1.8);
-    let parametric_boost = if pulse > PARAMETRIC_RESONANCE_THRESHOLD {
-        1.0 + (pulse - PARAMETRIC_RESONANCE_THRESHOLD) * PARAMETRIC_GAIN_SLOPE
-    } else {
-        1.0
-    };
-    let synergy = 1.0 + 0.4 * dc;
-    (base * parametric_boost * synergy).min(1250.0)
+    zpe_power(pulse, dc)
 }
 
 pub fn compute_physics(craft: &Craft, state: &mut CraftPhysicsState, dc: f32, pulse: f32, dt: f32) {
@@ -56,4 +52,27 @@ pub fn compute_physics(craft: &Craft, state: &mut CraftPhysicsState, dc: f32, pu
     state.vertical_velocity += state.net_accel * dt;
     state.vertical_position += state.vertical_velocity * dt;
     state.net_energy_mj += state.zpe_kilowatts * dt / 1000.0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::services::vacuum_physics;
+
+    #[test]
+    fn craft_helpers_match_the_single_vacuum_physics_authority() {
+        for dc in [-0.5, 0.0, 0.38, 1.0, 2.0, f32::NAN] {
+            let lift = calculate_lift(dc);
+            assert_eq!(lift, vacuum_physics::lift_force(dc));
+            assert!(!lift.is_nan(), "lift must not become NaN for dc={dc}");
+        }
+        for pulse in [-0.5, 0.0, 0.42, 0.5, 1.0, 2.0, f32::NAN] {
+            for dc in [-0.5, 0.0, 0.38, 1.0, 2.0, f32::NAN] {
+                assert_eq!(
+                    calculate_zpe(pulse, dc),
+                    vacuum_physics::zpe_power(pulse, dc)
+                );
+            }
+        }
+    }
 }

@@ -2407,6 +2407,18 @@ height, preserving the finite exclusive boundary. The existing
 `tip_over_boundary_is_exclusive` was extended with `NaN` and both infinities
 for tilt and CoM height. Committed flight baselines are unchanged.
 
+## SC-44 — Craft physics duplicated the vacuum-physics law without its clamps
+
+`craft_physics::calculate_lift` and `craft_physics::calculate_zpe` re-derived
+the lift and ZPE-power formulas already owned by `vacuum_physics`, omitting
+the `[0, 1]` duty-cycle/pulse clamps. Craft flight and the education panel
+could therefore disagree, and negative/out-of-range inputs could produce a
+different or non-finite value. The craft helpers now delegate directly to
+`vacuum_physics::lift_force` and `vacuum_physics::zpe_power`. Regression test
+`craft_helpers_match_the_single_vacuum_physics_authority` compares the two
+paths across in-range, out-of-range, and `NaN` inputs. Craft flight is not in
+the headless baselines; committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
