@@ -164,8 +164,19 @@ impl RocketDynamicsState {
         normal_world: DVec3,
         contact_velocity_mps: DVec3,
     ) -> f64 {
+        if !self.mass_kg.is_finite()
+            || self.mass_kg <= 0.0
+            || !self.orientation.is_finite()
+            || !self.inertia_body.is_finite()
+            || !self.center_of_mass_m.is_finite()
+            || !offset_world_from_com_m.is_finite()
+            || !normal_world.is_finite()
+            || !contact_velocity_mps.is_finite()
+        {
+            return 0.0;
+        }
         let closing_speed_mps = contact_velocity_mps.dot(normal_world);
-        if closing_speed_mps >= 0.0 || self.mass_kg <= 0.0 {
+        if !closing_speed_mps.is_finite() || closing_speed_mps >= 0.0 {
             return 0.0;
         }
         let mut inverse_effective_mass = 1.0 / self.mass_kg;
@@ -183,7 +194,12 @@ impl RocketDynamicsState {
         if !inverse_effective_mass.is_finite() || inverse_effective_mass <= 0.0 {
             return 0.0;
         }
-        -closing_speed_mps / inverse_effective_mass
+        let impulse_n_s = -closing_speed_mps / inverse_effective_mass;
+        if impulse_n_s.is_finite() {
+            impulse_n_s
+        } else {
+            0.0
+        }
     }
 
     /// Apply an inertial-frame impulse at `offset_world_from_com_m` from the
@@ -203,6 +219,17 @@ impl RocketDynamicsState {
         impulse_world_n_s: DVec3,
         offset_world_from_com_m: DVec3,
     ) {
+        if !self.velocity_mps.is_finite()
+            || !self.orientation.is_finite()
+            || !self.angular_velocity_radps.is_finite()
+            || !self.mass_kg.is_finite()
+            || !self.inertia_body.is_finite()
+            || !self.center_of_mass_m.is_finite()
+            || !impulse_world_n_s.is_finite()
+            || !offset_world_from_com_m.is_finite()
+        {
+            return;
+        }
         if self.mass_kg > 0.0 {
             self.velocity_mps += impulse_world_n_s / self.mass_kg;
         }
@@ -857,6 +884,71 @@ mod tests {
             DVec3::new(0.0, 2.0, 0.0),
         );
         assert_eq!(impulse, 0.0);
+    }
+
+    #[test]
+    fn non_finite_contact_inputs_fail_closed() {
+        let mut state = test_state();
+        state.velocity_mps = DVec3::new(0.0, -10.0, 0.0);
+        let offset = DVec3::new(0.0, -35.0, 0.0);
+        let normal = DVec3::Y;
+        for bad in [
+            DVec3::new(f64::NAN, 0.0, 0.0),
+            DVec3::new(0.0, f64::INFINITY, 0.0),
+            DVec3::new(0.0, 0.0, f64::NEG_INFINITY),
+        ] {
+            assert_eq!(
+                state.contact_normal_impulse(bad, normal, state.velocity_mps),
+                0.0
+            );
+            assert_eq!(
+                state.contact_normal_impulse(offset, bad, state.velocity_mps),
+                0.0
+            );
+            assert_eq!(state.contact_normal_impulse(offset, normal, bad), 0.0);
+
+            let mut unchanged = state;
+            unchanged.apply_contact_impulse(bad, offset);
+            assert_eq!(unchanged.velocity_mps, state.velocity_mps);
+            assert_eq!(
+                unchanged.angular_velocity_radps,
+                state.angular_velocity_radps
+            );
+            unchanged.apply_contact_impulse(normal * state.mass_kg * 10.0, bad);
+            assert_eq!(unchanged.velocity_mps, state.velocity_mps);
+            assert_eq!(
+                unchanged.angular_velocity_radps,
+                state.angular_velocity_radps
+            );
+        }
+
+        let mut bad_orientation = state;
+        bad_orientation.orientation = DQuat::from_rotation_x(f64::NAN);
+        assert_eq!(
+            bad_orientation.contact_normal_impulse(offset, normal, state.velocity_mps),
+            0.0
+        );
+        let mut unchanged = bad_orientation;
+        unchanged.apply_contact_impulse(normal * 1_000.0, offset);
+        assert_eq!(unchanged.velocity_mps, bad_orientation.velocity_mps);
+        assert_eq!(
+            unchanged.angular_velocity_radps,
+            bad_orientation.angular_velocity_radps
+        );
+
+        let mut bad_inertia = state;
+        bad_inertia.inertia_body = DMat3::from_diagonal(DVec3::new(f64::NAN, 1.0, 1.0));
+        assert_eq!(
+            bad_inertia.contact_normal_impulse(offset, normal, state.velocity_mps),
+            0.0
+        );
+        let mut unchanged = bad_inertia;
+        unchanged.apply_contact_impulse(normal * 1_000.0, offset);
+        assert_eq!(unchanged.velocity_mps, bad_inertia.velocity_mps);
+        assert_eq!(
+            unchanged.angular_velocity_radps,
+            bad_inertia.angular_velocity_radps
+        );
     }
 
     /// Production-cadence pin: one day of the authoritative semi-implicit Euler

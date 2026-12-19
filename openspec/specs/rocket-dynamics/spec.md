@@ -111,6 +111,13 @@ model, step or error-control configuration, and documented validity envelope.
 - **THEN** the high-rate fixed pipeline remains authoritative and long-arc
   propagation does not directly mutate its state
 
+#### Scenario: Contact impulse helpers reject non-finite inputs
+
+- **WHEN** the normal-impulse calculation or impulse application receives a
+  non-finite state, offset, normal, or contact velocity
+- **THEN** the calculation returns zero impulse and the impulse application
+  leaves the state unchanged instead of propagating `NaN`
+
 ### Requirement: Numerical accuracy is validated by scenario
 
 The system SHALL publish scenario-specific numerical error budgets for at least

@@ -2313,6 +2313,26 @@ tests cover `NaN` and infinities for point-mass, J2, differential, and
 degree-two spherical-harmonic accelerations and verify valid inputs still
 produce finite nonzero acceleration. Committed flight baselines are unchanged.
 
+## SC-38 — Contact impulse helpers propagated non-finite state
+
+`RocketDynamicsState::contact_normal_impulse` computed `J = −v_n / K` after a
+finite check only on `inverse_effective_mass`. A `NaN` contact velocity or
+normal produced `closing_speed = NaN`, skipped the `>= 0` branch, kept a
+finite `K = 1/m`, and returned `NaN`; a non-finite orientation could also
+silently drop the rotational term. `apply_contact_impulse` added
+`impulse / mass` to `velocity_mps` before any finiteness check, so a
+non-finite impulse or invalid state could poison the authoritative velocity
+even though the angular delta was guarded.
+
+Both helpers now validate the state (`mass`, orientation, inertia, centre of
+mass, and velocities as applicable) and all incoming vectors up front.
+`contact_normal_impulse` returns zero for non-finite/unusable inputs and only
+returns a finite impulse; `apply_contact_impulse` is a no-op for non-finite
+inputs or state. Regression test `non_finite_contact_inputs_fail_closed`
+covers `NaN`/infinite offsets, normals, velocities, orientation, and inertia
+for both helpers, while existing finite contact tests verify normal behaviour
+is unchanged. Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
