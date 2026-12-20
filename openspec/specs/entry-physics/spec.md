@@ -43,6 +43,13 @@ The system SHALL model ablative TPS recession and mass loss from integrated heat
 - **WHEN** the nose radius increases due to ablation
 - **THEN** subsequent heat flux calculations use the updated radius
 
+#### Scenario: Non-finite heating inputs do not ablate TPS
+
+- **WHEN** density, velocity, heat flux, or TPS parameters are non-finite
+- **THEN** the heating and recession helpers return zero, the heating adapter
+  clears all flux channels including stagnation heat flux, and ablation
+  consumes no TPS and changes neither nose radius nor vehicle mass
+
 ### Requirement: Plasma communications blackout
 
 The system SHALL detect plasma blackout conditions (electron density > critical frequency) and signal comms loss to dependent systems.
@@ -56,6 +63,11 @@ The system SHALL detect plasma blackout conditions (electron density > critical 
 
 - **WHEN** velocity and density drop below blackout threshold
 - **THEN** the system reports comms restored
+
+#### Scenario: Non-finite plasma state never asserts blackout
+
+- **WHEN** electron density or critical density is non-finite
+- **THEN** blackout is reported inactive rather than asserted
 
 ### Requirement: Parachute deployment and drag
 
@@ -81,6 +93,11 @@ The system SHALL model mortar deployment, reefing stages, and inflation dynamics
 
 - **WHEN** parachutes are inflated
 - **THEN** their drag forces are added to the translational force accumulator for 6-DOF integration
+
+#### Scenario: Non-finite parachute air data adds no drag
+
+- **WHEN** density or speed supplied to deployed parachute drag is non-finite
+- **THEN** the canopy drag force is zero
 
 ### Requirement: Supersonic retro-propulsion
 

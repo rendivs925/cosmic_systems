@@ -2464,6 +2464,32 @@ upright 1 000 kg vehicle, runs one fixed tick, and asserts the tangential
 origin speed stays below 0.05 m/s (the old path injected 2.5 m/s). Committed
 flight baselines are unchanged.
 
+## SC-47 — Non-finite heating inputs consumed the TPS and eroded mass
+
+The entry-physics helpers guarded only non-positive values, so `NaN` bypassed
+`convective_heat_flux_w_m2`, `radiative_heat_flux_w_m2`,
+`tps_recession_rate_mps`, `capped_tps_recession_m`, `tps_mass_loss_kg`,
+`electron_density_m3`, and deployed parachute `drag_force_n`. In
+`capped_tps_recession_m`, `recession_rate_mps = NaN` reached
+`(NaN * dt).min(thickness_remaining_m)`, and `f64::min` returns the non-NaN
+operand: one tick with a NaN heat flux consumed the entire remaining TPS
+thickness. `compute_heating` also left `stagnation_point_heat_flux_w_m2` stale
+when skipping, and `compute_ablation` marked the layer exhausted whenever the
+bounded recession was zero, even when the remaining thickness was still
+positive.
+
+The flux, recession, mass-loss, electron-density, blackout, and canopy-drag
+helpers now reject non-finite inputs (and non-finite results) and return zero
+or inactive as appropriate, including overflow of `v^3`/`v^8` to infinity. The
+heating adapter clears all flux channels for non-finite density/airspeed, and
+the ablation adapter ignores non-finite heat flux and only marks a positive
+remaining thickness exhausted when it is actually depleted. Regression tests
+`non_finite_heating_and_plasma_inputs_fail_closed`,
+`non_finite_heating_clears_flux_and_preserves_tps`, and
+`non_finite_thermal_flux_does_not_ablate_tps` cover `NaN`/infinities,
+overflow, stale flux clearing, and unchanged TPS thickness/nose radius/mass.
+Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

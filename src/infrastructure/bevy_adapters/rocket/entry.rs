@@ -27,11 +27,14 @@ pub fn compute_heating(
         let rho = conditions.density_kg_m3;
         let v = conditions.airspeed_mps;
 
-        // Skip if no meaningful atmosphere
-        if rho <= 0.0 || v < 100.0 {
+        // Skip if no meaningful, finite atmosphere. A non-finite condition
+        // must clear every flux channel instead of reaching the TPS recession
+        // path with NaN.
+        if !rho.is_finite() || !v.is_finite() || rho <= 0.0 || v < 100.0 {
             thermal.convective_heat_flux_w_m2 = 0.0;
             thermal.radiative_heat_flux_w_m2 = 0.0;
             thermal.total_heat_flux_w_m2 = 0.0;
+            thermal.stagnation_point_heat_flux_w_m2 = 0.0;
             continue;
         }
 
@@ -82,7 +85,7 @@ pub fn compute_ablation(
     let dt = sim_time.fixed_timestep();
     for (mut rocket, geometry, propulsion, thermal, mut ablation) in rocket_query.iter_mut() {
         let q_total = thermal.total_heat_flux_w_m2;
-        if q_total <= 0.0 {
+        if !q_total.is_finite() || q_total <= 0.0 {
             continue;
         }
 
@@ -101,7 +104,11 @@ pub fn compute_ablation(
         let recession_m =
             capped_tps_recession_m(recession_rate, dt, ablation.tps_thickness_remaining_m);
         if recession_m <= 0.0 {
-            ablation.tps_exhausted = true;
+            // Only a depleted layer is exhausted; a non-positive rate from an
+            // invalid configuration or non-finite input must not destroy TPS.
+            if ablation.tps_thickness_remaining_m <= 0.0 {
+                ablation.tps_exhausted = true;
+            }
             continue;
         }
 
@@ -326,7 +333,7 @@ mod tests {
     use crate::domain::services::rocket_dynamics::RocketDynamicsState;
     use crate::domain::services::simulation_time::SimulationTime;
     use crate::infrastructure::bevy_adapters::rocket::components::BoosterAttachmentState;
-    use bevy::prelude::{App, Update};
+    use bevy::prelude::{App, IntoScheduleConfigs, Update};
 
     /// A supersonic, full-throttle vehicle sample whose air-relative velocity
     /// points along `velocity_mps` in the inertial frame. Identity attitude
@@ -519,5 +526,108 @@ mod tests {
             ungeared_force.length() > 0.0,
             "the deployed drogue must add drag"
         );
+    }
+
+    fn spawn_ablating_vehicle(
+        app: &mut App,
+        conditions: FlightConditions,
+        thermal: ThermalState,
+    ) -> Entity {
+        let vehicle = crate::domain::entities::rocket::Rocket::falcon9_test_fixture();
+        let propulsion = RocketPropulsion::for_fresh_flight(vehicle, 0.0, 0.0);
+        let geometry = RocketGeometry {
+            radius_m: 1.85,
+            height_m: 70.0,
+            lower_extent_y_m: -35.0,
+        };
+        app.world_mut()
+            .spawn((
+                RocketPhysicsState {
+                    dynamics: RocketDynamicsState::new(
+                        DVec3::new(0.0, 6.371e6 + 60_000.0, 0.0),
+                        DVec3::new(0.0, -7_000.0, 0.0),
+                        DQuat::IDENTITY,
+                        549_000.0,
+                        DMat3::IDENTITY,
+                        DVec3::ZERO,
+                    ),
+                },
+                geometry,
+                propulsion,
+                RocketFlightConditions::from_sample(conditions),
+                thermal,
+                AblationState {
+                    nose_radius_m: 0.5,
+                    tps_thickness_remaining_m: 0.05,
+                    ..AblationState::default()
+                },
+            ))
+            .id()
+    }
+
+    fn nan_heating_conditions() -> FlightConditions {
+        FlightConditions {
+            altitude_m: 60_000.0,
+            temperature_k: 247.0,
+            ambient_pressure_pa: 20.0,
+            density_kg_m3: f64::NAN,
+            speed_of_sound_mps: 300.0,
+            atmosphere_relative_velocity_mps: DVec3::new(0.0, -7_000.0, 0.0),
+            airspeed_mps: f64::NAN,
+            mach_number: f64::NAN,
+            dynamic_pressure_pa: f64::NAN,
+        }
+    }
+
+    #[test]
+    fn non_finite_heating_clears_flux_and_preserves_tps() {
+        let mut app = App::new();
+        app.insert_resource(EntryPhysicsConfig::default());
+        app.insert_resource(SimulationTime::new(1.0 / 64.0));
+        app.add_systems(Update, (compute_heating, compute_ablation).chain());
+        let stale_thermal = ThermalState {
+            convective_heat_flux_w_m2: 12_345.0,
+            radiative_heat_flux_w_m2: 6_789.0,
+            total_heat_flux_w_m2: 19_134.0,
+            wall_temperature_k: 900.0,
+            stagnation_point_heat_flux_w_m2: 12_345.0,
+        };
+        let entity = spawn_ablating_vehicle(&mut app, nan_heating_conditions(), stale_thermal);
+        app.update();
+
+        let world = app.world();
+        let thermal = world.get::<ThermalState>(entity).expect("thermal state");
+        assert_eq!(thermal.convective_heat_flux_w_m2, 0.0);
+        assert_eq!(thermal.radiative_heat_flux_w_m2, 0.0);
+        assert_eq!(thermal.total_heat_flux_w_m2, 0.0);
+        assert_eq!(thermal.stagnation_point_heat_flux_w_m2, 0.0);
+        let ablation = world.get::<AblationState>(entity).expect("ablation state");
+        assert_eq!(ablation.tps_thickness_remaining_m, 0.05);
+        assert_eq!(ablation.nose_radius_m, 0.5);
+        assert_eq!(ablation.mass_loss_kg, 0.0);
+        assert_eq!(ablation.cumulative_heat_load_j_m2, 0.0);
+        assert!(!ablation.tps_exhausted);
+    }
+
+    #[test]
+    fn non_finite_thermal_flux_does_not_ablate_tps() {
+        let mut app = App::new();
+        app.insert_resource(EntryPhysicsConfig::default());
+        app.insert_resource(SimulationTime::new(1.0 / 64.0));
+        app.add_systems(Update, compute_ablation);
+        let thermal = ThermalState {
+            total_heat_flux_w_m2: f64::NAN,
+            ..ThermalState::default()
+        };
+        let entity = spawn_ablating_vehicle(&mut app, nan_heating_conditions(), thermal);
+        app.update();
+
+        let world = app.world();
+        let ablation = world.get::<AblationState>(entity).expect("ablation state");
+        assert_eq!(ablation.tps_thickness_remaining_m, 0.05);
+        assert_eq!(ablation.nose_radius_m, 0.5);
+        assert_eq!(ablation.mass_loss_kg, 0.0);
+        assert_eq!(ablation.cumulative_heat_load_j_m2, 0.0);
+        assert!(!ablation.tps_exhausted);
     }
 }

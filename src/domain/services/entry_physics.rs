@@ -51,10 +51,23 @@ pub fn convective_heat_flux_w_m2(
     nose_radius_m: f64,
     velocity_mps: f64,
 ) -> f64 {
-    if nose_radius_m <= 0.0 || density_kg_m3 <= 0.0 || velocity_mps <= 0.0 {
+    if !convective_coefficient.is_finite()
+        || !density_kg_m3.is_finite()
+        || !nose_radius_m.is_finite()
+        || !velocity_mps.is_finite()
+        || nose_radius_m <= 0.0
+        || density_kg_m3 <= 0.0
+        || velocity_mps <= 0.0
+    {
         return 0.0;
     }
-    convective_coefficient * (density_kg_m3 / nose_radius_m).sqrt() * velocity_mps.powi(3)
+    let flux =
+        convective_coefficient * (density_kg_m3 / nose_radius_m).sqrt() * velocity_mps.powi(3);
+    if flux.is_finite() {
+        flux
+    } else {
+        0.0
+    }
 }
 
 /// Radiative heat flux (W/m²) via the Tauber-Sutton approximation. Zero below
@@ -66,8 +79,17 @@ pub fn radiative_heat_flux_w_m2(
     density_kg_m3: f64,
     velocity_mps: f64,
 ) -> f64 {
-    if velocity_mps > RADIATIVE_ENTRY_THRESHOLD_MPS && density_kg_m3 > 0.0 {
-        radiative_coefficient * density_kg_m3 * velocity_mps.powi(8) / 1e24
+    if !radiative_coefficient.is_finite()
+        || !density_kg_m3.is_finite()
+        || !velocity_mps.is_finite()
+        || velocity_mps <= RADIATIVE_ENTRY_THRESHOLD_MPS
+        || density_kg_m3 <= 0.0
+    {
+        return 0.0;
+    }
+    let flux = radiative_coefficient * density_kg_m3 * velocity_mps.powi(8) / 1e24;
+    if flux.is_finite() {
+        flux
     } else {
         0.0
     }
@@ -81,10 +103,21 @@ pub fn tps_recession_rate_mps(
     tps_density_kg_m3: f64,
     heat_of_ablation_j_kg: f64,
 ) -> f64 {
-    if tps_density_kg_m3 <= 0.0 || heat_of_ablation_j_kg <= 0.0 {
+    if !total_heat_flux_w_m2.is_finite()
+        || !tps_density_kg_m3.is_finite()
+        || !heat_of_ablation_j_kg.is_finite()
+        || total_heat_flux_w_m2 <= 0.0
+        || tps_density_kg_m3 <= 0.0
+        || heat_of_ablation_j_kg <= 0.0
+    {
         return 0.0;
     }
-    total_heat_flux_w_m2 / (tps_density_kg_m3 * heat_of_ablation_j_kg)
+    let rate = total_heat_flux_w_m2 / (tps_density_kg_m3 * heat_of_ablation_j_kg);
+    if rate.is_finite() {
+        rate
+    } else {
+        0.0
+    }
 }
 
 /// Advances an ablative layer by one fixed step without consuming material
@@ -95,10 +128,21 @@ pub fn capped_tps_recession_m(
     timestep_s: f64,
     thickness_remaining_m: f64,
 ) -> f64 {
-    if recession_rate_mps <= 0.0 || timestep_s <= 0.0 || thickness_remaining_m <= 0.0 {
+    if !recession_rate_mps.is_finite()
+        || !timestep_s.is_finite()
+        || !thickness_remaining_m.is_finite()
+        || recession_rate_mps <= 0.0
+        || timestep_s <= 0.0
+        || thickness_remaining_m <= 0.0
+    {
         return 0.0;
     }
-    (recession_rate_mps * timestep_s).min(thickness_remaining_m)
+    let allowed = recession_rate_mps * timestep_s;
+    if allowed.is_finite() {
+        allowed.min(thickness_remaining_m)
+    } else {
+        thickness_remaining_m
+    }
 }
 
 /// Mass removed from a circular TPS cap during a recession step. The cap area
@@ -109,22 +153,44 @@ pub fn tps_mass_loss_kg(
     nose_radius_before_m: f64,
     recession_m: f64,
 ) -> f64 {
-    if tps_density_kg_m3 <= 0.0 || nose_radius_before_m <= 0.0 || recession_m <= 0.0 {
+    if !tps_density_kg_m3.is_finite()
+        || !nose_radius_before_m.is_finite()
+        || !recession_m.is_finite()
+        || tps_density_kg_m3 <= 0.0
+        || nose_radius_before_m <= 0.0
+        || recession_m <= 0.0
+    {
         return 0.0;
     }
     let mean_radius_m = nose_radius_before_m + recession_m * 0.5;
-    std::f64::consts::PI * mean_radius_m.powi(2) * recession_m * tps_density_kg_m3
+    let mass_kg = std::f64::consts::PI * mean_radius_m.powi(2) * recession_m * tps_density_kg_m3;
+    if mass_kg.is_finite() {
+        mass_kg
+    } else {
+        0.0
+    }
 }
 
 /// Electron density from the empirical fit `n_e = C·ρ·v³` [1/m³].
 pub fn electron_density_m3(density_kg_m3: f64, velocity_mps: f64) -> f64 {
-    PLASMA_DENSITY_COEFFICIENT_M3 * density_kg_m3 * velocity_mps.powi(3)
+    if !density_kg_m3.is_finite() || !velocity_mps.is_finite() {
+        return 0.0;
+    }
+    let density = PLASMA_DENSITY_COEFFICIENT_M3 * density_kg_m3 * velocity_mps.powi(3);
+    if density.is_finite() {
+        density
+    } else {
+        0.0
+    }
 }
 
 /// Comms blackout is active when the electron density exceeds the critical
-/// density for the comms carrier frequency.
+/// density for the comms carrier frequency. Non-finite states never assert a
+/// blackout.
 pub fn comms_blackout_active(electron_density_m3: f64, critical_density_m3: f64) -> bool {
-    electron_density_m3 > critical_density_m3
+    electron_density_m3.is_finite()
+        && critical_density_m3.is_finite()
+        && electron_density_m3 > critical_density_m3
 }
 
 /// Elementary charge, coulombs (CODATA 2018).
@@ -346,10 +412,22 @@ impl ParachuteDeploymentState {
 
     /// Combined parachute drag magnitude [N] at the current flight condition.
     pub fn drag_force_n(&self, density_kg_m3: f64, speed_mps: f64) -> f64 {
-        if !(self.drogue_deployed || self.main_deployed) {
+        if !(self.drogue_deployed || self.main_deployed)
+            || !density_kg_m3.is_finite()
+            || !speed_mps.is_finite()
+            || density_kg_m3 <= 0.0
+            || speed_mps <= 0.0
+            || !self.current_drag_area_m2.is_finite()
+            || self.current_drag_area_m2 <= 0.0
+        {
             return 0.0;
         }
-        0.5 * density_kg_m3 * speed_mps * speed_mps * self.current_drag_area_m2
+        let force = 0.5 * density_kg_m3 * speed_mps * speed_mps * self.current_drag_area_m2;
+        if force.is_finite() {
+            force
+        } else {
+            0.0
+        }
     }
 }
 
@@ -815,5 +893,50 @@ mod tests {
         let mass_loss = tps_mass_loss_kg(1_500.0, 2.5, recession);
         assert!(mass_loss > 0.0);
         assert!(mass_loss.is_finite());
+    }
+
+    #[test]
+    fn non_finite_heating_and_plasma_inputs_fail_closed() {
+        let bad = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+        for value in bad {
+            assert_eq!(convective_heat_flux_w_m2(value, 1.0, 1.0, 7_000.0), 0.0);
+            assert_eq!(convective_heat_flux_w_m2(K_CONV, value, 1.0, 7_000.0), 0.0);
+            assert_eq!(convective_heat_flux_w_m2(K_CONV, 1.0, value, 7_000.0), 0.0);
+            assert_eq!(convective_heat_flux_w_m2(K_CONV, 1.0, 1.0, value), 0.0);
+            assert_eq!(radiative_heat_flux_w_m2(value, 1.0, 12_000.0), 0.0);
+            assert_eq!(radiative_heat_flux_w_m2(10.0, value, 12_000.0), 0.0);
+            assert_eq!(radiative_heat_flux_w_m2(10.0, 1.0, value), 0.0);
+            assert_eq!(tps_recession_rate_mps(value, 1_500.0, 3.0e6), 0.0);
+            assert_eq!(tps_recession_rate_mps(1.0e6, value, 3.0e6), 0.0);
+            assert_eq!(tps_recession_rate_mps(1.0e6, 1_500.0, value), 0.0);
+            assert_eq!(capped_tps_recession_m(value, 1.0, 0.1), 0.0);
+            assert_eq!(capped_tps_recession_m(0.03, value, 0.1), 0.0);
+            assert_eq!(capped_tps_recession_m(0.03, 1.0, value), 0.0);
+            assert_eq!(tps_mass_loss_kg(value, 1.0, 0.01), 0.0);
+            assert_eq!(tps_mass_loss_kg(1_500.0, value, 0.01), 0.0);
+            assert_eq!(tps_mass_loss_kg(1_500.0, 1.0, value), 0.0);
+            assert_eq!(electron_density_m3(value, 7_000.0), 0.0);
+            assert_eq!(electron_density_m3(0.02, value), 0.0);
+            assert!(!comms_blackout_active(value, 6.6e16));
+            assert!(!comms_blackout_active(1.0e17, value));
+        }
+        // An infinite velocity used to overflow v^8 into infinity; the flux
+        // helper must not return a non-finite heating rate either.
+        assert_eq!(radiative_heat_flux_w_m2(10.0, 1.0, f64::MAX), 0.0);
+        assert_eq!(convective_heat_flux_w_m2(K_CONV, 1.0, 1.0, f64::MAX), 0.0);
+
+        // A deployed canopy must not turn a non-finite airspeed or density into
+        // a NaN force.
+        let config = earth_config();
+        let mut state = ParachuteDeploymentState::default();
+        state.advance(&config, 14_000.0, 2.0, -200.0, 0.016);
+        for value in bad {
+            assert_eq!(state.drag_force_n(value, 300.0), 0.0);
+            assert_eq!(state.drag_force_n(0.3, value), 0.0);
+        }
+        // Finite inputs still produce the valid physical values.
+        assert!(convective_heat_flux_w_m2(K_CONV, 1.0, 1.0, 7_000.0).is_finite());
+        assert!(radiative_heat_flux_w_m2(10.0, 1.0, 12_000.0).is_finite());
+        assert!(state.drag_force_n(0.3, 300.0) > 0.0);
     }
 }
