@@ -2419,6 +2419,29 @@ different or non-finite value. The craft helpers now delegate directly to
 paths across in-range, out-of-range, and `NaN` inputs. Craft flight is not in
 the headless baselines; committed flight baselines are unchanged.
 
+## SC-45 — Topple rotation built a non-orthonormal body frame
+
+`advance_topple` built the falling attitude by constructing
+`x_old = (body_y × y_new) × body_y` and `z_new = x_new × y_new`. That
+projection of `y_new` perpendicular to the **old** `body_y` is not perpendicular
+to the new `y_new`: after one fixed step it is almost parallel to `y_new`, and
+`z_new` collapses to magnitude `sin(Δφ)`. The columns passed to
+`DQuat::from_mat3` were therefore not a rotation matrix, so an armed topple
+corrupted the authoritative orientation instead of rotating the vehicle about
+the horizontal pivot edge. The previous wiring test only asserted that the
+mission eventually became `Crashed`.
+
+The system now delegates to the shared
+`roll_preserving_attitude_from_direction(y_new, current)`, which applies the
+shortest-arc rotation from the current longitudinal axis to the new tilt axis
+(horizontal pivot edge), preserves roll, and returns a unit quaternion whose
+basis stays orthonormal. Regression test
+`topple_rotation_stays_orthonormal_and_follows_the_new_axis` starts from a
+rolled 0.35 rad lean with angular rate, advances one fixed tick, and pins the
+unit quaternion norm, body `+Y` at the analytic new tilt, pairwise-orthogonal
+unit axes, and zero added roll about the old longitudinal axis. Committed flight
+baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

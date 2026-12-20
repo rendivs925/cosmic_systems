@@ -4,12 +4,13 @@ use super::super::components::{
     LandingLegs, LandingScorecard, RocketGeometry, RocketMissionState, RocketPhysicsState,
     RocketPlanetBinding, TipOverState,
 };
+use crate::domain::services::guidance::roll_preserving_attitude_from_direction;
 use crate::domain::services::landing_gear::{topple_critical_angle_rad, ToppleFall};
 use crate::domain::services::simulation_time::SimulationTime;
 use crate::infrastructure::bevy_adapters::entity_components::PlanetComponent;
 use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 use bevy::log::info;
-use bevy::math::{DMat3, DQuat, DVec3};
+use bevy::math::DVec3;
 use bevy::prelude::{Query, Res};
 
 /// Advance an armed ground-contact topple and apply its attitude to the
@@ -58,21 +59,14 @@ pub fn advance_topple(
         let completed = fall.advance(gravity_mps2, com_height_m, dt);
 
         let y_new = up_dir * fall.tilt_rad.cos() + fall_dir_h * fall.tilt_rad.sin();
-        let x_old = body_y.cross(y_new).cross(body_y).normalize_or_zero();
-        let x_new = if x_old.length_squared() > 0.5 {
-            x_old
-        } else {
-            fall_dir_h.cross(up_dir).normalize_or_zero()
-        };
-        if x_new.length_squared() < 0.5 {
-            continue;
-        }
-        let z_new = x_new.cross(y_new);
-        rocket.dynamics.orientation = DQuat::from_mat3(&DMat3::from_cols(
-            x_new.normalize(),
-            y_new,
-            z_new.normalize(),
-        ));
+        // Rotate the existing frame by the shortest arc from the current
+        // longitudinal axis to the new one. Both vectors lie in the vertical
+        // fall plane, so the rotation axis is the horizontal pivot edge; the
+        // existing roll is preserved and the basis stays orthonormal. The old
+        // `(body_y × y_new) × body_y` construction produced an axis nearly
+        // parallel to the old body X, not a frame perpendicular to `y_new`.
+        rocket.dynamics.orientation =
+            roll_preserving_attitude_from_direction(y_new, rocket.dynamics.orientation);
 
         if completed && *mission_state != RocketMissionState::Crashed {
             *mission_state = RocketMissionState::Crashed;
@@ -183,4 +177,118 @@ pub(crate) fn monitor_grounded_topple(
         tilt_deg,
         critical_rad.to_degrees()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::services::ephemeris::NaifBodyId;
+    use crate::domain::services::gravity::gravitational_parameter;
+    use crate::domain::services::planet_factory::PlanetFactory;
+    use crate::domain::services::simulation_time::DEFAULT_FIXED_TIMESTEP_S;
+    use crate::domain::value_objects::celestial_body_id::CelestialBodyId;
+    use crate::infrastructure::bevy_adapters::rocket::components::RocketPhysicsState;
+    use bevy::math::{DMat3, DQuat};
+    use bevy::prelude::{App, MinimalPlugins, Update};
+
+    #[test]
+    fn topple_rotation_stays_orthonormal_and_follows_the_new_axis() {
+        let radius_m = 6_371_000.0;
+        let position_m = DVec3::Y * radius_m;
+        let up_dir = DVec3::Y;
+        let tilt_rad = 0.35_f64;
+        let roll_rad = 0.4_f64;
+        let old_orientation = DQuat::from_rotation_z(-tilt_rad) * DQuat::from_rotation_y(roll_rad);
+        let old_body_y = old_orientation * DVec3::Y;
+        let fall_dir_h = (old_body_y - up_dir * old_body_y.dot(up_dir)).normalize_or_zero();
+        let mut fall = ToppleFall::from_tilt(tilt_rad);
+        fall.angular_velocity_radps = 0.2;
+
+        let earth_mass_kg = PlanetFactory::create_by_name("Earth")
+            .expect("Earth exists")
+            .mass_kg;
+        let mu_m3_s2 = gravitational_parameter(earth_mass_kg);
+        let gravity_mps2 = mu_m3_s2 / radius_m.powi(2);
+        let mut expected_fall = fall;
+        expected_fall.advance(gravity_mps2, 5.0, DEFAULT_FIXED_TIMESTEP_S);
+        let expected_y_new =
+            up_dir * expected_fall.tilt_rad.cos() + fall_dir_h * expected_fall.tilt_rad.sin();
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(SimulationTime::new(DEFAULT_FIXED_TIMESTEP_S));
+        app.insert_resource(
+            crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot::from_states_orientations_and_gravitational_parameters(
+                Vec::new(),
+                Vec::new(),
+                vec![(NaifBodyId::EARTH, mu_m3_s2)],
+            ),
+        );
+        app.add_systems(Update, advance_topple);
+
+        let earth = PlanetFactory::create_by_id(&CelestialBodyId::earth()).expect("Earth exists");
+        app.world_mut().spawn(PlanetComponent {
+            domain_planet: earth,
+            material: bevy::asset::Handle::default(),
+            has_texture: false,
+            base_reflectance: 1.0,
+            base_roughness: 1.0,
+        });
+        let rocket_entity = app
+            .world_mut()
+            .spawn((
+                RocketPlanetBinding {
+                    planet_name: CelestialBodyId::earth(),
+                },
+                RocketPhysicsState {
+                    dynamics: crate::domain::services::rocket_dynamics::RocketDynamicsState::new(
+                        position_m,
+                        DVec3::ZERO,
+                        old_orientation,
+                        1_000.0,
+                        DMat3::IDENTITY,
+                        DVec3::ZERO,
+                    ),
+                },
+                TipOverState {
+                    exceeded_for_s: 0.0,
+                    fall: Some(fall),
+                    com_height_m: 5.0,
+                },
+                RocketMissionState::Landing,
+            ))
+            .id();
+
+        app.update();
+
+        let orientation = app
+            .world()
+            .get::<RocketPhysicsState>(rocket_entity)
+            .expect("rocket keeps its dynamics")
+            .dynamics
+            .orientation;
+        let new_body_y = orientation * DVec3::Y;
+        assert!(
+            (orientation.length_squared() - 1.0).abs() < 1e-9,
+            "topple orientation must be a unit quaternion: {orientation:?}"
+        );
+        assert!(
+            (new_body_y - expected_y_new).length() < 1e-9,
+            "topple must point body +Y at the new tilt: {new_body_y:?} vs {expected_y_new:?}"
+        );
+        // The basis must remain orthonormal and roll must be preserved (the
+        // relative rotation has no component about the old longitudinal axis).
+        let new_body_x = orientation * DVec3::X;
+        let new_body_z = orientation * DVec3::Z;
+        assert!(new_body_x.dot(new_body_y).abs() < 1e-9);
+        assert!(new_body_z.dot(new_body_y).abs() < 1e-9);
+        assert!(new_body_x.dot(new_body_z).abs() < 1e-9);
+        assert!((new_body_x.length() - 1.0).abs() < 1e-9);
+        let relative = orientation * old_orientation.conjugate();
+        let relative_axis = DVec3::new(relative.x, relative.y, relative.z);
+        assert!(
+            relative_axis.dot(old_body_y).abs() < 1e-9,
+            "topple rotation must not add roll about the longitudinal axis"
+        );
+    }
 }

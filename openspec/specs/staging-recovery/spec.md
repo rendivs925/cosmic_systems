@@ -64,6 +64,12 @@ The system SHALL deploy landing legs at a configured altitude/velocity gate and 
   bare-hull vehicle uses its circular radius and fewer than three legs cannot
   form a stable stance; a non-finite tilt or CoM height is treated as tipped over
 
+#### Scenario: Topple rotation preserves an orthonormal attitude
+
+- **WHEN** an armed ground-contact topple advances the vehicle's tilt
+- **THEN** the body axes rotate about the horizontal pivot edge by the shortest
+  arc to the new tilt, remain a unit orthonormal frame, and preserve roll
+
 ### Requirement: Drone ship station-keeping
 
 The system SHALL simulate a drone ship that holds position within a tolerance using its own thrusters, and the landing guidance targets the ship's predicted position.
