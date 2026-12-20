@@ -2548,6 +2548,30 @@ retained the parent's full-stage inertia and offset). The existing
 `final_stage_fairing_jettisons_mass_exactly_once` test still passes. Committed
 flight baselines are unchanged.
 
+## SC-51 — Non-finite atmosphere samples produced NaN aerodynamic forces
+
+The aerodynamic force adapters skipped only `airspeed < 1.0` or `density <= 0`.
+A `NaN` density, airspeed, dynamic pressure, or air-relative velocity made those
+comparisons false, so the sample passed into the aerodynamic helpers, which
+propagated `NaN` through flow angles, coefficients, force builders, and
+`ForceAccumulator`. The stale cached `force_body` was also left in place for an
+invalid sample, and spent-stage debris could feed the same non-finite sample into
+its drag path.
+
+The domain aerodynamic helpers now reject non-finite inputs and fail closed to
+zero or `None` across dynamic pressure, Mach, flow angles, folded flow angle,
+base-first weight, flow-blended drag coefficient, coefficient pair, force
+builders, center of pressure, torque, and `update_max_q` (whose finite stored
+peak survives an invalid sample). `aerodynamic_forces` validates the complete
+sample (airspeed, density, dynamic pressure, velocity vector, and orientation)
+and clears the cached force without touching Max Q; `aerodynamic_torque` ignores
+non-finite cached force/application point; `spent_stage_aerodynamics` skips
+non-finite samples. Finite formulas are unchanged. Regression tests
+`non_finite_aerodynamic_inputs_fail_closed` and
+`non_finite_flight_conditions_clear_aerodynamic_force_and_preserve_max_q` cover
+`NaN`/infinities, overflow, stale-force clearing, preserved Max Q, zero added
+force, and a valid nonzero drag case. Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

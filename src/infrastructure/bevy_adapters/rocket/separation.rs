@@ -161,7 +161,13 @@ pub fn spent_stage_aerodynamics(
 ) {
     for (_debris, geometry, conditions, mut force_accum) in debris_query.iter_mut() {
         let velocity = conditions.atmosphere_relative_velocity_mps;
-        if conditions.airspeed_mps < 1.0 || conditions.density_kg_m3 <= 0.0 {
+        if !conditions.airspeed_mps.is_finite()
+            || !conditions.density_kg_m3.is_finite()
+            || !conditions.dynamic_pressure_pa.is_finite()
+            || !velocity.is_finite()
+            || conditions.airspeed_mps < 1.0
+            || conditions.density_kg_m3 <= 0.0
+        {
             continue;
         }
         let reference_area_m2 = std::f64::consts::PI * (geometry.radius_m as f64).powi(2);

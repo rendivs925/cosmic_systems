@@ -81,7 +81,14 @@ pub fn aerodynamic_forces(
         rocket_query.iter_mut()
     {
         aero.center_of_pressure_body = center_of_pressure_m(geometry.height_m as f64);
-        if conditions.airspeed_mps < 1.0 || conditions.density_kg_m3 <= 0.0 {
+        // A corrupt atmosphere sample must clear the force instead of
+        // propagating NaN into the rigid-body accumulator.
+        let sample_valid = conditions.airspeed_mps.is_finite()
+            && conditions.density_kg_m3.is_finite()
+            && conditions.dynamic_pressure_pa.is_finite()
+            && conditions.atmosphere_relative_velocity_mps.is_finite()
+            && rocket.dynamics.orientation.is_finite();
+        if !sample_valid || conditions.airspeed_mps < 1.0 || conditions.density_kg_m3 <= 0.0 {
             aero.force_body = DVec3::ZERO;
             continue;
         }
@@ -124,7 +131,10 @@ pub fn aerodynamic_torque(
     )>,
 ) {
     for (rocket, aero, mut torque_accum) in rocket_query.iter_mut() {
-        if aero.force_body.length_squared() > 0.0 {
+        if aero.force_body.is_finite()
+            && aero.center_of_pressure_body.is_finite()
+            && aero.force_body.length_squared() > 0.0
+        {
             torque_accum.add_torque_nm(aerodynamic_torque_body(
                 aero.force_body,
                 aero.center_of_pressure_body,
@@ -192,5 +202,123 @@ mod tests {
                 .torque_nm(),
             DVec3::ZERO
         );
+    }
+
+    #[test]
+    fn non_finite_flight_conditions_clear_aerodynamic_force_and_preserve_max_q() {
+        use crate::domain::services::atmosphere::{AtmosphereProperties, FlightConditions};
+
+        let mut app = App::new();
+        app.insert_resource(EntryPhysicsConfig::default());
+        app.add_systems(Update, aerodynamic_forces);
+
+        let atmosphere = AtmosphereProperties {
+            temperature_k: 288.15,
+            pressure_pa: 101_325.0,
+            density_kg_m3: 1.225,
+            speed_of_sound_mps: 340.3,
+        };
+        let mut bad_samples = Vec::new();
+        for mutate in [
+            (|c: &mut FlightConditions| c.density_kg_m3 = f64::NAN) as fn(&mut FlightConditions),
+            |c: &mut FlightConditions| c.airspeed_mps = f64::NAN,
+            |c: &mut FlightConditions| c.dynamic_pressure_pa = f64::NAN,
+            |c: &mut FlightConditions| {
+                c.atmosphere_relative_velocity_mps = DVec3::new(f64::NAN, 0.0, 0.0)
+            },
+            |c: &mut FlightConditions| c.density_kg_m3 = f64::INFINITY,
+            |c: &mut FlightConditions| {
+                c.atmosphere_relative_velocity_mps = DVec3::new(0.0, f64::NEG_INFINITY, 0.0)
+            },
+        ] {
+            let mut sample =
+                FlightConditions::from_atmosphere(1_000.0, atmosphere, DVec3::Y * 100.0);
+            mutate(&mut sample);
+            let entity = app
+                .world_mut()
+                .spawn((
+                    RocketPhysicsState {
+                        dynamics: RocketDynamicsState::new(
+                            DVec3::X * 6_500_000.0,
+                            DVec3::Y * 100.0,
+                            DQuat::IDENTITY,
+                            1_000.0,
+                            DMat3::IDENTITY,
+                            DVec3::ZERO,
+                        ),
+                    },
+                    RocketGeometry {
+                        radius_m: 1.0,
+                        height_m: 10.0,
+                        lower_extent_y_m: -5.0,
+                    },
+                    RocketFlightConditions::from_sample(sample),
+                    AblationState::default(),
+                    AerodynamicForces {
+                        force_body: DVec3::X * 50.0,
+                        center_of_pressure_body: DVec3::Y * 2.0,
+                    },
+                    MaxQTracker { max_q_pa: 123.0 },
+                    ForceAccumulator::default(),
+                ))
+                .id();
+            bad_samples.push(entity);
+        }
+        let valid_sample = FlightConditions::from_atmosphere(1_000.0, atmosphere, DVec3::Y * 100.0);
+        let valid = app
+            .world_mut()
+            .spawn((
+                RocketPhysicsState {
+                    dynamics: RocketDynamicsState::new(
+                        DVec3::X * 6_500_000.0,
+                        DVec3::Y * 100.0,
+                        DQuat::IDENTITY,
+                        1_000.0,
+                        DMat3::IDENTITY,
+                        DVec3::ZERO,
+                    ),
+                },
+                RocketGeometry {
+                    radius_m: 1.0,
+                    height_m: 10.0,
+                    lower_extent_y_m: -5.0,
+                },
+                RocketFlightConditions::from_sample(valid_sample),
+                AblationState::default(),
+                AerodynamicForces::default(),
+                MaxQTracker::default(),
+                ForceAccumulator::default(),
+            ))
+            .id();
+
+        app.update();
+
+        for entity in bad_samples {
+            let aero = app.world().get::<AerodynamicForces>(entity).unwrap();
+            assert_eq!(
+                aero.force_body,
+                DVec3::ZERO,
+                "non-finite sample must clear stale aerodynamic force"
+            );
+            assert_eq!(
+                app.world().get::<MaxQTracker>(entity).unwrap().max_q_pa,
+                123.0,
+                "non-finite sample must not poison Max Q"
+            );
+            assert_eq!(
+                app.world()
+                    .get::<ForceAccumulator>(entity)
+                    .unwrap()
+                    .force_n(),
+                DVec3::ZERO,
+                "non-finite sample must add no force"
+            );
+        }
+        let valid_aero = app.world().get::<AerodynamicForces>(valid).unwrap();
+        assert!(
+            valid_aero.force_body.length() > 0.0,
+            "finite flight conditions still produce drag"
+        );
+        assert!(app.world().get::<MaxQTracker>(valid).unwrap().max_q_pa > 0.0);
     }
 }

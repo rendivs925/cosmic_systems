@@ -53,17 +53,31 @@
 
 use crate::domain::math::DVec3;
 
-/// Dynamic pressure: `q = ½·ρ·v²`.
+/// Dynamic pressure: `q = ½·ρ·v²`. Non-finite inputs fail closed to zero.
 pub fn dynamic_pressure_q(density_kg_m3: f64, speed_mps: f64) -> f64 {
-    0.5 * density_kg_m3 * speed_mps * speed_mps
+    if !density_kg_m3.is_finite() || !speed_mps.is_finite() {
+        return 0.0;
+    }
+    let q = 0.5 * density_kg_m3 * speed_mps * speed_mps;
+    if q.is_finite() {
+        q
+    } else {
+        0.0
+    }
 }
 
-/// Mach number: speed divided by the local speed of sound. Zero in vacuum.
+/// Mach number: speed divided by the local speed of sound. Zero in vacuum or
+/// for non-finite inputs.
 pub fn mach_number(speed_mps: f64, speed_of_sound_mps: f64) -> f64 {
-    if speed_of_sound_mps <= 1e-9 {
+    if !speed_mps.is_finite() || !speed_of_sound_mps.is_finite() || speed_of_sound_mps <= 1e-9 {
         0.0
     } else {
-        speed_mps / speed_of_sound_mps
+        let mach = speed_mps / speed_of_sound_mps;
+        if mach.is_finite() {
+            mach
+        } else {
+            0.0
+        }
     }
 }
 
@@ -76,6 +90,9 @@ pub fn mach_number(speed_mps: f64, speed_of_sound_mps: f64) -> f64 {
 /// reported as zero, matching [`angle_of_sideslip`]. Aerodynamic forces already
 /// gate on airspeed, so this only affects recorded/sensed attitude telemetry.
 pub fn angle_of_attack(body_velocity: DVec3) -> f64 {
+    if !body_velocity.is_finite() {
+        return 0.0;
+    }
     if body_velocity.length_squared() < 1e-18 {
         0.0
     } else {
@@ -87,11 +104,19 @@ pub fn angle_of_attack(body_velocity: DVec3) -> f64 {
 /// of the body X-Y plane along +Z. Positive when the velocity has a +Z
 /// component.
 pub fn angle_of_sideslip(body_velocity: DVec3) -> f64 {
+    if !body_velocity.is_finite() {
+        return 0.0;
+    }
     let speed = body_velocity.length();
-    if speed < 1e-9 {
+    if !speed.is_finite() || speed < 1e-9 {
         0.0
     } else {
-        (body_velocity.z / speed).asin()
+        let value = (body_velocity.z / speed).clamp(-1.0, 1.0).asin();
+        if value.is_finite() {
+            value
+        } else {
+            0.0
+        }
     }
 }
 
@@ -104,8 +129,11 @@ pub fn angle_of_sideslip(body_velocity: DVec3) -> f64 {
 /// not the total flow angle. Returns `None` when the air-relative velocity is
 /// undefined (zero airspeed), rather than inventing zero.
 pub fn total_angle_of_attack(body_velocity: DVec3) -> Option<f64> {
+    if !body_velocity.is_finite() {
+        return None;
+    }
     let speed = body_velocity.length();
-    if speed < 1e-9 {
+    if !speed.is_finite() || speed < 1e-9 {
         None
     } else {
         Some((body_velocity.y / speed).clamp(-1.0, 1.0).acos())
@@ -119,11 +147,19 @@ pub fn total_angle_of_attack(body_velocity: DVec3) -> Option<f64> {
 /// so the convention is documented rather than physical. Returns `None` for
 /// zero airspeed.
 pub fn total_sideslip(body_velocity: DVec3) -> Option<f64> {
+    if !body_velocity.is_finite() {
+        return None;
+    }
     let speed = body_velocity.length();
-    if speed < 1e-9 {
+    if !speed.is_finite() || speed < 1e-9 {
         None
     } else {
-        Some(body_velocity.x.atan2(body_velocity.y))
+        let value = body_velocity.x.atan2(body_velocity.y);
+        if value.is_finite() {
+            Some(value)
+        } else {
+            None
+        }
     }
 }
 
@@ -140,6 +176,9 @@ pub const LATERAL_NORMAL_FORCE_SLOPE_PER_RAD: f64 = 1.5;
 /// would command a `π × slope` lateral force at perfectly axial flow. Folding
 /// preserves the small-angle response bit-for-bit and is continuous at ±90°.
 pub fn folded_normal_flow_angle(alpha_rad: f64) -> f64 {
+    if !alpha_rad.is_finite() {
+        return 0.0;
+    }
     if alpha_rad > std::f64::consts::FRAC_PI_2 {
         std::f64::consts::PI - alpha_rad
     } else if alpha_rad < -std::f64::consts::FRAC_PI_2 {
@@ -172,11 +211,19 @@ pub const BASE_FIRST_AXIAL_DRAG_COEFFICIENT: f64 = 1.1;
 /// base-facing flow direction: exactly 1 for axial base-first flow, 0 for any
 /// nose-first or purely transverse flow, and continuous across ±90°.
 pub fn base_first_flow_weight(body_velocity: DVec3) -> f64 {
+    if !body_velocity.is_finite() {
+        return 0.0;
+    }
     let speed = body_velocity.length();
-    if speed < 1e-9 {
+    if !speed.is_finite() || speed < 1e-9 {
         0.0
     } else {
-        (-body_velocity.y / speed).max(0.0)
+        let weight = (-body_velocity.y / speed).max(0.0);
+        if weight.is_finite() {
+            weight
+        } else {
+            0.0
+        }
     }
 }
 
@@ -190,8 +237,17 @@ pub fn base_first_flow_weight(body_velocity: DVec3) -> f64 {
 /// returns the blunt-face value exactly. Ablation grows the nose-first term
 /// only, because a base-first entry presents the heat shield, not the nose.
 pub fn drag_coefficient_for_flow(nose_first_cd: f64, body_velocity: DVec3) -> f64 {
+    if !nose_first_cd.is_finite() || !body_velocity.is_finite() {
+        return 0.0;
+    }
     let base_weight = base_first_flow_weight(body_velocity);
-    nose_first_cd * (1.0 - base_weight) + BASE_FIRST_AXIAL_DRAG_COEFFICIENT * base_weight
+    let coefficient =
+        nose_first_cd * (1.0 - base_weight) + BASE_FIRST_AXIAL_DRAG_COEFFICIENT * base_weight;
+    if coefficient.is_finite() {
+        coefficient
+    } else {
+        0.0
+    }
 }
 
 /// Analytic aerodynamic coefficients for the two lateral body axes:
@@ -204,6 +260,9 @@ pub fn drag_coefficient_for_flow(nose_first_cd: f64, body_velocity: DVec3) -> f6
 /// base-first flow with [`drag_coefficient_for_flow`], which needs the body
 /// velocity the coefficient pair does not carry.
 pub fn aerodynamic_coefficients(alpha_rad: f64, beta_rad: f64) -> (f64, f64, f64) {
+    if !alpha_rad.is_finite() || !beta_rad.is_finite() {
+        return (0.0, 0.0, 0.0);
+    }
     let cd = AXIAL_DRAG_COEFFICIENT;
     let cn_x = LATERAL_NORMAL_FORCE_SLOPE_PER_RAD * folded_normal_flow_angle(alpha_rad);
     let cn_z = -LATERAL_NORMAL_FORCE_SLOPE_PER_RAD * beta_rad;
@@ -225,6 +284,9 @@ pub fn aerodynamic_coefficients_with_nose_bluntness(
     beta_rad: f64,
     nose_radius_ratio: f64,
 ) -> (f64, f64, f64) {
+    if !alpha_rad.is_finite() || !beta_rad.is_finite() || !nose_radius_ratio.is_finite() {
+        return (0.0, 0.0, 0.0);
+    }
     let (base_cd, cn_x, cn_z) = aerodynamic_coefficients(alpha_rad, beta_rad);
     let bluntness_growth = (nose_radius_ratio.max(1.0) - 1.0).min(MAX_BLUNTNNESS_GROWTH);
     let cd = base_cd * (1.0 + NOSE_BLUNTNNESS_DRAG_FACTOR * bluntness_growth);
@@ -242,11 +304,24 @@ pub fn drag_force_body(
     reference_area_m2: f64,
     body_velocity: DVec3,
 ) -> DVec3 {
-    let speed = body_velocity.length();
-    if speed < 1e-9 {
+    if !dynamic_pressure_pa.is_finite()
+        || !drag_coefficient.is_finite()
+        || !reference_area_m2.is_finite()
+        || !body_velocity.is_finite()
+    {
         return DVec3::ZERO;
     }
-    -body_velocity / speed * (dynamic_pressure_pa * drag_coefficient * reference_area_m2)
+    let speed = body_velocity.length();
+    if !speed.is_finite() || speed < 1e-9 {
+        return DVec3::ZERO;
+    }
+    let force =
+        -body_velocity / speed * (dynamic_pressure_pa * drag_coefficient * reference_area_m2);
+    if force.is_finite() {
+        force
+    } else {
+        DVec3::ZERO
+    }
 }
 
 /// X-axis normal force in the body frame: along body +X projected
@@ -257,10 +332,22 @@ pub fn lift_force_body(
     reference_area_m2: f64,
     body_velocity: DVec3,
 ) -> DVec3 {
+    if !dynamic_pressure_pa.is_finite()
+        || !normal_x_coefficient.is_finite()
+        || !reference_area_m2.is_finite()
+        || !body_velocity.is_finite()
+    {
+        return DVec3::ZERO;
+    }
     let Some(direction) = lift_direction(body_velocity) else {
         return DVec3::ZERO;
     };
-    direction * (dynamic_pressure_pa * normal_x_coefficient * reference_area_m2)
+    let force = direction * (dynamic_pressure_pa * normal_x_coefficient * reference_area_m2);
+    if force.is_finite() {
+        force
+    } else {
+        DVec3::ZERO
+    }
 }
 
 /// Z-axis side force in the body frame: perpendicular to both velocity and the
@@ -274,10 +361,20 @@ pub fn side_force_body(
     reference_area_m2: f64,
     body_velocity: DVec3,
 ) -> DVec3 {
+    if !dynamic_pressure_pa.is_finite()
+        || !normal_z_coefficient.is_finite()
+        || !reference_area_m2.is_finite()
+        || !body_velocity.is_finite()
+    {
+        return DVec3::ZERO;
+    }
     let Some(lift_dir) = lift_direction(body_velocity) else {
         return DVec3::ZERO;
     };
     let speed = body_velocity.length();
+    if !speed.is_finite() || speed < 1e-9 {
+        return DVec3::ZERO;
+    }
     let vel_unit = body_velocity / speed;
     let axial_unit = if body_velocity.y < 0.0 {
         -vel_unit
@@ -285,7 +382,12 @@ pub fn side_force_body(
         vel_unit
     };
     let side_dir = lift_dir.cross(axial_unit);
-    side_dir * (dynamic_pressure_pa * normal_z_coefficient * reference_area_m2)
+    let force = side_dir * (dynamic_pressure_pa * normal_z_coefficient * reference_area_m2);
+    if force.is_finite() {
+        force
+    } else {
+        DVec3::ZERO
+    }
 }
 
 /// Signed X coefficients require a fixed +X normal-force basis. Projecting
@@ -293,14 +395,17 @@ pub fn side_force_body(
 /// the two lateral planes. `None` when the lateral projection is degenerate
 /// (flow aligned with +X).
 fn lift_direction(body_velocity: DVec3) -> Option<DVec3> {
+    if !body_velocity.is_finite() {
+        return None;
+    }
     let speed = body_velocity.length();
-    if speed < 1e-9 {
+    if !speed.is_finite() || speed < 1e-9 {
         return None;
     }
     let vel_unit = body_velocity / speed;
     let projection = DVec3::X - vel_unit * vel_unit.x;
     let len = projection.length();
-    if len < 1e-9 {
+    if !len.is_finite() || len < 1e-9 {
         None
     } else {
         Some(projection / len)
@@ -315,6 +420,9 @@ fn lift_direction(body_velocity: DVec3) -> Option<DVec3> {
 /// them. That is realistic for a launch vehicle. Documented approximation;
 /// refine with a real geometry model later.
 pub fn center_of_pressure_m(height_m: f64) -> DVec3 {
+    if !height_m.is_finite() {
+        return DVec3::ZERO;
+    }
     DVec3::new(0.0, height_m * 0.25, 0.0)
 }
 
@@ -325,12 +433,29 @@ pub fn aerodynamic_torque_body(
     application_point_body: DVec3,
     center_of_mass_body: DVec3,
 ) -> DVec3 {
-    (application_point_body - center_of_mass_body).cross(force_body)
+    if !force_body.is_finite()
+        || !application_point_body.is_finite()
+        || !center_of_mass_body.is_finite()
+    {
+        return DVec3::ZERO;
+    }
+    let torque = (application_point_body - center_of_mass_body).cross(force_body);
+    if torque.is_finite() {
+        torque
+    } else {
+        DVec3::ZERO
+    }
 }
 
 /// Monotonic Max Q tracking: the running maximum dynamic pressure, never
-/// decreasing.
+/// decreasing. Non-finite samples do not poison the stored maximum.
 pub fn update_max_q(dynamic_pressure_pa: f64, max_q_pa: f64) -> f64 {
+    if !dynamic_pressure_pa.is_finite() {
+        return if max_q_pa.is_finite() { max_q_pa } else { 0.0 };
+    }
+    if !max_q_pa.is_finite() {
+        return dynamic_pressure_pa;
+    }
     dynamic_pressure_pa.max(max_q_pa)
 }
 
@@ -734,5 +859,94 @@ mod tests {
         // Just past ±90° the weight is continuous, not a step.
         let past = drag_coefficient_for_flow(0.3, DVec3::new(0.0, -1.0, 100.0));
         assert!(past > 0.3 && past < BASE_FIRST_AXIAL_DRAG_COEFFICIENT);
+    }
+
+    #[test]
+    fn non_finite_aerodynamic_inputs_fail_closed() {
+        let bad = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+        for value in bad {
+            assert_eq!(dynamic_pressure_q(value, 100.0), 0.0);
+            assert_eq!(dynamic_pressure_q(1.225, value), 0.0);
+            assert_eq!(mach_number(value, 340.0), 0.0);
+            assert_eq!(mach_number(100.0, value), 0.0);
+            assert_eq!(folded_normal_flow_angle(value), 0.0);
+
+            let bad_vector = DVec3::new(value, 1.0, 0.0);
+            assert_eq!(angle_of_attack(bad_vector), 0.0);
+            assert_eq!(angle_of_sideslip(bad_vector), 0.0);
+            assert_eq!(total_angle_of_attack(bad_vector), None);
+            assert_eq!(total_sideslip(bad_vector), None);
+            assert_eq!(base_first_flow_weight(bad_vector), 0.0);
+            assert_eq!(drag_coefficient_for_flow(value, DVec3::Y * 100.0), 0.0);
+            assert_eq!(drag_coefficient_for_flow(0.3, bad_vector), 0.0);
+            assert_eq!(aerodynamic_coefficients(value, 0.0), (0.0, 0.0, 0.0));
+            assert_eq!(aerodynamic_coefficients(0.0, value), (0.0, 0.0, 0.0));
+            assert_eq!(
+                aerodynamic_coefficients_with_nose_bluntness(0.1, 0.0, value),
+                (0.0, 0.0, 0.0)
+            );
+
+            assert_eq!(
+                drag_force_body(value, 0.3, AREA, DVec3::Y * 100.0),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                drag_force_body(1000.0, value, AREA, DVec3::Y * 100.0),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                drag_force_body(1000.0, 0.3, value, DVec3::Y * 100.0),
+                DVec3::ZERO
+            );
+            assert_eq!(drag_force_body(1000.0, 0.3, AREA, bad_vector), DVec3::ZERO);
+            assert_eq!(
+                lift_force_body(value, 0.1, AREA, DVec3::Y * 100.0),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                lift_force_body(1000.0, value, AREA, DVec3::Y * 100.0),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                lift_force_body(1000.0, 0.1, value, DVec3::Y * 100.0),
+                DVec3::ZERO
+            );
+            assert_eq!(lift_force_body(1000.0, 0.1, AREA, bad_vector), DVec3::ZERO);
+            assert_eq!(
+                side_force_body(value, 0.1, AREA, DVec3::Y * 100.0),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                side_force_body(1000.0, value, AREA, DVec3::Y * 100.0),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                side_force_body(1000.0, 0.1, value, DVec3::Y * 100.0),
+                DVec3::ZERO
+            );
+            assert_eq!(side_force_body(1000.0, 0.1, AREA, bad_vector), DVec3::ZERO);
+            assert_eq!(center_of_pressure_m(value), DVec3::ZERO);
+            assert_eq!(
+                aerodynamic_torque_body(bad_vector, DVec3::Y, DVec3::ZERO),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                aerodynamic_torque_body(DVec3::X, bad_vector, DVec3::ZERO),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                aerodynamic_torque_body(DVec3::X, DVec3::Y, bad_vector),
+                DVec3::ZERO
+            );
+            assert_eq!(update_max_q(value, 500.0), 500.0);
+            assert_eq!(update_max_q(500.0, value), 500.0);
+            assert_eq!(update_max_q(value, value), 0.0);
+        }
+        // Overflowing finite inputs also fail to zero rather than infinity.
+        assert_eq!(dynamic_pressure_q(1.0, 1.0e200), 0.0);
+        assert_eq!(mach_number(1.0e308, 1.0e-308), 0.0);
+        // Finite inputs keep their existing values.
+        assert!(dynamic_pressure_q(1.225, 100.0) > 0.0);
+        assert!(drag_force_body(1000.0, 0.3, AREA, DVec3::Y * 100.0).length() > 0.0);
     }
 }

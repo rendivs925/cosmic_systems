@@ -25,6 +25,13 @@ The system SHALL compute drag, lift, and side force from dynamic pressure, aerod
 - **WHEN** the rocket's orientation produces a sideslip component
 - **THEN** a side force is computed from its coefficient
 
+#### Scenario: Non-finite atmosphere sample
+
+- **WHEN** density, airspeed, dynamic pressure, or air-relative velocity is
+  non-finite
+- **THEN** aerodynamic forces and torque fail closed to zero, stale cached force
+  is cleared, and the stored Max Q is unchanged
+
 ### Requirement: Dynamic pressure and Mach are computed from the atmosphere
 
 The system SHALL compute dynamic pressure and Mach number using the local density and speed of sound from the atmosphere model.
