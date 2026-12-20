@@ -56,6 +56,13 @@ The system SHALL deploy landing legs at a configured altitude/velocity gate and 
   stiffness is sized so that total fits within the full stroke by spring work
   alone (damping is additional margin)
 
+#### Scenario: Soft gear contact preserves body-origin velocity
+
+- **WHEN** a resting vehicle on deployed legs has nonzero angular velocity
+- **THEN** the gear step converts the corrected contact-point velocity back to
+  the body geometric origin by subtracting the rotational lever-arm velocity,
+  so spin is not injected into translation
+
 #### Scenario: Support-polygon tip-over boundary
 
 - **WHEN** a deployed-leg vehicle leans past the inradius

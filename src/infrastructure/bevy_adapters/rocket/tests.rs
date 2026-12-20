@@ -955,6 +955,62 @@ mod ground_contact_tests {
     }
 
     #[test]
+    fn deployed_gear_contact_does_not_inject_rotational_velocity_into_translation() {
+        let mut app = pad_app(0.0, 20.0);
+        // Let the first Update initialize the manual fixed clock so the next
+        // Update runs exactly one fixed tick.
+        app.update();
+        let entity = {
+            let world = app.world_mut();
+            let mut query = world.query_filtered::<Entity, With<RocketPhysicsState>>();
+            query.single(world).unwrap()
+        };
+        let gear = LandingGear::new(
+            LandingGearSpec {
+                count: 4,
+                base_radius_m: 4.5,
+                stroke_m: 3.0,
+                max_landing_mass_kg: Some(1_000.0),
+                deploy_altitude_m: 100.0,
+            },
+            1_000.0,
+        );
+        let mut legs = LandingLegs::new(gear);
+        legs.deployment.deployed = true;
+        let world = app.world_mut();
+        world.entity_mut(entity).insert(legs);
+        let up = world
+            .get::<RocketPhysicsState>(entity)
+            .unwrap()
+            .dynamics
+            .position_m
+            .normalize();
+        // A spinning resting vehicle has a contact-point velocity ω × r even
+        // while its center of mass is stationary. The gear step must convert
+        // the corrected contact velocity back to the body origin by removing
+        // that lever-arm term instead of turning it into sideways drift.
+        world
+            .get_mut::<RocketPhysicsState>(entity)
+            .unwrap()
+            .dynamics
+            .angular_velocity_radps = DVec3::X * 0.5;
+
+        app.update();
+
+        let rocket = app
+            .world()
+            .get::<RocketPhysicsState>(entity)
+            .expect("rocket state survives contact");
+        let velocity = rocket.dynamics.velocity_mps;
+        let radial_speed = velocity.dot(up);
+        let tangential_speed = (velocity - up * radial_speed).length();
+        assert!(
+            tangential_speed < 0.05,
+            "deployed gear converted ω×r into translation: tangential {tangential_speed} m/s, velocity {velocity:?}"
+        );
+    }
+
+    #[test]
     fn landing_gear_rating_failure_is_a_crash() {
         let mut app = pad_app(0.0, 20.0);
         let entity = {

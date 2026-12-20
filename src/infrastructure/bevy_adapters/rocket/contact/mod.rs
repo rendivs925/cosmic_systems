@@ -446,7 +446,11 @@ pub fn resolve_ground_contact(
                     legs.compression_m = legs.gear.spec.stroke_m;
                 }
                 Some((outcome, legs)) => {
-                    rocket.dynamics.velocity_mps = outcome.velocity_mps + surface_velocity;
+                    // `outcome.velocity_mps` is the contact-point velocity;
+                    // subtract the rotational lever arm to recover the body
+                    // origin velocity, matching the rigid-contact paths below.
+                    rocket.dynamics.velocity_mps = outcome.velocity_mps + surface_velocity
+                        - angular_velocity_world_radps.cross(lower_offset_world_m);
                     legs.compression_m = outcome.compression_m;
                     scorecard.leg_compression_peak_m =
                         scorecard.leg_compression_peak_m.max(outcome.compression_m);

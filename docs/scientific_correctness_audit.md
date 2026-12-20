@@ -2442,6 +2442,28 @@ unit quaternion norm, body `+Y` at the analytic new tilt, pairwise-orthogonal
 unit axes, and zero added roll about the old longitudinal axis. Committed flight
 baselines are unchanged.
 
+## SC-46 — Soft landing-gear contact injected rotational velocity into translation
+
+In `resolve_ground_contact`, the contact velocity is measured at the
+lower-extent contact point:
+`velocity = origin_v + ω × lower_offset − surface_velocity`. Both rigid
+fallback branches convert the corrected contact velocity back to the body
+origin by subtracting `ω × lower_offset` and adding `surface_velocity`. The
+deployed-gear branch wrote only `outcome.velocity_mps + surface_velocity`,
+omitting the rotational lever-arm subtraction. `resolve_contact_step` returns
+the contact-point velocity with the strut normal impulse, so any nonzero
+angular velocity (for example a toppling or aerodynamically torqued grounded
+vehicle) added `ω × lower_offset` (2.5 m/s for a 5 m lever at 0.5 rad/s) to the
+center-of-mass translation.
+
+The gear branch now subtracts `ω × lower_offset` exactly like the rigid paths.
+Regression test
+`deployed_gear_contact_does_not_inject_rotational_velocity_into_translation`
+deploys gear on the pinned pad fixture, applies a 0.5 rad/s body-X spin to the
+upright 1 000 kg vehicle, runs one fixed tick, and asserts the tangential
+origin speed stays below 0.05 m/s (the old path injected 2.5 m/s). Committed
+flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
