@@ -161,3 +161,10 @@ angular acceleration for the following tick.
 - **WHEN** the separated bodies are re-origined about their own centres of mass
 - **THEN** their orientation is unchanged by the re-origin
 
+#### Scenario: Fairing halves carry their own rigid-body properties
+
+- **WHEN** a payload fairing separates into two halves
+- **THEN** each half has half the fairing dry mass and its own half-shell
+  cylinder inertia tensor and center of mass, never the parent's remaining
+  full-stage inertia or center-of-mass offset
+

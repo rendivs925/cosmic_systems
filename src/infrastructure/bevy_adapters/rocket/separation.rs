@@ -272,17 +272,29 @@ pub fn check_fairing_separation(
         rocket.refresh_attached_mass_properties(&propulsion, *geometry, ablation_mass_loss_kg);
         commands.entity(entity).remove::<PayloadFairing>();
 
-        // Two halves pushed apart along the body ±X axis.
+        // Two halves pushed apart along the body ±X axis. Each half is a
+        // detached rigid body with its own mass, geometry, and inertia; the
+        // parent's remaining inertia or center-of-mass offset is not inherited.
         let orientation = rocket.dynamics.orientation;
         let lateral = orientation * DVec3::X;
+        let half_radius_m = 2.0_f32; // cosmetic half-shell size, meters
+        let half_height_m = 4.0_f32;
+        let half_mass_kg = f64::from(fairing.dry_mass_kg) * 0.5;
+        let (half_inertia_body, half_center_of_mass_m) =
+            crate::domain::services::rocket_dynamics::rocket_inertia_tensor(
+                half_mass_kg,
+                0.0,
+                f64::from(half_radius_m),
+                f64::from(half_height_m),
+            );
         let half_dynamics = |sign: f64| {
             let mut d = rocket.dynamics;
-            d.mass_kg = fairing.dry_mass_kg as f64 / 2.0;
+            d.mass_kg = half_mass_kg;
+            d.inertia_body = half_inertia_body;
+            d.center_of_mass_m = half_center_of_mass_m;
             d.velocity_mps += lateral * sign * FAIRING_HALF_LATERAL_DV_MPS;
             d
         };
-        let half_radius_m = 2.0; // cosmetic half-shell size, meters
-        let half_height_m = 4.0;
         for sign in [1.0, -1.0] {
             spawn_spent_stage(
                 &mut commands,
@@ -547,6 +559,123 @@ mod tests {
         assert_eq!(
             spent_stage_count, 2,
             "the removed component prevents a second fairing jettison"
+        );
+    }
+
+    #[test]
+    fn fairing_halves_have_their_own_rigid_body_properties() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.add_message::<FairingSeparatedEvent>();
+        app.add_systems(FixedUpdate, check_fairing_separation);
+
+        let mut vehicle = Rocket::falcon9_test_fixture();
+        vehicle.stages[1].fairing_dry_mass_kg = Some(50.0);
+        let final_stage = &vehicle.stages[1];
+        let fairing_mass_kg = final_stage
+            .fairing_dry_mass_kg
+            .expect("test fairing belongs to final stage");
+        let propellant_remaining_kg = vec![0.0, f64::from(final_stage.propellant_mass_kg)];
+        let initial_mass_kg = final_stage.dry_mass_kg as f64
+            + final_stage.propellant_mass_kg as f64
+            + fairing_mass_kg as f64;
+        // The parent stack has a nonzero center-of-mass offset and a
+        // full-stage inertia tensor. Neither may be inherited by a detached
+        // half once its mass leaves the vehicle.
+        let (parent_inertia, parent_center_of_mass_m) = rocket_inertia_tensor(
+            final_stage.dry_mass_kg as f64 + fairing_mass_kg as f64,
+            f64::from(final_stage.propellant_mass_kg),
+            final_stage.diameter_m as f64 * 0.5,
+            final_stage.height_m as f64,
+        );
+        assert!(
+            (parent_inertia.x_axis.x - parent_inertia.y_axis.y).abs() > 1.0,
+            "fixture must have distinct full-stage inertia axes"
+        );
+        let entity = app
+            .world_mut()
+            .spawn((
+                RocketPhysicsState {
+                    dynamics: RocketDynamicsState::new(
+                        DVec3::new(6_500_000.0, 0.0, 0.0),
+                        DVec3::ZERO,
+                        DQuat::IDENTITY,
+                        initial_mass_kg,
+                        parent_inertia,
+                        parent_center_of_mass_m,
+                    ),
+                },
+                RocketGeometry {
+                    radius_m: final_stage.diameter_m * 0.5,
+                    height_m: final_stage.height_m,
+                    lower_extent_y_m: -final_stage.height_m * 0.5,
+                },
+                RocketFlightConditions::from_sample(FlightConditions {
+                    altitude_m: FAIRING_JETTISON_ALTITUDE_M,
+                    ..default()
+                }),
+                RocketPropulsion {
+                    vehicle,
+                    active_stage: 1,
+                    propellant_remaining_kg,
+                    booster_attachment: BoosterAttachmentState::Detached,
+                    throttle: 0.0,
+                    gimbal_pitch_rad: 0.0,
+                    gimbal_yaw_rad: 0.0,
+                    time_since_separation_s: 0.0,
+                    ullage_settle_time_s: 0.0,
+                    separations_count: 1,
+                    attached_payload_kg: fairing_mass_kg,
+                },
+                RocketPlanetBinding {
+                    planet_name: CelestialBodyId::earth(),
+                },
+                PayloadFairing {
+                    dry_mass_kg: fairing_mass_kg,
+                },
+            ))
+            .id();
+
+        app.world_mut().run_schedule(FixedUpdate);
+
+        let half_mass_kg = f64::from(fairing_mass_kg) * 0.5;
+        let (expected_inertia, expected_com) = rocket_inertia_tensor(half_mass_kg, 0.0, 2.0, 4.0);
+        let mut query = app
+            .world_mut()
+            .query_filtered::<&RocketPhysicsState, With<SpentStage>>();
+        let halves: Vec<RocketPhysicsState> = query.iter(app.world()).cloned().collect();
+        assert_eq!(halves.len(), 2, "exactly two detached fairing halves");
+        for half in halves {
+            let dynamics = half.dynamics;
+            assert_eq!(dynamics.mass_kg, half_mass_kg);
+            assert!(
+                dynamics.center_of_mass_m.length() < 1.0e-12,
+                "half inherited the parent center-of-mass offset: {:?}",
+                dynamics.center_of_mass_m
+            );
+            assert!(
+                (dynamics.inertia_body.x_axis.x - expected_inertia.x_axis.x).abs() < 1.0e-9
+                    && (dynamics.inertia_body.y_axis.y - expected_inertia.y_axis.y).abs() < 1.0e-9
+                    && (dynamics.inertia_body.z_axis.z - expected_inertia.z_axis.z).abs() < 1.0e-9,
+                "half inertia {:?} does not match its own half-shell geometry {:?}",
+                dynamics.inertia_body,
+                expected_inertia
+            );
+            assert!(
+                (dynamics.center_of_mass_m - expected_com).length() < 1.0e-12,
+                "half center of mass {:?} != {:?}",
+                dynamics.center_of_mass_m,
+                expected_com
+            );
+        }
+        let parent = app
+            .world()
+            .get::<RocketPhysicsState>(entity)
+            .expect("parent keeps state");
+        assert!(
+            parent.dynamics.inertia_body.x_axis.x > expected_inertia.x_axis.x * 10.0,
+            "the surviving stage must keep its own inertia, not a fairing half's"
         );
     }
 }

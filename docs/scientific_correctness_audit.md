@@ -2527,6 +2527,27 @@ mission is Landed, rotation is zeroed, and body-origin velocity is zero (the
 old path retained 2 m/s tangential velocity). The existing moving-deck recovery
 pipeline test still passes. Committed flight baselines are unchanged.
 
+## SC-50 — Detached fairing halves inherited the parent stage's inertia and COM
+
+`check_fairing_separation` halved each fairing half's `mass_kg` by copying the
+surviving vehicle's post-jettison `RocketDynamicsState`, but left the parent's
+`inertia_body` and `center_of_mass_m` unchanged. A 25 kg detached half therefore
+carried the surviving stage's full inertia tensor and nonzero center-of-mass
+offset, so torque-free rotation and gyroscopic coupling acted about a center
+several metres from the half's own geometry.
+
+The separation system now builds each half's mass, inertia, and center of mass
+from the shared `rocket_inertia_tensor` authority using the half fairing mass
+and the half-shell cylinder geometry, then writes those three properties together
+with the inherited attitude, angular velocity, and lateral separation velocity.
+Regression test `fairing_halves_have_their_own_rigid_body_properties` runs the
+real fairing-jettison system on a parent with a nonzero center-of-mass offset
+and full-stage inertia, and asserts both spawned halves have 25 kg mass, zero
+center-of-mass offset, and the 25 kg cylinder inertia tensor (the old path
+retained the parent's full-stage inertia and offset). The existing
+`final_stage_fairing_jettisons_mass_exactly_once` test still passes. Committed
+flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
