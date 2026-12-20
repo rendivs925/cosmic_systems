@@ -2572,6 +2572,27 @@ non-finite samples. Finite formulas are unchanged. Regression tests
 `NaN`/infinities, overflow, stale-force clearing, preserved Max Q, zero added
 force, and a valid nonzero drag case. Committed flight baselines are unchanged.
 
+## SC-52 — Exhausted boostback commanded full throttle on its handoff tick
+
+`boostback_guidance` computed `throttle = (accel_mag / (max_thrust_n / mass)).clamp(0.05, 1.0)`
+without checking that any engine authority existed. When the recovery stage had
+no burnable propellant (or an invalid mass/thrust), `max_thrust_n` was zero, so
+the required acceleration divided by zero clamped to `1.0`. The adapter then
+handed off to `EntryDescent`, but only after writing that `1.0` throttle command
+for the tick, and non-finite inputs could propagate a NaN throttle/attitude
+further into control. Structural engines were already unable to produce thrust,
+so the old path hid a command bug in telemetry rather than moving the stage.
+
+The boostback law now rejects non-finite position/velocity/site/mass, zero or
+non-positive/non-finite mass or max thrust, non-finite horizontal state, and
+non-finite normalized acceleration. In those cases it returns zero throttle
+with a finite attitude (keeping `complete` only when it was actually evaluated
+on finite state); valid finite inputs retain the existing PD law. Regression
+tests `boostback_fails_closed_without_valid_thrust_or_state` (domain) and
+`exhausted_boostback_first_tick_commands_zero_throttle` (real guidance system)
+pin zero throttle on the exhaustion handoff tick where the old path wrote 1.0.
+Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

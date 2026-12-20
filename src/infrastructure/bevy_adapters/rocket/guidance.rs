@@ -1385,6 +1385,52 @@ mod tests {
     }
 
     #[test]
+    fn exhausted_boostback_first_tick_commands_zero_throttle() {
+        let earth = PlanetFactory::create_by_name("Earth").expect("Earth exists");
+        let radius_m = earth.radius_km as f64 * 1000.0;
+        let up = DVec3::X;
+        let position_m = up * (radius_m + 10_000.0);
+        let velocity_mps = -up * 300.0 + DVec3::Y * 40.0;
+        let mut app = insertion_app();
+        let entity = spawn_descent_rocket(
+            &mut app,
+            position_m,
+            velocity_mps,
+            position_m,
+            RocketMissionState::Landing,
+            AutopilotMode::Boostback,
+            10_000.0,
+        );
+        {
+            let world = app.world_mut();
+            let mut propulsion = world
+                .get_mut::<RocketPropulsion>(entity)
+                .expect("propulsion");
+            propulsion.propellant_remaining_kg =
+                vec![0.0; propulsion.propellant_remaining_kg.len()];
+        }
+
+        // The handoff tick still runs the boostback law before switching to
+        // entry. With no available thrust it must command coast, not clamp a
+        // zero-thrust division to full throttle.
+        app.update();
+        assert_eq!(
+            app.world()
+                .get::<RocketCommands>(entity)
+                .expect("commands")
+                .throttle_cmd,
+            0.0
+        );
+        assert_eq!(
+            app.world()
+                .get::<RocketAutopilot>(entity)
+                .expect("autopilot")
+                .mode,
+            AutopilotMode::EntryDescent
+        );
+    }
+
+    #[test]
     fn ground_pad_target_follows_the_rotating_body() {
         let site = LaunchSiteCoordinates::default();
         let earth = PlanetFactory::create_by_name("Earth").expect("Earth exists");

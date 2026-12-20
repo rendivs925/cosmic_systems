@@ -20,6 +20,11 @@ The system SHALL compute a boostback burn that reverses the stage's downrange ve
 - **WHEN** the mission targets a drone ship
 - **THEN** guidance computes a partial boostback targeting the ship's predicted position at landing
 
+#### Scenario: Unavailable boostback authority
+
+- **WHEN** no usable engine thrust exists or the boostback state/mass is non-finite
+- **THEN** boostback guidance commands zero throttle rather than saturating a zero-thrust division to full throttle
+
 ### Requirement: Grid-fin atmospheric control
 
 The system SHALL control four grid fins to steer the stage during atmospheric entry and descent, modulating pitch/yaw/roll to follow the guidance trajectory.
