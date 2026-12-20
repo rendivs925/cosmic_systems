@@ -2507,6 +2507,26 @@ after 400 kg payload removal, runs the release system, and asserts the
 recomputed vehicle mass retains the 50 kg loss (the old path was 50 kg heavy).
 Committed flight baselines are unchanged.
 
+## SC-49 — Deck touchdown converted spin into lateral drift
+
+`resolve_drone_ship_deck_contact` measured contact velocity at the lower extent:
+`relative_velocity = origin_v + ω × r_lower − ship_v`, then zeroed angular
+velocity on a landed deck contact. Both the persistent deck-contact branch and
+the first landing branch wrote the contact-point velocity into the body origin
+without subtracting `ω × r_lower`, so a stage touching down with an accepted
+angular rate transferred its rotational contact velocity into translation. For
+the test geometry (5 m lower extent, 0.4 rad/s spin) the stage was launched
+sideways at 2 m/s on an otherwise stationary landing.
+
+Both branches now subtract the rotational lever-arm velocity when converting
+the contact result to the body origin, matching the terrain-contact paths.
+Regression test `deck_touchdown_removes_rotational_lever_velocity` places the
+lower extent exactly on a stationary deck with a 2 m/s descent and 0.4 rad/s
+body-X spin, runs the real contact system, and asserts deck contact latches,
+mission is Landed, rotation is zeroed, and body-origin velocity is zero (the
+old path retained 2 m/s tangential velocity). The existing moving-deck recovery
+pipeline test still passes. Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

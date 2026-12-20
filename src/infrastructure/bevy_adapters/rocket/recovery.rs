@@ -303,13 +303,14 @@ pub fn resolve_drone_ship_deck_contact(
         }
         let lower_offset_world_m = rocket.dynamics.orientation * geometry.lower_extent_body_m();
         let contact_position_m = rocket.dynamics.position_m + lower_offset_world_m;
+        let rotational_velocity_mps = (rocket.dynamics.orientation
+            * rocket.dynamics.angular_velocity_radps)
+            .cross(lower_offset_world_m);
         let relative_position_m = contact_position_m - ship.state.position_m;
         let deck_altitude_m = relative_position_m.dot(normal);
         let deck_lateral_m = relative_position_m - normal * deck_altitude_m;
-        let relative_velocity_mps = rocket.dynamics.velocity_mps
-            + (rocket.dynamics.orientation * rocket.dynamics.angular_velocity_radps)
-                .cross(lower_offset_world_m)
-            - ship.state.velocity_mps;
+        let relative_velocity_mps =
+            rocket.dynamics.velocity_mps + rotational_velocity_mps - ship.state.velocity_mps;
 
         if target.deck_contact {
             // The deck is a moving resting-contact frame. Remove normal motion
@@ -317,8 +318,12 @@ pub fn resolve_drone_ship_deck_contact(
             rocket.dynamics.position_m -= normal * deck_altitude_m;
             let normal_speed_mps = relative_velocity_mps.dot(normal);
             let tangential_mps = relative_velocity_mps - normal * normal_speed_mps;
-            rocket.dynamics.velocity_mps =
-                ship.state.velocity_mps + tangential_mps * (-12.0 * dt).exp();
+            // The contact-point result must be converted back to the body
+            // origin by removing the angular lever arm, matching the terrain
+            // contact paths, before angular velocity is cleared.
+            rocket.dynamics.velocity_mps = ship.state.velocity_mps
+                + tangential_mps * (-12.0 * dt).exp()
+                - rotational_velocity_mps;
             rocket.dynamics.angular_velocity_radps = DVec3::ZERO;
             rocket.dynamics.angular_acceleration_radps2 = DVec3::ZERO;
             rest.active = true;
@@ -383,7 +388,8 @@ pub fn resolve_drone_ship_deck_contact(
             GroundContact::Landed => {
                 rocket.dynamics.position_m -= normal * deck_altitude_m;
                 rocket.dynamics.velocity_mps = ship.state.velocity_mps + relative_velocity_mps
-                    - normal * relative_velocity_mps.dot(normal);
+                    - normal * relative_velocity_mps.dot(normal)
+                    - rotational_velocity_mps;
                 rocket.dynamics.angular_velocity_radps = DVec3::ZERO;
                 rocket.dynamics.angular_acceleration_radps2 = DVec3::ZERO;
                 rest.active = true;
@@ -655,6 +661,97 @@ mod tests {
         assert!(
             (deck.state.position_m - expected_inertial).length() < 1.0,
             "deck inertial position does not follow terrain datum"
+        );
+    }
+
+    #[test]
+    fn deck_touchdown_removes_rotational_lever_velocity() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(SimulationTime::new(DEFAULT_FIXED_TIMESTEP_S));
+        app.add_message::<TouchdownEvent>();
+        app.add_message::<CrashEvent>();
+        app.add_systems(Update, resolve_drone_ship_deck_contact);
+
+        let deck_center_m = DVec3::Y * 6_371_000.0;
+        let ship = app
+            .world_mut()
+            .spawn(DroneShip {
+                state: DomainDroneShip {
+                    position_m: deck_center_m,
+                    velocity_mps: DVec3::ZERO,
+                    external_accel_mps2: DVec3::ZERO,
+                    mass_kg: 4.0e6,
+                },
+                station_target_position_m: deck_center_m,
+                station_keeper: StationKeeper {
+                    kp: 0.05,
+                    kd: 0.2,
+                    max_thrust_n: 2.0e6,
+                },
+                deck_half_extent_m: 25.0,
+            })
+            .id();
+        let stage = app
+            .world_mut()
+            .spawn((
+                DroneShipLandingTarget {
+                    drone_ship: ship,
+                    prediction_horizon_s: 0.0,
+                    deck_contact: false,
+                },
+                RocketPhysicsState {
+                    dynamics: crate::domain::services::rocket_dynamics::RocketDynamicsState::new(
+                        // Lower extent is -5 m, so the contact point is exactly
+                        // on the deck plane at this center position.
+                        deck_center_m + DVec3::Y * 5.0,
+                        -DVec3::Y * 2.0,
+                        bevy::math::DQuat::IDENTITY,
+                        1_000.0,
+                        bevy::math::DMat3::IDENTITY,
+                        DVec3::ZERO,
+                    ),
+                },
+                RocketGeometry {
+                    radius_m: 0.5,
+                    height_m: 10.0,
+                    lower_extent_y_m: -5.0,
+                },
+                TerrainCollisionState::default(),
+                GroundRest { active: false },
+                RocketMissionState::Landing,
+                LandingScorecard::default(),
+                RocketAutopilot::default(),
+            ))
+            .id();
+        // 0.4 rad/s about body X crossed with the -5 m lower extent gives a
+        // 2 m/s tangential contact-point velocity. Accepting the touchdown
+        // clears rotation; that spin must not become 2 m/s of translation.
+        app.world_mut()
+            .get_mut::<RocketPhysicsState>(stage)
+            .unwrap()
+            .dynamics
+            .angular_velocity_radps = DVec3::X * 0.4;
+
+        app.update();
+
+        let world = app.world();
+        let rocket = world
+            .get::<RocketPhysicsState>(stage)
+            .expect("stage keeps its dynamics");
+        let target = world
+            .get::<DroneShipLandingTarget>(stage)
+            .expect("target stays attached");
+        assert!(target.deck_contact, "touchdown must latch deck contact");
+        assert_eq!(
+            *world.get::<RocketMissionState>(stage).unwrap(),
+            RocketMissionState::Landed
+        );
+        assert_eq!(rocket.dynamics.angular_velocity_radps, DVec3::ZERO);
+        assert!(
+            rocket.dynamics.velocity_mps.length() < 1.0e-9,
+            "spin became translation: {:?}",
+            rocket.dynamics.velocity_mps
         );
     }
 }

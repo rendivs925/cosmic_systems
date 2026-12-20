@@ -96,6 +96,13 @@ The system SHALL simulate a drone ship that holds position within a tolerance us
 - **WHEN** a body-fixed drone-ship deck is anchored on a body with measured terrain
 - **THEN** its sea-surface radius is the catalog mean radius plus the authoritative terrain source's `sea_level_height_m` at the deck coordinates (including Earth's geoid undulation and WGS-84 mean-sphere offset), not the bare mean-radius sphere
 
+#### Scenario: Deck touchdown clears spin without injecting translation
+
+- **WHEN** a stage touches or rests on the drone-ship deck with nonzero body
+  angular velocity
+- **THEN** the resolved body-origin velocity removes the contact-point
+  rotational lever-arm term, matching terrain contact, and rotation is cleared
+
 ### Requirement: Catch tower chopstick capture
 
 The system SHALL model a catch tower with articulated arms that can capture a descending stage by its hardpoints.
