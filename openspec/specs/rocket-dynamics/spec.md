@@ -75,6 +75,13 @@ The rocket SHALL expose a physical state carrying position, velocity, accelerati
 - **WHEN** the rocket consumes propellant
 - **THEN** the inertia tensor and center of mass update to reflect the changing mass distribution
 
+#### Scenario: Payload release preserves all active mass losses
+
+- **WHEN** a deployable payload separates after TPS ablation
+- **THEN** vehicle mass, inertia, and center of mass rebuild from the remaining
+  stage inventory and the accumulated ablation mass loss, never restoring
+  previously ablated mass
+
 ### Requirement: Completed fixed ticks share a simulation epoch
 The fixed flight pipeline SHALL advance the authoritative simulation epoch immediately after integration and before post-integration terrain, orbital, render-capture, and telemetry consumers execute.
 

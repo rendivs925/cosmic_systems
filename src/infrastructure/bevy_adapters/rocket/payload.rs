@@ -6,9 +6,9 @@
 //! active stack, and records the mission objective.
 
 use super::components::{
-    ForceAccumulator, GravityAcceleration, PreContactVelocity, RocketFlightConditions,
-    RocketGeometry, RocketPhysicsState, RocketPlanetBinding, RocketPropulsion,
-    SpecificForceAcceleration, TorqueAccumulator,
+    AblationState, ForceAccumulator, GravityAcceleration, PreContactVelocity,
+    RocketFlightConditions, RocketGeometry, RocketPhysicsState, RocketPlanetBinding,
+    RocketPropulsion, SpecificForceAcceleration, TorqueAccumulator,
 };
 use super::input::FlightBindings;
 use super::mission::RocketMissionRuntime;
@@ -87,11 +87,12 @@ pub fn apply_payload_deployments(
         &RocketPlanetBinding,
         &AttachedPayload,
         Option<&RocketGeometry>,
+        Option<&AblationState>,
     )>,
 ) {
     let requests = std::mem::take(&mut queue.0);
     for entity in requests {
-        let Ok((_, mut rocket, mut propulsion, binding, attached, geometry)) =
+        let Ok((_, mut rocket, mut propulsion, binding, attached, geometry, ablation)) =
             rockets.get_mut(entity)
         else {
             continue;
@@ -127,7 +128,11 @@ pub fn apply_payload_deployments(
             height_m: PAYLOAD_HEIGHT_M,
             lower_extent_y_m: -PAYLOAD_HEIGHT_M * 0.5,
         });
-        rocket.refresh_attached_mass_properties(&propulsion, geometry, 0.0);
+        rocket.refresh_attached_mass_properties(
+            &propulsion,
+            geometry,
+            ablation.map_or(0.0, |state| state.mass_loss_kg),
+        );
 
         let payload = commands
             .spawn((
@@ -285,6 +290,38 @@ mod tests {
     fn payload_component_carries_an_authoritative_mass() {
         let payload = AttachedPayload { mass_kg: 400.0 };
         assert_eq!(payload.mass_kg, 400.0);
+    }
+
+    #[test]
+    fn payload_release_preserves_ablated_mass_loss_in_vehicle_properties() {
+        let (mut app, entity, _) = deployment_app();
+        let geometry = *app
+            .world()
+            .get::<RocketGeometry>(entity)
+            .expect("fixture has geometry");
+        app.world_mut().entity_mut(entity).insert(AblationState {
+            mass_loss_kg: 50.0,
+            ..AblationState::default()
+        });
+        let mut expected_propulsion = app
+            .world()
+            .get::<RocketPropulsion>(entity)
+            .expect("fixture has propulsion")
+            .clone();
+        expected_propulsion.vehicle.stages[0].dry_mass_kg -= 400.0;
+        let expected_mass_kg = expected_propulsion.mass_properties(geometry, 50.0).mass_kg;
+
+        app.update();
+
+        let rocket = app
+            .world()
+            .get::<RocketPhysicsState>(entity)
+            .expect("parent keeps its state");
+        assert!(
+            (rocket.dynamics.mass_kg - expected_mass_kg).abs() < 1.0e-3,
+            "payload release must retain the 50 kg ablation loss: got {}, expected {expected_mass_kg}",
+            rocket.dynamics.mass_kg
+        );
     }
 
     #[test]

@@ -2490,6 +2490,23 @@ remaining thickness exhausted when it is actually depleted. Regression tests
 overflow, stale flux clearing, and unchanged TPS thickness/nose radius/mass.
 Committed flight baselines are unchanged.
 
+## SC-48 — Payload release restored previously ablated TPS mass
+
+`apply_payload_deployments` removed the payload from the active stage dry mass
+and called `rocket.refresh_attached_mass_properties(&propulsion, geometry,
+0.0)` with an ablated mass loss of zero. The shared mass-property authority
+computes total mass as the attached inventory minus `ablation_mass_loss_kg`, so
+releasing a payload after any TPS recession restored the entire previously
+ablated mass into `mass_kg`, `inertia_body`, and `center_of_mass_m`. The
+adapter now reads the optional `AblationState` and passes
+`state.mass_loss_kg` (zero only when the component is absent), matching
+consumption, staging, fairing separation, and ablation refreshes. Regression
+test `payload_release_preserves_ablated_mass_loss_in_vehicle_properties`
+attaches a 50 kg ablation loss, computes the expected remaining stage mass
+after 400 kg payload removal, runs the release system, and asserts the
+recomputed vehicle mass retains the 50 kg loss (the old path was 50 kg heavy).
+Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
