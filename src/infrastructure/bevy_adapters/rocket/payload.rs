@@ -14,7 +14,9 @@ use super::input::FlightBindings;
 use super::mission::RocketMissionRuntime;
 use crate::domain::game::flight_bindings::FlightAction;
 use crate::domain::math::{DMat3, DVec3};
-use crate::domain::services::rocket_dynamics::released_payload_state;
+use crate::domain::services::rocket_dynamics::{
+    attached_payload_center_body_m, released_payload_state,
+};
 use bevy::prelude::*;
 
 /// Radial separation speed given to a released payload, m/s.
@@ -101,8 +103,9 @@ pub fn apply_payload_deployments(
             continue;
         }
         let stack_height_m = geometry.map_or(0.0, |geometry| f64::from(geometry.height_m));
-        let release_offset_body_m =
-            DVec3::Y * (stack_height_m * 0.5 + f64::from(PAYLOAD_HEIGHT_M) * 0.5);
+        // Release from the same attached-payload axial station the inertia and
+        // center-of-mass model assigns the nose hardware, not the stack top.
+        let release_offset_body_m = attached_payload_center_body_m(stack_height_m);
         let payload_inertia_body = DMat3::from_diagonal(DVec3::splat(
             attached.mass_kg * f64::from(PAYLOAD_RADIUS_M).powi(2) * 0.4,
         ));
@@ -252,6 +255,82 @@ mod tests {
             .world()
             .get::<RocketPlanetBinding>(payloads[0])
             .is_some());
+    }
+
+    #[test]
+    fn payload_release_starts_at_the_shared_attached_payload_station_with_lever_velocity() {
+        let (mut app, parent, _) = deployment_app();
+        let geometry = *app.world().get::<RocketGeometry>(parent).unwrap();
+        let orientation = DQuat::from_rotation_z(0.4);
+        let angular_velocity_radps = DVec3::new(0.1, 0.05, -0.2);
+        let position_m = DVec3::new(7_000_000.0, 100.0, -50.0);
+        let velocity_mps = DVec3::new(10.0, 20.0, 30.0);
+        {
+            let mut state = app
+                .world_mut()
+                .get_mut::<RocketPhysicsState>(parent)
+                .expect("fixture has parent dynamics");
+            state.dynamics.position_m = position_m;
+            state.dynamics.velocity_mps = velocity_mps;
+            state.dynamics.orientation = orientation;
+            state.dynamics.angular_velocity_radps = angular_velocity_radps;
+        }
+        let parent_dynamics = app
+            .world()
+            .get::<RocketPhysicsState>(parent)
+            .unwrap()
+            .dynamics;
+        let expected_offset = attached_payload_center_body_m(f64::from(geometry.height_m));
+        let payload_mass_kg = 400.0;
+        let payload_inertia_body = DMat3::from_diagonal(DVec3::splat(
+            payload_mass_kg * f64::from(PAYLOAD_RADIUS_M).powi(2) * 0.4,
+        ));
+        let expected = released_payload_state(
+            &parent_dynamics,
+            expected_offset,
+            DVec3::Y * PAYLOAD_SEPARATION_DV_MPS,
+            payload_mass_kg,
+            payload_inertia_body,
+            DVec3::ZERO,
+        )
+        .expect("valid release state");
+        app.update();
+
+        let mut query = app
+            .world_mut()
+            .query_filtered::<Entity, With<DeployedPayload>>();
+        let payloads: Vec<Entity> = query.iter(app.world()).collect();
+        assert_eq!(payloads.len(), 1, "exactly one independent payload");
+        let state = app
+            .world()
+            .get::<RocketPhysicsState>(payloads[0])
+            .unwrap()
+            .dynamics;
+        assert!(
+            (state.position_m - expected.position_m).length() < 1.0e-9,
+            "payload must spawn at the shared attached-payload station: {:?} vs {:?}",
+            state.position_m,
+            expected.position_m
+        );
+        assert!(
+            (state.velocity_mps - expected.velocity_mps).length() < 1.0e-9,
+            "payload must inherit the rotational lever velocity at that station: {:?} vs {:?}",
+            state.velocity_mps,
+            expected.velocity_mps
+        );
+        assert!(
+            (expected_offset.y - 0.4 * f64::from(geometry.height_m)).abs() < 1.0e-9,
+            "station must be the shared 0.4 * stack-height model"
+        );
+        // The old stack-top formula (0.5 * height + half payload height) is
+        // several metres above the attached-payload mass-model station.
+        let old_offset =
+            DVec3::Y * (f64::from(geometry.height_m) * 0.5 + f64::from(PAYLOAD_HEIGHT_M) * 0.5);
+        let old_position = parent_dynamics.position_m + parent_dynamics.orientation * old_offset;
+        assert!(
+            (state.position_m - old_position).length() > 1.0,
+            "payload must not jump to the old stack-top release station"
+        );
     }
 
     #[test]

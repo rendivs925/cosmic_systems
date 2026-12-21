@@ -2710,6 +2710,26 @@ Finite inputs keep their previous values bit-for-bit. Regression tests
 `non_finite_actuation_commands_fail_closed` cover the domain and ECS layers.
 Committed flight baselines are unchanged.
 
+## SC-58 — Payload release spawned at a different station than its mass model
+
+The attached nose payload/fairing mass is modeled at
+`attached_payload_center_body_m = 0.4 · stack_height` along body `+Y`, shared
+by the inertia/center-of-mass model and the fairing-half jettison handoff
+(SC-53). `apply_payload_deployments` instead released the deployable payload at
+`0.5 · stack_height + 0.5 · payload_height`, several metres above the top of
+the stack. The deployed satellite therefore appeared to jump from its modeled
+station on release, and a rotating parent inherited the wrong `ω × r` lever-arm
+velocity because the release offset differed from the mass-model station.
+
+Payload release now uses `attached_payload_center_body_m(stack_height)` for its
+release offset, matching the fairing halves and the attached-payload mass
+model; the separation impulse along body `+Y` and the parent rotational
+velocity remain unchanged. Regression test
+`payload_release_starts_at_the_shared_attached_payload_station_with_lever_velocity`
+sets a translating, rotating parent, deploys its payload, and asserts the
+spawned payload position and velocity match the shared-station handoff and are
+not the old stack-top station. Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

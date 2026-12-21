@@ -82,6 +82,13 @@ The rocket SHALL expose a physical state carrying position, velocity, accelerati
   stage inventory and the accumulated ablation mass loss, never restoring
   previously ablated mass
 
+#### Scenario: Payload release starts at the attached nose station
+
+- **WHEN** a deployable payload separates from a moving, rotating vehicle
+- **THEN** it starts at the same attached-payload axial station used by the
+  inertia and center-of-mass model, with the parent origin velocity plus the
+  rotational lever-arm velocity `ω × r` and its separation impulse
+
 ### Requirement: Completed fixed ticks share a simulation epoch
 The fixed flight pipeline SHALL advance the authoritative simulation epoch immediately after integration and before post-integration terrain, orbital, render-capture, and telemetry consumers execute.
 
