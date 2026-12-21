@@ -87,6 +87,11 @@ The actuation layer SHALL apply physical actuator constraints (gimbal range, thr
 - **WHEN** a throttle, deflection, gimbal, RCS torque, engine operating-point, or actuator-limit input is non-finite or otherwise invalid
 - **THEN** actuation and propulsion fail closed to finite cutoff/neutral/zero outputs without panicking or injecting `NaN`
 
+#### Scenario: RCS allocation and propellant accounting reject invalid inputs
+
+- **WHEN** an RCS allocation receives an invalid timestep, tank inventory, torque command, cluster parameter, or thruster property, or propellant accounting receives a non-finite/negative flow, duration, or inventory
+- **THEN** the allocation produces zero torque/duty/propellant with `saturated = true`, and propellant accounting neither consumes nor creates propellant and returns finite fields
+
 ### Requirement: Physics remains authoritative
 
 Physics SHALL integrate forces and torques from the actuated commands and external forces (gravity, aero); guidance/control/actuation SHALL NOT write physical state directly.

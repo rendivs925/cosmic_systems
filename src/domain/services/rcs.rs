@@ -46,8 +46,16 @@ pub struct RcsThruster {
 }
 
 impl RcsThruster {
-    /// Torque about the body axes produced at full duty, N·m.
+    /// Torque about the body axes produced at full duty, N·m. Non-finite or
+    /// invalid thruster geometry/thrust fails closed to zero torque.
     pub fn torque_per_duty_nm(&self) -> DVec3 {
+        if !self.offset_m.is_finite()
+            || !self.force_axis.is_finite()
+            || !self.thrust_n.is_finite()
+            || self.thrust_n < 0.0
+        {
+            return DVec3::ZERO;
+        }
         self.offset_m.cross(self.force_axis * self.thrust_n)
     }
 }
@@ -85,7 +93,13 @@ impl RcsCluster {
     /// vacuum specific impulse because the model draws from its main tank.
     pub fn representative(max_torque_per_axis_nm: f64, isp_s: f64) -> Self {
         let arm_m = REPRESENTATIVE_RCS_ARM_M;
-        let thrust_n = (max_torque_per_axis_nm.max(0.0) / arm_m).max(0.0);
+        let max_torque_per_axis_nm =
+            if max_torque_per_axis_nm.is_finite() && max_torque_per_axis_nm > 0.0 {
+                max_torque_per_axis_nm
+            } else {
+                0.0
+            };
+        let thrust_n = (max_torque_per_axis_nm / arm_m).max(0.0);
         let thruster = |offset_m: DVec3, force_axis: DVec3| RcsThruster {
             offset_m,
             force_axis,
@@ -125,7 +139,29 @@ impl RcsCluster {
         dt_s: f64,
         available_propellant_kg: f64,
     ) -> RcsAllocation {
-        let dt = dt_s.max(0.0);
+        let parameters_valid = dt_s.is_finite()
+            && dt_s > 0.0
+            && available_propellant_kg.is_finite()
+            && torque_cmd.is_finite()
+            && self.isp_s.is_finite()
+            && self.isp_s > 0.0
+            && self.min_impulse_ns.is_finite()
+            && self.min_impulse_ns >= 0.0
+            && self.thrusters.iter().all(|thruster| {
+                thruster.offset_m.is_finite()
+                    && thruster.force_axis.is_finite()
+                    && thruster.thrust_n.is_finite()
+                    && thruster.thrust_n >= 0.0
+            });
+        if !parameters_valid {
+            return RcsAllocation {
+                torque_nm: DVec3::ZERO,
+                duties: [0.0; RCS_THRUSTER_COUNT],
+                propellant_used_kg: 0.0,
+                saturated: true,
+            };
+        }
+        let dt = dt_s;
         let mut duties = [0.0_f64; RCS_THRUSTER_COUNT];
         let mut saturated = false;
 
@@ -133,7 +169,7 @@ impl RcsCluster {
             .into_iter()
             .enumerate()
         {
-            if !command.is_finite() || command == 0.0 {
+            if command == 0.0 {
                 continue;
             }
             let mut best: Option<(usize, f64)> = None;
@@ -302,5 +338,68 @@ mod tests {
         assert!(half.saturated);
         assert!((half.propellant_used_kg - full.propellant_used_kg * 0.5).abs() < 1e-12);
         assert!((half.torque_nm.x - full.torque_nm.x * 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn non_finite_or_invalid_rcs_inputs_fail_closed() {
+        let base_cluster = cluster();
+        let zero = RcsAllocation {
+            torque_nm: DVec3::ZERO,
+            duties: [0.0; RCS_THRUSTER_COUNT],
+            propellant_used_kg: 0.0,
+            saturated: true,
+        };
+        let command = DVec3::new(1_000.0, 0.0, 0.0);
+
+        // Invalid allocation duration must not grant free torque or NaN mass.
+        for dt in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -DT] {
+            assert_eq!(base_cluster.allocate(command, dt, 1_000.0), zero);
+        }
+        // Non-finite tank availability fails closed rather than producing NaN.
+        for available in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(base_cluster.allocate(command, DT, available), zero);
+        }
+        // Any non-finite torque component fails the whole axis set closed.
+        for command in [
+            DVec3::new(f64::NAN, 0.0, 0.0),
+            DVec3::new(0.0, f64::INFINITY, 0.0),
+            DVec3::new(0.0, 0.0, f64::NEG_INFINITY),
+        ] {
+            assert_eq!(base_cluster.allocate(command, DT, 1_000.0), zero);
+        }
+        // Corrupt cluster parameters fail closed.
+        for mutate in [
+            (|c: &mut RcsCluster| c.isp_s = f64::NAN) as fn(&mut RcsCluster),
+            |c: &mut RcsCluster| c.isp_s = 0.0,
+            |c: &mut RcsCluster| c.isp_s = -311.0,
+            |c: &mut RcsCluster| c.min_impulse_ns = f64::NAN,
+            |c: &mut RcsCluster| c.min_impulse_ns = -1.0,
+            |c: &mut RcsCluster| c.thrusters[0].thrust_n = f64::NAN,
+            |c: &mut RcsCluster| c.thrusters[0].thrust_n = -1.0,
+            |c: &mut RcsCluster| c.thrusters[0].offset_m = DVec3::new(f64::NAN, 0.0, 0.0),
+            |c: &mut RcsCluster| c.thrusters[0].force_axis = DVec3::new(0.0, f64::INFINITY, 0.0),
+        ] {
+            let mut corrupt = base_cluster.clone();
+            mutate(&mut corrupt);
+            assert_eq!(corrupt.allocate(command, DT, 1_000.0), zero);
+        }
+        let mut corrupt_thruster = base_cluster.thrusters[0];
+        corrupt_thruster.thrust_n = f64::NAN;
+        assert_eq!(corrupt_thruster.torque_per_duty_nm(), DVec3::ZERO);
+
+        // Representative construction guards non-finite authority and Isp.
+        for authority in [f64::NAN, f64::INFINITY, -5_000.0] {
+            let rep = RcsCluster::representative(authority, 311.0);
+            assert!(rep
+                .thrusters
+                .iter()
+                .all(|thruster| thruster.thrust_n == 0.0));
+        }
+
+        // Finite valid allocation retains the established authority.
+        let valid = base_cluster.allocate(command, DT, 1_000.0);
+        assert!(!valid.saturated);
+        assert!((valid.torque_nm.x - 1_000.0).abs() < 1e-9);
+        assert!(valid.propellant_used_kg > 0.0);
     }
 }

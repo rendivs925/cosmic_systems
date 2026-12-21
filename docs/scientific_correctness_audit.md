@@ -2730,6 +2730,32 @@ sets a translating, rotating parent, deploys its payload, and asserts the
 spawned payload position and velocity match the shared-station handoff and are
 not the old stack-top station. Committed flight baselines are unchanged.
 
+## SC-59 — RCS allocation granted free torque on invalid timesteps and propellant accounting could create mass
+
+`RcsCluster::allocate` clamped a non-finite or negative `dt_s` with
+`dt_s.max(0.0)`, which returned zero for `NaN`/negative duration while still
+allocating thruster duties. A single call with a zero or invalid tick therefore
+produced commanded torque with zero propellant draw (`saturated = false`); a
+corrupt cluster `isp_s` or thruster property could inject `NaN` into duty,
+torque, or propellant accounting. Separately, `consume_propellant` accepted
+negative mass flow or duration and returned a remaining inventory larger than
+the starting propellant (negative consumed mass), while non-finite inputs
+produced `NaN` consumption and `burn_duration_s` propagated `NaN` burn fraction.
+
+RCS allocation now validates duration, tank inventory, torque command, cluster
+`isp_s`/minimum impulse, and every thruster property before allocating; invalid
+inputs return a zero-duty, zero-torque, zero-propellant allocation marked
+`saturated`. `representative` rejects non-finite or non-positive authority,
+`torque_per_duty_nm` fails closed on invalid thruster geometry, and the
+thrust/ISP/mass-flow/consumption/burn-duration helpers reject non-finite or
+negative inputs: invalid consumption holds the existing propellant inventory
+and returns zero consumed mass, while negative flow/duration can no longer
+create propellant. Finite valid inputs retain their previous values.
+Regression tests `non_finite_or_invalid_rcs_inputs_fail_closed`,
+`non_finite_or_negative_consumption_inputs_fail_closed`, and the adapter test
+`corrupt_rcs_cluster_fails_closed_without_propellant_draw` cover the domain and
+ECS allocation paths. Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

@@ -697,6 +697,54 @@ mod tests {
         assert_eq!(torque, DVec3::new(0.0, 0.0, 100.0));
     }
 
+    #[test]
+    fn corrupt_rcs_cluster_fails_closed_without_propellant_draw() {
+        const DT: f64 = 1.0 / 64.0;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(SimulationTime::new(DT));
+        app.add_message::<EngineIgnitionEvent>();
+        app.add_message::<EngineCutoffEvent>();
+        let propulsion = recoverable_propulsion();
+        let initial_final_stage_kg = propulsion.final_stage_propellant_kg();
+        let mut rcs = RocketRcs::representative(5_000.0, 311.0);
+        rcs.cluster.isp_s = f64::NAN;
+        let entity = app
+            .world_mut()
+            .spawn((
+                RocketCommands {
+                    rcs_torque_cmd_body: DVec3::X * 1_000.0,
+                    ..Default::default()
+                },
+                propulsion,
+                TorqueAccumulator::default(),
+                RocketAutopilot::default(),
+                RocketMissionState::Orbit,
+                rcs,
+            ))
+            .id();
+        app.add_systems(Update, actuation_system);
+        app.update();
+
+        let torque = app
+            .world()
+            .get::<TorqueAccumulator>(entity)
+            .unwrap()
+            .torque_nm();
+        assert_eq!(torque, DVec3::ZERO);
+        let rcs = app.world().get::<RocketRcs>(entity).unwrap();
+        assert_eq!(rcs.propellant_used_kg, 0.0);
+        assert_eq!(rcs.pending_tank_draw_kg, 0.0);
+        assert!(rcs
+            .last_allocation
+            .is_some_and(|allocation| allocation.saturated));
+        let propulsion = app.world().get::<RocketPropulsion>(entity).unwrap();
+        assert_eq!(
+            propulsion.final_stage_propellant_kg(),
+            initial_final_stage_kg
+        );
+    }
+
     fn recoverable_propulsion() -> RocketPropulsion {
         let vehicle = Rocket::falcon9_test_fixture();
         RocketPropulsion::for_fresh_flight(vehicle, 0.0, 0.0)

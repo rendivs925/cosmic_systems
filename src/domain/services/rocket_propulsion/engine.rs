@@ -7,12 +7,20 @@ use crate::domain::math::DVec3;
 use crate::domain::services::atmosphere::SEA_LEVEL_PRESSURE_PA;
 
 /// Thrust from mass flow and specific impulse: `T = m_dot · Isp · g0`.
+/// Non-finite or negative inputs fail closed to zero thrust.
 pub fn thrust_from_isp(mass_flow_kg_s: f64, isp_s: f32) -> f64 {
+    if !mass_flow_kg_s.is_finite() || mass_flow_kg_s < 0.0 || !isp_s.is_finite() || isp_s < 0.0 {
+        return 0.0;
+    }
     mass_flow_kg_s * isp_s as f64 * STANDARD_GRAVITY_MPS2
 }
 
 /// Mass flow for a given thrust and specific impulse: `m_dot = T / (Isp · g0)`.
+/// Non-finite, negative, or zero-`Isp` inputs fail closed to zero mass flow.
 pub fn mass_flow_from_thrust(thrust_n: f64, isp_s: f32) -> f64 {
+    if !thrust_n.is_finite() || thrust_n < 0.0 || !isp_s.is_finite() || isp_s <= 0.0 {
+        return 0.0;
+    }
     thrust_n / (isp_s as f64 * STANDARD_GRAVITY_MPS2)
 }
 
@@ -92,6 +100,20 @@ pub fn consume_propellant(
     mass_flow_kg_s: f64,
     dt: f64,
 ) -> PropellantConsumption {
+    if !propellant_kg.is_finite() || propellant_kg <= 0.0 {
+        return PropellantConsumption {
+            remaining_kg: 0.0,
+            consumed_kg: 0.0,
+        };
+    }
+    if !mass_flow_kg_s.is_finite() || mass_flow_kg_s <= 0.0 || !dt.is_finite() || dt <= 0.0 {
+        // Invalid or non-positive flow/duration cannot create or consume
+        // propellant; hold the existing inventory.
+        return PropellantConsumption {
+            remaining_kg: propellant_kg,
+            consumed_kg: 0.0,
+        };
+    }
     let remaining_kg = (propellant_kg - mass_flow_kg_s * dt).max(0.0);
     PropellantConsumption {
         remaining_kg,
@@ -102,7 +124,13 @@ pub fn consume_propellant(
 /// Duration for which a stage can actually produce thrust during one fixed
 /// step. A nearly empty tank cannot deliver a full-step impulse.
 pub fn burn_duration_s(propellant_kg: f64, mass_flow_kg_s: f64, dt: f64) -> f64 {
-    if propellant_kg <= 0.0 || mass_flow_kg_s <= 0.0 || dt <= 0.0 {
+    if !propellant_kg.is_finite()
+        || !mass_flow_kg_s.is_finite()
+        || !dt.is_finite()
+        || propellant_kg <= 0.0
+        || mass_flow_kg_s <= 0.0
+        || dt <= 0.0
+    {
         return 0.0;
     }
     (propellant_kg / mass_flow_kg_s).min(dt)

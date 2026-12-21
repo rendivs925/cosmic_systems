@@ -888,6 +888,40 @@ mod tests {
     }
 
     #[test]
+    fn non_finite_or_negative_consumption_inputs_fail_closed() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -5.0, 0.0] {
+            let consumption = consume_propellant(bad, 10.0, 1.0);
+            assert_eq!(consumption.remaining_kg, 0.0);
+            assert_eq!(consumption.consumed_kg, 0.0);
+            assert_eq!(consume_propellant(100.0, bad, 1.0).remaining_kg, 100.0);
+            assert_eq!(consume_propellant(100.0, bad, 1.0).consumed_kg, 0.0);
+            assert_eq!(consume_propellant(100.0, 10.0, bad).remaining_kg, 100.0);
+            assert_eq!(consume_propellant(100.0, 10.0, bad).consumed_kg, 0.0);
+
+            assert_eq!(burn_duration_s(bad, 10.0, 1.0), 0.0);
+            assert_eq!(burn_duration_s(100.0, bad, 1.0), 0.0);
+            assert_eq!(burn_duration_s(100.0, 10.0, bad), 0.0);
+
+            assert_eq!(thrust_from_isp(bad, 311.0), 0.0);
+            assert_eq!(thrust_from_isp(10.0, bad as f32), 0.0);
+            assert_eq!(mass_flow_from_thrust(bad, 311.0), 0.0);
+            assert_eq!(mass_flow_from_thrust(1_000.0, bad as f32), 0.0);
+        }
+        // A negative mass flow or duration must not create propellant.
+        let negative_flow = consume_propellant(100.0, -10.0, 1.0);
+        assert_eq!(negative_flow.remaining_kg, 100.0);
+        assert_eq!(negative_flow.consumed_kg, 0.0);
+        let zero_isp = mass_flow_from_thrust(1_000.0, 0.0);
+        assert_eq!(zero_isp, 0.0);
+
+        // Normal positive inputs retain the established behavior.
+        let valid = consume_propellant(1_000.0, 250.0, 2.0);
+        assert!((valid.remaining_kg - 500.0).abs() < 1e-6);
+        assert!((valid.consumed_kg - 500.0).abs() < 1e-6);
+        assert!((burn_duration_s(5.0, 10.0, 1.0) - 0.5).abs() < 1e-12);
+    }
+
+    #[test]
     fn non_finite_propulsion_inputs_fail_closed() {
         let engine = engine_with_throttle(0.0, 1.0);
         let zero = EngineOperatingPoint {
