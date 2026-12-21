@@ -2756,6 +2756,32 @@ Regression tests `non_finite_or_invalid_rcs_inputs_fail_closed`,
 `corrupt_rcs_cluster_fails_closed_without_propellant_draw` cover the domain and
 ECS allocation paths. Committed flight baselines are unchanged.
 
+## SC-60 — Guidance could panic or inject NaN on non-finite state and limits
+
+The landing and entry guidance functions assumed finite, physically valid
+inputs. `powered_descent_guidance_convex` called `f64::clamp(min_thrust_n,
+max_thrust_n)`, which panics when the minimum exceeds the maximum or either
+limit is `NaN`; non-finite position, velocity, mass, gravity, bank angle, or
+config limits propagated into `NaN` thrust, attitude, bank commands, or range
+errors. `terminal_landing_guidance` could advance its burn-sequence latch from
+invalid state. In `EntryBurnSequence::advance`, a corrupt plan or non-finite
+altitude while already burning returned `Burn` indefinitely instead of cutting
+off. The shared attitude helpers also propagated non-finite or zero direction
+vectors and non-finite current attitudes into non-finite target quaternions.
+
+Landing, entry, recovery-burn, and attitude guidance now validate state,
+configuration limits, physical limits, and plan values before use. Invalid inputs
+fail closed: zero thrust with a finite neutral/vertical attitude, preserved
+burn latch for an invalid terminal state, zero bank angle and range errors, no
+new entry-burn ignition with cutoff (`Complete`) for an already-started burn,
+and identity/held finite quaternions for invalid attitude helpers. Finite valid
+inputs retain their previous values. Regression tests
+`landing_guidance_fails_closed_on_non_finite_or_invalid_inputs`,
+`entry_guidance_fails_closed_on_non_finite_state_and_limits`,
+`attitude_helpers_fail_closed_on_non_finite_or_zero_inputs`, and
+`invalid_entry_state_or_plan_never_ignites_and_cuts_off_a_started_burn` cover
+the domain paths. Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

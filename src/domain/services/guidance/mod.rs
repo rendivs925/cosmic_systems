@@ -1096,4 +1096,292 @@ mod tests {
             "a target beyond the ignition envelope must not burn propellant"
         );
     }
+
+    #[test]
+    fn landing_guidance_fails_closed_on_non_finite_or_invalid_inputs() {
+        let up = DVec3::X;
+        let target = up * 6_371_000.0;
+        let position = target + up * 100.0;
+        let velocity = -up * 20.0;
+        let config = DescentGuidanceConfig::default();
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                default_surface_landing_target(DVec3::new(bad, 0.0, 0.0), 6_371_000.0),
+                DVec3::ZERO
+            );
+            assert_eq!(default_surface_landing_target(position, bad), DVec3::ZERO);
+
+            // Terminal guidance must not mutate the burn latch or return NaN
+            // thrust when any state or parameter is non-finite.
+            let mut sequence = LandingBurnSequence::Retrograde;
+            let cases = [
+                terminal_landing_guidance(
+                    DVec3::new(bad, 0.0, 0.0),
+                    velocity,
+                    target,
+                    100.0,
+                    30_000.0,
+                    845_000.0,
+                    9.81,
+                    &mut sequence,
+                ),
+                terminal_landing_guidance(
+                    position,
+                    DVec3::new(bad, 0.0, 0.0),
+                    target,
+                    100.0,
+                    30_000.0,
+                    845_000.0,
+                    9.81,
+                    &mut sequence,
+                ),
+                terminal_landing_guidance(
+                    position,
+                    velocity,
+                    DVec3::new(bad, 0.0, 0.0),
+                    100.0,
+                    30_000.0,
+                    845_000.0,
+                    9.81,
+                    &mut sequence,
+                ),
+                terminal_landing_guidance(
+                    position,
+                    velocity,
+                    target,
+                    bad,
+                    30_000.0,
+                    845_000.0,
+                    9.81,
+                    &mut sequence,
+                ),
+                terminal_landing_guidance(
+                    position,
+                    velocity,
+                    target,
+                    100.0,
+                    bad,
+                    845_000.0,
+                    9.81,
+                    &mut sequence,
+                ),
+                terminal_landing_guidance(
+                    position,
+                    velocity,
+                    target,
+                    100.0,
+                    30_000.0,
+                    bad,
+                    9.81,
+                    &mut sequence,
+                ),
+                terminal_landing_guidance(
+                    position,
+                    velocity,
+                    target,
+                    100.0,
+                    30_000.0,
+                    845_000.0,
+                    bad,
+                    &mut sequence,
+                ),
+            ];
+            for (thrust, attitude) in cases {
+                assert!(thrust.is_finite());
+                assert_eq!(thrust, DVec3::ZERO);
+                assert!(attitude.is_finite());
+            }
+            assert_eq!(sequence, LandingBurnSequence::Retrograde);
+
+            let (thrust, attitude) = powered_descent_guidance(
+                DVec3::new(bad, 0.0, 0.0),
+                velocity,
+                target,
+                30_000.0,
+                845_000.0,
+                0.3,
+                1.0 / 64.0,
+                &config,
+            );
+            assert_eq!(thrust, DVec3::ZERO);
+            assert!(attitude.is_finite());
+
+            let (thrust, attitude, burn_altitude, should_burn) =
+                suicide_burn_guidance(position, velocity, target, bad, 845_000.0, 9.81);
+            assert_eq!(thrust, DVec3::ZERO);
+            assert!(attitude.is_finite());
+            assert_eq!(burn_altitude, 0.0);
+            assert!(!should_burn);
+
+            let (thrust, attitude) =
+                hover_slam_guidance(position, velocity, target, bad, 845_000.0, 9.81, -1.0);
+            assert_eq!(thrust, DVec3::ZERO);
+            assert!(attitude.is_finite());
+        }
+
+        for mass in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let (thrust, attitude) =
+                hover_slam_guidance(position, velocity, target, mass, 845_000.0, 9.81, -1.0);
+            assert_eq!(thrust, DVec3::ZERO);
+            assert!(attitude.is_finite());
+        }
+        for thrust_limit in [0.0, f64::NAN, f64::INFINITY, -1.0] {
+            let (thrust, attitude, burn_altitude, should_burn) =
+                suicide_burn_guidance(position, velocity, target, 30_000.0, thrust_limit, 9.81);
+            assert_eq!(thrust, DVec3::ZERO);
+            assert!(attitude.is_finite());
+            assert_eq!(burn_altitude, 0.0);
+            assert!(!should_burn);
+        }
+
+        // Convex descent previously panicked when min thrust exceeded max
+        // thrust through f64::clamp; invalid limits now fail closed.
+        for (min_thrust, max_thrust) in [
+            (2_000.0, 1_000.0),
+            (f64::NAN, 1_000.0),
+            (100.0, f64::NAN),
+            (100.0, f64::INFINITY),
+            (-1.0, 1_000.0),
+        ] {
+            let (thrust, attitude) = powered_descent_guidance_convex(
+                position, velocity, target, 30_000.0, max_thrust, min_thrust, 0.3, 9.81, 10.0,
+            );
+            assert_eq!(thrust, DVec3::ZERO);
+            assert!(attitude.is_finite());
+        }
+        let (thrust, attitude) = powered_descent_guidance_convex(
+            position,
+            velocity,
+            target,
+            30_000.0,
+            845_000.0,
+            100_000.0,
+            0.3,
+            9.81,
+            f64::NAN,
+        );
+        assert_eq!(thrust, DVec3::ZERO);
+        assert!(attitude.is_finite());
+    }
+
+    #[test]
+    fn entry_guidance_fails_closed_on_non_finite_state_and_limits() {
+        let config = DescentGuidanceConfig::default();
+        let radius_m = 6_371_000.0;
+        let position = DVec3::X * (radius_m + 80_000.0);
+        let velocity = DVec3::Y * 3_000.0;
+        let target = DVec3::X * radius_m;
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                reentry_bank_angle(bad, 3_000.0, 10_000.0, 100_000.0, 2.0, &config, 0.0),
+                0.0
+            );
+            assert_eq!(
+                reentry_bank_angle(80_000.0, bad, 10_000.0, 100_000.0, 2.0, &config, 0.0),
+                0.0
+            );
+            assert_eq!(
+                reentry_bank_angle(80_000.0, 3_000.0, bad, 100_000.0, 2.0, &config, 0.0),
+                0.0
+            );
+            assert_eq!(
+                reentry_bank_angle(80_000.0, 3_000.0, 10_000.0, bad, 2.0, &config, 0.0),
+                0.0
+            );
+            assert_eq!(
+                reentry_bank_angle(80_000.0, 3_000.0, 10_000.0, 100_000.0, bad, &config, 0.0),
+                0.0
+            );
+            assert_eq!(
+                reentry_bank_angle(80_000.0, 3_000.0, 10_000.0, 100_000.0, 2.0, &config, bad),
+                0.0
+            );
+            assert_eq!(
+                reentry_bank_angle_enhanced(
+                    80_000.0, 3_000.0, 10_000.0, 100_000.0, 2.0, &config, bad, 0.0, 0.5,
+                ),
+                0.0
+            );
+            assert_eq!(
+                reentry_bank_angle_enhanced(
+                    80_000.0, 3_000.0, 10_000.0, 100_000.0, 2.0, &config, 0.0, 0.0, bad,
+                ),
+                0.0
+            );
+            let errors = target_surface_range_errors_m(
+                DVec3::new(bad, 0.0, 0.0),
+                velocity,
+                target,
+                radius_m,
+            );
+            assert_eq!(errors.crossrange_m, 0.0);
+            assert_eq!(errors.downrange_m, 0.0);
+            let errors = target_surface_range_errors_m(
+                DVec3::new(radius_m, 0.0, 0.0),
+                DVec3::new(bad, 0.0, 0.0),
+                target,
+                radius_m,
+            );
+            assert_eq!(errors.crossrange_m, 0.0);
+            assert_eq!(errors.downrange_m, 0.0);
+            let errors = target_surface_range_errors_m(
+                position,
+                velocity,
+                DVec3::new(bad, 0.0, 0.0),
+                radius_m,
+            );
+            assert_eq!(errors.crossrange_m, 0.0);
+            assert_eq!(errors.downrange_m, 0.0);
+            let errors = target_surface_range_errors_m(position, velocity, target, bad);
+            assert_eq!(errors.crossrange_m, 0.0);
+            assert_eq!(errors.downrange_m, 0.0);
+
+            // Non-finite state cannot advance a descent phase.
+            assert_eq!(
+                advance_descent_phase(
+                    RocketMissionState::PoweredDescent,
+                    bad,
+                    1.0,
+                    100.0,
+                    true,
+                    true,
+                    &config,
+                ),
+                RocketMissionState::PoweredDescent
+            );
+            assert_eq!(
+                advance_descent_phase(
+                    RocketMissionState::ReentryCorridor,
+                    5_000.0,
+                    200.0,
+                    bad,
+                    true,
+                    true,
+                    &config,
+                ),
+                RocketMissionState::ReentryCorridor
+            );
+        }
+
+        for mutate in [
+            |c: &mut DescentGuidanceConfig| c.max_g_load = f64::NAN,
+            |c: &mut DescentGuidanceConfig| c.max_dynamic_pressure_pa = f64::INFINITY,
+            |c: &mut DescentGuidanceConfig| c.max_heat_flux_w_m2 = -1.0,
+        ] {
+            let mut corrupt = DescentGuidanceConfig::default();
+            mutate(&mut corrupt);
+            assert_eq!(
+                reentry_bank_angle(80_000.0, 3_000.0, 10_000.0, 100_000.0, 2.0, &corrupt, 0.0),
+                0.0
+            );
+            assert_eq!(
+                reentry_bank_angle_enhanced(
+                    80_000.0, 3_000.0, 10_000.0, 100_000.0, 2.0, &corrupt, 0.0, 0.0, 0.5
+                ),
+                0.0
+            );
+        }
+    }
 }

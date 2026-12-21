@@ -4,6 +4,30 @@ use super::attitude::attitude_from_direction;
 use super::entry::DescentGuidanceConfig;
 use crate::domain::math::{DQuat, DVec3};
 
+fn valid_landing_position(position_m: DVec3) -> bool {
+    if !position_m.is_finite() {
+        return false;
+    }
+    let length_squared = position_m.length_squared();
+    length_squared.is_finite() && length_squared > 1e-12
+}
+
+fn landing_state_is_valid(
+    position_m: DVec3,
+    velocity_mps: DVec3,
+    target_position_m: DVec3,
+) -> bool {
+    valid_landing_position(position_m) && velocity_mps.is_finite() && target_position_m.is_finite()
+}
+
+fn fail_closed_landing_attitude(position_m: DVec3) -> DQuat {
+    if valid_landing_position(position_m) {
+        attitude_from_direction(position_m.normalize())
+    } else {
+        DQuat::IDENTITY
+    }
+}
+
 /// Powered descent guidance using lossless convexification (simplified).
 /// Computes thrust vector and attitude to land at target with minimum fuel.
 #[expect(
@@ -20,6 +44,20 @@ pub fn powered_descent_guidance(
     _dt: f64,
     config: &DescentGuidanceConfig,
 ) -> (DVec3, DQuat) {
+    if !landing_state_is_valid(position_m, velocity_mps, target_position_m)
+        || !mass_kg.is_finite()
+        || mass_kg <= 0.0
+        || !max_thrust_n.is_finite()
+        || max_thrust_n < 0.0
+        || !max_thrust_angle_rad.is_finite()
+        || !(0.0..=std::f64::consts::PI).contains(&max_thrust_angle_rad)
+        || !_dt.is_finite()
+        || _dt < 0.0
+        || !config.terminal_descent_altitude_m.is_finite()
+        || config.terminal_descent_altitude_m < 0.0
+    {
+        return (DVec3::ZERO, fail_closed_landing_attitude(position_m));
+    }
     // Time-to-go estimate.
     let altitude = position_m.length();
     let vertical_vel = velocity_mps.dot(position_m.normalize_or_zero());
@@ -66,7 +104,15 @@ pub fn powered_descent_guidance(
 /// surface. `position_m * altitude / radius` incorrectly targets a point near
 /// the center instead of the surface.
 pub fn default_surface_landing_target(position_m: DVec3, surface_radius_m: f64) -> DVec3 {
-    position_m.normalize_or_zero() * surface_radius_m.max(0.0)
+    let length_squared = position_m.length_squared();
+    if !position_m.is_finite()
+        || !length_squared.is_finite()
+        || !surface_radius_m.is_finite()
+        || surface_radius_m <= 0.0
+    {
+        return DVec3::ZERO;
+    }
+    position_m.normalize_or_zero() * surface_radius_m
 }
 
 /// Suicide burn / hover-slam terminal guidance.
@@ -80,14 +126,37 @@ pub fn suicide_burn_guidance(
     max_thrust_n: f64,
     gravity_accel_mps2: f64,
 ) -> (DVec3, DQuat, f64, bool) {
-    let up_dir = position_m.normalize_or_zero();
+    if !landing_state_is_valid(position_m, velocity_mps, target_position_m)
+        || !mass_kg.is_finite()
+        || mass_kg <= 0.0
+        || !max_thrust_n.is_finite()
+        || max_thrust_n <= 0.0
+        || !gravity_accel_mps2.is_finite()
+        || gravity_accel_mps2 < 0.0
+    {
+        return (
+            DVec3::ZERO,
+            fail_closed_landing_attitude(position_m),
+            0.0,
+            false,
+        );
+    }
+    let max_accel = max_thrust_n / mass_kg;
+    if !max_accel.is_finite() || max_accel <= 0.0 {
+        return (
+            DVec3::ZERO,
+            fail_closed_landing_attitude(position_m),
+            0.0,
+            false,
+        );
+    }
+    let up_dir = position_m.normalize();
     let altitude = (position_m - target_position_m).length();
     let vertical_vel = velocity_mps.dot(up_dir);
     let horizontal_vel_vec = velocity_mps - up_dir * vertical_vel;
     let horizontal_speed = horizontal_vel_vec.length();
 
     // Time to cancel vertical velocity at max thrust (with gravity).
-    let max_accel = max_thrust_n / mass_kg;
     let net_decel = max_accel - gravity_accel_mps2;
 
     // Suicide burn altitude: h = v² / (2a) for constant deceleration.
@@ -135,12 +204,16 @@ pub fn suicide_burn_guidance(
     // Attitude aligns body +Y with thrust direction.
     let attitude = DQuat::from_rotation_arc(DVec3::Y, thrust_dir);
 
-    (
-        thrust_dir * thrust_mag,
-        attitude,
-        total_suicide_altitude,
-        should_burn,
-    )
+    let thrust = thrust_dir * thrust_mag;
+    if !thrust.is_finite() || !attitude.is_finite() || !total_suicide_altitude.is_finite() {
+        return (
+            DVec3::ZERO,
+            fail_closed_landing_attitude(position_m),
+            0.0,
+            false,
+        );
+    }
+    (thrust, attitude, total_suicide_altitude, should_burn)
 }
 
 /// Hover-slam guidance: maintain a constant descent rate while nulling horizontal velocity.
@@ -154,7 +227,18 @@ pub fn hover_slam_guidance(
     gravity_accel_mps2: f64,
     target_descent_rate_mps: f64,
 ) -> (DVec3, DQuat) {
-    let up_dir = position_m.normalize_or_zero();
+    if !landing_state_is_valid(position_m, velocity_mps, target_position_m)
+        || !mass_kg.is_finite()
+        || mass_kg <= 0.0
+        || !max_thrust_n.is_finite()
+        || max_thrust_n < 0.0
+        || !gravity_accel_mps2.is_finite()
+        || gravity_accel_mps2 < 0.0
+        || !target_descent_rate_mps.is_finite()
+    {
+        return (DVec3::ZERO, fail_closed_landing_attitude(position_m));
+    }
+    let up_dir = position_m.normalize();
     let _altitude = (position_m - target_position_m).length();
     let vertical_vel = velocity_mps.dot(up_dir);
     let horizontal_vel_vec = velocity_mps - up_dir * vertical_vel;
@@ -254,10 +338,24 @@ pub fn terminal_landing_guidance(
 ) -> (DVec3, DQuat) {
     const MAX_TILT_RAD: f64 = 12.0_f64.to_radians();
     const LANDING_MARGIN_M: f64 = 15.0;
-    let up_dir = position_m.normalize_or_zero();
+    if !landing_state_is_valid(position_m, velocity_mps, target_position_m)
+        || !radar_altitude_m.is_finite()
+        || !mass_kg.is_finite()
+        || mass_kg <= 0.0
+        || !max_thrust_n.is_finite()
+        || max_thrust_n < 0.0
+        || !gravity_accel_mps2.is_finite()
+        || gravity_accel_mps2 < 0.0
+    {
+        return (DVec3::ZERO, fail_closed_landing_attitude(position_m));
+    }
+    let up_dir = position_m.normalize();
     let mass_kg = mass_kg.max(1.0);
     let max_accel_mps2 = (max_thrust_n / mass_kg).max(0.0);
-    if up_dir.length_squared() <= 1e-12 || max_accel_mps2 <= gravity_accel_mps2 {
+    if !max_accel_mps2.is_finite()
+        || up_dir.length_squared() <= 1e-12
+        || max_accel_mps2 <= gravity_accel_mps2
+    {
         return (DVec3::ZERO, attitude_from_direction(up_dir));
     }
 
@@ -357,7 +455,23 @@ pub fn powered_descent_guidance_convex(
     gravity_accel_mps2: f64,
     time_to_go_s: f64,
 ) -> (DVec3, DQuat) {
-    let up_dir = position_m.normalize_or_zero();
+    if !landing_state_is_valid(position_m, velocity_mps, target_position_m)
+        || !mass_kg.is_finite()
+        || mass_kg <= 0.0
+        || !max_thrust_n.is_finite()
+        || !min_thrust_n.is_finite()
+        || min_thrust_n < 0.0
+        || max_thrust_n < min_thrust_n
+        || !max_thrust_angle_rad.is_finite()
+        || !(0.0..=std::f64::consts::PI).contains(&max_thrust_angle_rad)
+        || !gravity_accel_mps2.is_finite()
+        || gravity_accel_mps2 < 0.0
+        || !time_to_go_s.is_finite()
+        || time_to_go_s < 0.0
+    {
+        return (DVec3::ZERO, fail_closed_landing_attitude(position_m));
+    }
+    let up_dir = position_m.normalize();
 
     // State relative to target.
     let r_rel = position_m - target_position_m;

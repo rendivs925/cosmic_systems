@@ -92,6 +92,22 @@ impl EntryBurnSequence {
         if self.complete {
             return EntryBurnCommand::Complete;
         }
+        let plan_valid = plan.start_altitude_m.is_finite()
+            && plan.end_altitude_m.is_finite()
+            && plan.start_altitude_m > plan.end_altitude_m
+            && plan.min_speed_mps.is_finite()
+            && plan.min_speed_mps >= 0.0;
+        if !altitude_m.is_finite()
+            || !radial_speed_mps.is_finite()
+            || !airspeed_mps.is_finite()
+            || !plan_valid
+        {
+            if self.started {
+                self.complete = true;
+                return EntryBurnCommand::Complete;
+            }
+            return EntryBurnCommand::Coast;
+        }
         if self.started {
             if altitude_m <= plan.end_altitude_m {
                 self.complete = true;
@@ -161,6 +177,80 @@ mod tests {
                 EntryBurnCommand::Coast
             );
             assert!(!sequence.started);
+        }
+    }
+
+    #[test]
+    fn invalid_entry_state_or_plan_never_ignites_and_cuts_off_a_started_burn() {
+        let plan = EntryBurnPlan::FALCON9_DOWNRANGE;
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut sequence = EntryBurnSequence::default();
+            assert_eq!(
+                sequence.advance(bad, -600.0, 2_300.0, &plan),
+                EntryBurnCommand::Coast
+            );
+            assert!(!sequence.started);
+            assert!(!sequence.complete);
+
+            let mut sequence = EntryBurnSequence::default();
+            assert_eq!(
+                sequence.advance(69_000.0, bad, 2_300.0, &plan),
+                EntryBurnCommand::Coast
+            );
+            assert!(!sequence.started);
+
+            let mut sequence = EntryBurnSequence::default();
+            assert_eq!(
+                sequence.advance(69_000.0, -600.0, bad, &plan),
+                EntryBurnCommand::Coast
+            );
+            assert!(!sequence.started);
+
+            let mut started = EntryBurnSequence {
+                started: true,
+                complete: false,
+            };
+            assert_eq!(
+                started.advance(bad, -600.0, 2_300.0, &plan),
+                EntryBurnCommand::Complete
+            );
+            assert!(started.complete);
+        }
+
+        // Corrupt bands/plan cannot keep an already-lit entry burn burning.
+        for corrupt_plan in [
+            EntryBurnPlan {
+                end_altitude_m: f64::NAN,
+                ..plan
+            },
+            EntryBurnPlan {
+                start_altitude_m: f64::NAN,
+                ..plan
+            },
+            EntryBurnPlan {
+                end_altitude_m: plan.start_altitude_m,
+                ..plan
+            },
+            EntryBurnPlan {
+                min_speed_mps: f64::NAN,
+                ..plan
+            },
+        ] {
+            let mut sequence = EntryBurnSequence::default();
+            assert_eq!(
+                sequence.advance(69_000.0, -600.0, 2_300.0, &corrupt_plan),
+                EntryBurnCommand::Coast
+            );
+            assert!(!sequence.started);
+            let mut started = EntryBurnSequence {
+                started: true,
+                complete: false,
+            };
+            assert_eq!(
+                started.advance(64_000.0, -600.0, 2_300.0, &corrupt_plan),
+                EntryBurnCommand::Complete
+            );
+            assert!(started.complete);
         }
     }
 

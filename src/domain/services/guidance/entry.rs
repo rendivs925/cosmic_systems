@@ -38,6 +38,15 @@ impl Default for DescentGuidanceConfig {
 }
 
 /// Per-body descent guidance configurations.
+fn descent_limits_are_valid(config: &DescentGuidanceConfig) -> bool {
+    config.max_g_load.is_finite()
+        && config.max_g_load >= 0.0
+        && config.max_dynamic_pressure_pa.is_finite()
+        && config.max_dynamic_pressure_pa >= 0.0
+        && config.max_heat_flux_w_m2.is_finite()
+        && config.max_heat_flux_w_m2 >= 0.0
+}
+
 impl DescentGuidanceConfig {
     pub fn for_body(name: &str) -> Self {
         match name {
@@ -75,6 +84,15 @@ pub fn advance_descent_phase(
     has_active_engines: bool,
     config: &DescentGuidanceConfig,
 ) -> RocketMissionState {
+    if !altitude_m.is_finite()
+        || !velocity_mps.is_finite()
+        || !dynamic_pressure_pa.is_finite()
+        || !config.entry_interface_altitude_m.is_finite()
+        || !config.terminal_descent_altitude_m.is_finite()
+        || !descent_limits_are_valid(config)
+    {
+        return phase;
+    }
     let terminal_descent_phase = || {
         if has_active_engines {
             RocketMissionState::PoweredDescent
@@ -138,14 +156,24 @@ pub fn advance_descent_phase(
 /// trajectory within g-load, dynamic pressure, and heat flux limits.
 /// Uses a simple bang-bang controller with predictor-corrector logic.
 pub fn reentry_bank_angle(
-    _altitude_m: f64,
-    _velocity_mps: f64,
+    altitude_m: f64,
+    velocity_mps: f64,
     dynamic_pressure_pa: f64,
     heat_flux_w_m2: f64,
     g_load: f64,
     config: &DescentGuidanceConfig,
     crossrange_remaining_m: f64,
 ) -> f64 {
+    if !altitude_m.is_finite()
+        || !velocity_mps.is_finite()
+        || !dynamic_pressure_pa.is_finite()
+        || !heat_flux_w_m2.is_finite()
+        || !g_load.is_finite()
+        || !crossrange_remaining_m.is_finite()
+        || !descent_limits_are_valid(config)
+    {
+        return 0.0;
+    }
     // Compute constraint margins.
     let g_margin = config.max_g_load - g_load;
     let q_margin = config.max_dynamic_pressure_pa - dynamic_pressure_pa;
@@ -196,7 +224,14 @@ pub fn target_surface_range_errors_m(
     target_position_m: DVec3,
     reference_radius_m: f64,
 ) -> SurfaceRangeErrors {
-    if reference_radius_m <= 0.0
+    if !reference_radius_m.is_finite()
+        || reference_radius_m <= 0.0
+        || !position_m.is_finite()
+        || !velocity_mps.is_finite()
+        || !target_position_m.is_finite()
+        || !position_m.length_squared().is_finite()
+        || !velocity_mps.length_squared().is_finite()
+        || !target_position_m.length_squared().is_finite()
         || position_m.length_squared() <= 0.0
         || velocity_mps.length_squared() <= 0.0
         || target_position_m.length_squared() <= 0.0
@@ -237,8 +272,8 @@ pub fn target_surface_range_errors_m(
     reason = "The reentry model accepts independent measured state and constraint inputs."
 )]
 pub fn reentry_bank_angle_enhanced(
-    _altitude_m: f64,
-    _velocity_mps: f64,
+    altitude_m: f64,
+    velocity_mps: f64,
     dynamic_pressure_pa: f64,
     heat_flux_w_m2: f64,
     g_load: f64,
@@ -247,6 +282,18 @@ pub fn reentry_bank_angle_enhanced(
     downrange_remaining_m: f64,
     reference_bank_rad: f64,
 ) -> f64 {
+    if !altitude_m.is_finite()
+        || !velocity_mps.is_finite()
+        || !dynamic_pressure_pa.is_finite()
+        || !heat_flux_w_m2.is_finite()
+        || !g_load.is_finite()
+        || !crossrange_remaining_m.is_finite()
+        || !downrange_remaining_m.is_finite()
+        || !reference_bank_rad.is_finite()
+        || !descent_limits_are_valid(config)
+    {
+        return 0.0;
+    }
     // Constraint margins.
     let g_margin = config.max_g_load - g_load;
     let q_margin = config.max_dynamic_pressure_pa - dynamic_pressure_pa;
