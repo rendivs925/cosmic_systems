@@ -598,6 +598,105 @@ mod tests {
         }
     }
 
+    #[test]
+    fn non_finite_flight_state_yields_zero_control_commands() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(SimulationTime::new(1.0 / 64.0));
+        let mut propulsion = recoverable_propulsion();
+        for engine in &mut propulsion.vehicle.stages[0].engines {
+            engine.state = EngineState::Running;
+        }
+        let mut dynamics = RocketDynamicsState::new(
+            DVec3::X * 6_371_100.0,
+            DVec3::ZERO,
+            DQuat::IDENTITY,
+            30_000.0,
+            DMat3::from_diagonal(DVec3::splat(1.0e6)),
+            DVec3::ZERO,
+        );
+        dynamics.angular_velocity_radps = DVec3::new(f64::NAN, 0.0, 0.0);
+        let entity = app
+            .world_mut()
+            .spawn((
+                RocketCommands {
+                    target_attitude: DQuat::from_rotation_x(0.2),
+                    ..Default::default()
+                },
+                RocketPhysicsState { dynamics },
+                propulsion,
+                RocketGeometry {
+                    radius_m: 1.85,
+                    height_m: 70.0,
+                    lower_extent_y_m: -35.0,
+                },
+                RocketFlightConditions::default(),
+                RocketAutopilot::default(),
+                RocketMissionState::Orbit,
+                TorqueAccumulator::default(),
+            ))
+            .id();
+        app.add_systems(Update, control_system);
+        app.update();
+
+        let commands = app.world().get::<RocketCommands>(entity).unwrap();
+        assert_eq!(commands.gimbal_pitch_cmd_rad, 0.0);
+        assert_eq!(commands.gimbal_yaw_cmd_rad, 0.0);
+        assert_eq!(commands.rcs_torque_cmd_body, DVec3::ZERO);
+        assert!(commands.gimbal_pitch_cmd_rad.is_finite());
+        assert!(commands.gimbal_yaw_cmd_rad.is_finite());
+        assert!(commands.rcs_torque_cmd_body.is_finite());
+        let autopilot = app.world().get::<RocketAutopilot>(entity).unwrap();
+        assert_eq!(autopilot.integral, DVec3::ZERO);
+    }
+
+    #[test]
+    fn non_finite_actuation_commands_fail_closed() {
+        const DT: f64 = 1.0 / 64.0;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(SimulationTime::new(DT));
+        app.add_message::<EngineIgnitionEvent>();
+        app.add_message::<EngineCutoffEvent>();
+        let mut propulsion = recoverable_propulsion();
+        propulsion.throttle = 0.4;
+        for engine in &mut propulsion.vehicle.stages[0].engines {
+            engine.state = EngineState::Running;
+        }
+        let entity = app
+            .world_mut()
+            .spawn((
+                RocketCommands {
+                    throttle_cmd: f32::NAN,
+                    gimbal_pitch_cmd_rad: f32::NAN,
+                    gimbal_yaw_cmd_rad: f32::INFINITY,
+                    rcs_torque_cmd_body: DVec3::new(f64::NAN, f64::INFINITY, 100.0),
+                    ..Default::default()
+                },
+                propulsion,
+                TorqueAccumulator::default(),
+                RocketAutopilot::default(),
+                RocketMissionState::Orbit,
+            ))
+            .id();
+        app.add_systems(Update, actuation_system);
+        app.update();
+
+        let propulsion = app.world().get::<RocketPropulsion>(entity).unwrap();
+        assert_eq!(propulsion.throttle, 0.0);
+        assert_eq!(propulsion.gimbal_pitch_rad, 0.0);
+        assert_eq!(propulsion.gimbal_yaw_rad, 0.0);
+        assert!(propulsion.throttle.is_finite());
+        assert!(propulsion.gimbal_pitch_rad.is_finite());
+        assert!(propulsion.gimbal_yaw_rad.is_finite());
+        let torque = app
+            .world()
+            .get::<TorqueAccumulator>(entity)
+            .unwrap()
+            .torque_nm();
+        assert_eq!(torque, DVec3::new(0.0, 0.0, 100.0));
+    }
+
     fn recoverable_propulsion() -> RocketPropulsion {
         let vehicle = Rocket::falcon9_test_fixture();
         RocketPropulsion::for_fresh_flight(vehicle, 0.0, 0.0)

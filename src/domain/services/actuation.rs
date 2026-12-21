@@ -33,7 +33,16 @@ impl Default for ActuationLimits {
 }
 
 /// Limit a throttle command's rate of change to the actuator slew rate.
+///
+/// Non-finite current or desired throttle fails closed to zero; non-finite or
+/// negative slew limits hold the last finite throttle without slewing.
 pub fn limit_throttle_slew(current: f32, desired: f32, max_slew_per_s: f32, dt: f32) -> f32 {
+    if !current.is_finite() || !desired.is_finite() {
+        return 0.0;
+    }
+    if !max_slew_per_s.is_finite() || !dt.is_finite() || max_slew_per_s < 0.0 || dt < 0.0 {
+        return current.clamp(0.0, 1.0);
+    }
     let delta = desired - current;
     let max_delta = max_slew_per_s * dt.max(0.0);
     let bounded = delta.clamp(-max_delta, max_delta);
@@ -41,17 +50,36 @@ pub fn limit_throttle_slew(current: f32, desired: f32, max_slew_per_s: f32, dt: 
 }
 
 /// Clamp a commanded deflection to the actuator's mechanical range.
+///
+/// Non-finite commands or ranges fail closed to the neutral (zero) deflection
+/// instead of propagating `NaN` or panicking inside `f32::clamp`.
 pub fn clamp_deflection(deflection_rad: f32, max_deflection_rad: f32) -> f32 {
+    if !deflection_rad.is_finite() || !max_deflection_rad.is_finite() {
+        return 0.0;
+    }
     let max_abs = max_deflection_rad.abs();
     deflection_rad.clamp(-max_abs, max_abs)
 }
 
 /// Clamp an RCS torque command per axis to the maximum torque.
+///
+/// A non-finite or negative authority limit fails closed to zero torque;
+/// non-finite command components are zeroed independently.
 pub fn clamp_rcs_torque(torque: DVec3, max_torque_nm: f64) -> DVec3 {
+    if !max_torque_nm.is_finite() || max_torque_nm < 0.0 {
+        return DVec3::ZERO;
+    }
+    let clamp_axis = |value: f64| {
+        if value.is_finite() {
+            value.clamp(-max_torque_nm, max_torque_nm)
+        } else {
+            0.0
+        }
+    };
     DVec3::new(
-        torque.x.clamp(-max_torque_nm, max_torque_nm),
-        torque.y.clamp(-max_torque_nm, max_torque_nm),
-        torque.z.clamp(-max_torque_nm, max_torque_nm),
+        clamp_axis(torque.x),
+        clamp_axis(torque.y),
+        clamp_axis(torque.z),
     )
 }
 
@@ -107,6 +135,47 @@ mod tests {
     fn rcs_torque_is_clamped_per_axis() {
         let clamped = clamp_rcs_torque(DVec3::new(1.0e9, -2.0e9, 1.0e7), 5.0e7);
         assert_eq!(clamped, DVec3::new(5.0e7, -5.0e7, 1.0e7));
+    }
+
+    #[test]
+    fn non_finite_or_invalid_actuation_inputs_fail_closed() {
+        // Non-finite current/desired throttle fails closed to cutoff.
+        assert_eq!(limit_throttle_slew(f32::NAN, 1.0, 2.0, 0.1), 0.0);
+        assert_eq!(limit_throttle_slew(0.4, f32::NAN, 2.0, 0.1), 0.0);
+        assert_eq!(limit_throttle_slew(0.4, f32::INFINITY, 2.0, 0.1), 0.0);
+        // Broken actuator limits hold the last finite throttle without panicking.
+        assert_eq!(limit_throttle_slew(0.4, 1.0, f32::NAN, 0.1), 0.4);
+        assert_eq!(limit_throttle_slew(0.4, 1.0, f32::INFINITY, 0.1), 0.4);
+        assert_eq!(limit_throttle_slew(0.4, 1.0, 2.0, f32::INFINITY), 0.4);
+        assert_eq!(limit_throttle_slew(0.4, 1.0, -2.0, 0.1), 0.4);
+        assert_eq!(limit_throttle_slew(0.4, 1.0, 2.0, -0.1), 0.4);
+
+        // Broken deflections or ranges fail closed to neutral.
+        let range = 5.0_f32.to_radians();
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(clamp_deflection(bad, range), 0.0);
+            assert_eq!(clamp_deflection(0.1, bad), 0.0);
+        }
+
+        // Non-finite RCS components are zeroed per axis; broken authority
+        // fails closed to zero torque.
+        assert_eq!(
+            clamp_rcs_torque(DVec3::new(f64::NAN, 100.0, f64::INFINITY), 5_000.0),
+            DVec3::new(0.0, 100.0, 0.0)
+        );
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            assert_eq!(
+                clamp_rcs_torque(DVec3::new(100.0, 200.0, 300.0), bad),
+                DVec3::ZERO
+            );
+        }
+
+        // Finite valid inputs retain their established outputs.
+        assert_eq!(clamp_deflection(0.02, range), 0.02);
+        assert_eq!(
+            clamp_rcs_torque(DVec3::new(1.0, -2.0, 3.0), 5_000.0),
+            DVec3::new(1.0, -2.0, 3.0)
+        );
     }
 
     #[test]

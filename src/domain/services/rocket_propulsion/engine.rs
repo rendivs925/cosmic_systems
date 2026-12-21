@@ -20,6 +20,9 @@ pub fn mass_flow_from_thrust(thrust_n: f64, isp_s: f32) -> f64 {
 /// interpolating the configured sea-level and vacuum endpoints. With a fixed
 /// nozzle mass flow, the pressure-thrust term is linear in back pressure.
 pub fn selected_isp(isp_sea_level: f32, isp_vacuum: f32, ambient_pressure_pa: f64) -> f32 {
+    if !ambient_pressure_pa.is_finite() {
+        return 0.0;
+    }
     let t = (1.0 - (ambient_pressure_pa / SEA_LEVEL_PRESSURE_PA).clamp(0.0, 1.0)) as f32;
     isp_sea_level + (isp_vacuum - isp_sea_level) * t
 }
@@ -34,6 +37,21 @@ pub struct EngineOperatingPoint {
 
 impl EngineOperatingPoint {
     pub fn from_engine(engine: &RocketEngine, throttle: f32, ambient_pressure_pa: f64) -> Self {
+        if !throttle.is_finite()
+            || !ambient_pressure_pa.is_finite()
+            || !engine.rated_thrust_kn.is_finite()
+            || !engine.isp_sea_level.is_finite()
+            || !engine.isp_vacuum.is_finite()
+            || engine.rated_thrust_kn < 0.0
+            || engine.isp_sea_level <= 0.0
+            || engine.isp_vacuum <= 0.0
+        {
+            return Self {
+                specific_impulse_s: 0.0,
+                mass_flow_kg_s: 0.0,
+                thrust_n: 0.0,
+            };
+        }
         let rated_thrust_n =
             engine.rated_thrust_kn as f64 * 1000.0 * throttle.clamp(0.0, 1.0) as f64;
         let rated_isp_s = match engine.thrust_reference {
@@ -95,6 +113,9 @@ pub fn burn_duration_s(propellant_kg: f64, mass_flow_kg_s: f64, dt: f64) -> f64 
 /// stays zero — otherwise an engine with a positive minimum throttle could
 /// never be shut down.
 pub fn clamp_throttle_range(cmd: f32, throttle_min: f32, throttle_max: f32) -> f32 {
+    if !cmd.is_finite() || !throttle_min.is_finite() || !throttle_max.is_finite() {
+        return 0.0;
+    }
     if cmd <= 0.0 {
         return 0.0;
     }
@@ -132,6 +153,9 @@ pub fn stage_thrust_body(
     throttle: f32,
     ambient_pressure_pa: f64,
 ) -> (DVec3, f64) {
+    if !throttle.is_finite() || !ambient_pressure_pa.is_finite() {
+        return (DVec3::ZERO, 0.0);
+    }
     let throttle = throttle.clamp(0.0, 1.0);
     let mut force = DVec3::ZERO;
     let mut mass_flow = 0.0;
@@ -167,6 +191,9 @@ pub fn stage_available_thrust_body(
     throttle: f32,
     ambient_pressure_pa: f64,
 ) -> (DVec3, f64) {
+    if !throttle.is_finite() || !ambient_pressure_pa.is_finite() {
+        return (DVec3::ZERO, 0.0);
+    }
     let throttle = throttle.clamp(0.0, 1.0);
     let mut force = DVec3::ZERO;
     let mut mass_flow = 0.0;

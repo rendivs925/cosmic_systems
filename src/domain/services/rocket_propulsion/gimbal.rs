@@ -5,8 +5,12 @@ use super::engine::{engine_thrust_n, EngineOperatingPoint};
 use crate::domain::entities::rocket::{EngineState, RocketEngine};
 use crate::domain::math::{DQuat, DVec3};
 
-/// Clamp a gimbal deflection to the engine's mechanical range.
+/// Clamp a gimbal deflection to the engine's mechanical range. Non-finite or
+/// negative ranges and non-finite deflections fail closed to neutral.
 pub fn clamp_gimbal(deflection_rad: f32, gimbal_range_deg: f32) -> f32 {
+    if !deflection_rad.is_finite() || !gimbal_range_deg.is_finite() || gimbal_range_deg < 0.0 {
+        return 0.0;
+    }
     let range_rad = gimbal_range_deg.to_radians();
     deflection_rad.clamp(-range_rad, range_rad)
 }
@@ -22,6 +26,15 @@ pub fn gimbal_torque_body(
     gimbal_pitch_rad: f64,
     gimbal_yaw_rad: f64,
 ) -> DVec3 {
+    if !engine_position_m.is_finite()
+        || !center_of_mass_m.is_finite()
+        || !thrust_dir_body.is_finite()
+        || !thrust_n.is_finite()
+        || !gimbal_pitch_rad.is_finite()
+        || !gimbal_yaw_rad.is_finite()
+    {
+        return DVec3::ZERO;
+    }
     let deflected =
         gimbaled_thrust_direction_body(thrust_dir_body, gimbal_pitch_rad, gimbal_yaw_rad);
     let offset = engine_position_m - center_of_mass_m;
@@ -65,6 +78,10 @@ pub fn gimbaled_thrust_direction_body(
     gimbal_pitch_rad: f64,
     gimbal_yaw_rad: f64,
 ) -> DVec3 {
+    if !thrust_dir_body.is_finite() || !gimbal_pitch_rad.is_finite() || !gimbal_yaw_rad.is_finite()
+    {
+        return DVec3::ZERO;
+    }
     (DQuat::from_rotation_x(gimbal_pitch_rad)
         * DQuat::from_rotation_z(gimbal_yaw_rad)
         * thrust_dir_body)
@@ -112,7 +129,13 @@ pub fn allocate_gimbal_deflections_at_stage_origin(
     ambient_pressure_pa: f64,
     trim_static_torque: bool,
 ) -> (f32, f32) {
-    if engines.is_empty() {
+    if engines.is_empty()
+        || !stage_origin_in_stack_m.is_finite()
+        || !center_of_mass_m.is_finite()
+        || !torque_cmd.is_finite()
+        || !thrust_scale.is_finite()
+        || !ambient_pressure_pa.is_finite()
+    {
         return (0.0, 0.0);
     }
     const TEST_DEFLECTION_RAD: f64 = 1e-3;
@@ -144,6 +167,9 @@ pub fn allocate_gimbal_deflections_at_stage_origin(
     // affine slope around the nonzero zero-deflection operating point.
     let t_pitch = t_pitch_absolute - t_zero;
     let t_yaw = t_yaw_absolute - t_zero;
+    if !t_zero.is_finite() || !t_pitch.is_finite() || !t_yaw.is_finite() {
+        return (0.0, 0.0);
+    }
 
     // A symmetric full stage has no zero-deflection torque, and the original
     // independent-axis inversion is exact enough. A selected subset (for
@@ -185,6 +211,13 @@ pub fn stage_gimbaled_thrust_body(
     gimbal_pitch_rad: f64,
     gimbal_yaw_rad: f64,
 ) -> (DVec3, f64) {
+    if !throttle.is_finite()
+        || !ambient_pressure_pa.is_finite()
+        || !gimbal_pitch_rad.is_finite()
+        || !gimbal_yaw_rad.is_finite()
+    {
+        return (DVec3::ZERO, 0.0);
+    }
     let throttle = throttle.clamp(0.0, 1.0);
     let mut force = DVec3::ZERO;
     let mut mass_flow = 0.0;
@@ -346,5 +379,95 @@ mod tests {
             produced.z.abs() < 10.0,
             "pitch command leaked into yaw: {produced:?}"
         );
+    }
+
+    #[test]
+    fn non_finite_gimbal_inputs_fail_closed() {
+        let engine = ring_engine();
+        let commanded = DVec3::new(1.0e5, 0.0, 0.0);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(clamp_gimbal(bad as f32, 5.0), 0.0);
+            assert_eq!(clamp_gimbal(0.1, bad as f32), 0.0);
+            assert_eq!(
+                gimbaled_thrust_direction_body(DVec3::Y, bad, 0.0),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                gimbaled_thrust_direction_body(DVec3::Y, 0.0, bad),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                gimbal_torque_body(DVec3::X, DVec3::ZERO, DVec3::Y, 1_000.0, bad, 0.0),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                gimbal_torque_body(DVec3::X, DVec3::ZERO, DVec3::Y, bad, 0.0, 0.0),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                allocate_gimbal_deflections(
+                    std::slice::from_ref(&engine),
+                    DVec3::ZERO,
+                    commanded,
+                    bad as f32,
+                    bad,
+                    false
+                ),
+                (0.0, 0.0)
+            );
+            assert_eq!(
+                allocate_gimbal_deflections(
+                    std::slice::from_ref(&engine),
+                    DVec3::ZERO,
+                    DVec3::new(bad, 0.0, 0.0),
+                    1.0,
+                    0.0,
+                    false
+                ),
+                (0.0, 0.0)
+            );
+            let (force, flow) = stage_gimbaled_thrust_body(
+                std::slice::from_ref(&engine),
+                bad as f32,
+                0.0,
+                0.0,
+                0.0,
+            );
+            assert_eq!((force, flow), (DVec3::ZERO, 0.0));
+            let (force, flow) =
+                stage_gimbaled_thrust_body(std::slice::from_ref(&engine), 1.0, bad, 0.0, 0.0);
+            assert_eq!((force, flow), (DVec3::ZERO, 0.0));
+            assert_eq!(
+                stage_gimbal_torque_body(
+                    std::slice::from_ref(&engine),
+                    DVec3::ZERO,
+                    DVec3::ZERO,
+                    1.0,
+                    bad,
+                    0.0,
+                    0.0
+                ),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                stage_gimbal_torque_body(
+                    std::slice::from_ref(&engine),
+                    DVec3::ZERO,
+                    DVec3::ZERO,
+                    bad as f32,
+                    0.0,
+                    0.0,
+                    0.0
+                ),
+                DVec3::ZERO
+            );
+        }
+        assert_eq!(clamp_gimbal(0.1, -5.0), 0.0);
+
+        // Valid inputs retain nonzero authority.
+        assert!(clamp_gimbal(1.0, 5.0) > 0.0);
+        let (force, flow) =
+            stage_gimbaled_thrust_body(std::slice::from_ref(&engine), 1.0, 0.0, 0.0, 0.0);
+        assert!(force.length() > 0.0 && flow > 0.0);
     }
 }

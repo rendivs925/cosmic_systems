@@ -69,6 +69,9 @@ fn shortest_target_error_rotation(target: DQuat, current: DQuat) -> DQuat {
 /// shortest rotation the vehicle must perform about its own body axes to reach
 /// the target attitude.
 pub fn attitude_error_body(target: DQuat, current: DQuat) -> DVec3 {
+    if !target.is_finite() || !current.is_finite() {
+        return DVec3::ZERO;
+    }
     let q_err = shortest_target_error_rotation(target, current);
     let axis = q_err.xyz();
     let len = axis.length();
@@ -84,6 +87,9 @@ pub fn attitude_error_body(target: DQuat, current: DQuat) -> DVec3 {
 /// The attitude error magnitude in radians, in `[0, π]` after resolving the
 /// quaternion double cover to the shortest rotation.
 pub fn attitude_error_angle(target: DQuat, current: DQuat) -> f64 {
+    if !target.is_finite() || !current.is_finite() {
+        return 0.0;
+    }
     let q_err = shortest_target_error_rotation(target, current);
     2.0 * q_err.xyz().length().atan2(q_err.w)
 }
@@ -95,7 +101,21 @@ pub fn integral_with_anti_windup(
     dt: f64,
     integral_clamp: f64,
 ) -> DVec3 {
+    if !integral.is_finite() {
+        return DVec3::ZERO;
+    }
+    if !error_body.is_finite()
+        || !dt.is_finite()
+        || dt < 0.0
+        || !integral_clamp.is_finite()
+        || integral_clamp < 0.0
+    {
+        return integral;
+    }
     let updated = integral + error_body * dt;
+    if !updated.is_finite() {
+        return integral;
+    }
     if updated.length() > integral_clamp {
         updated.normalize() * integral_clamp
     } else {
@@ -103,8 +123,12 @@ pub fn integral_with_anti_windup(
     }
 }
 
-/// Clamp a commanded torque to a maximum magnitude.
+/// Clamp a commanded torque to a maximum magnitude. Non-finite torques or
+/// limits fail closed to zero torque.
 pub fn clamp_torque(torque: DVec3, max_torque_nm: f64) -> DVec3 {
+    if !torque.is_finite() || !max_torque_nm.is_finite() {
+        return DVec3::ZERO;
+    }
     let len = torque.length();
     if len > max_torque_nm && max_torque_nm > 0.0 {
         torque / len * max_torque_nm
@@ -128,10 +152,36 @@ pub fn control_torque_body(
     integral: &mut DVec3,
     dt: f64,
 ) -> DVec3 {
+    // A corrupt integral is discarded; corrupt target/current/rate/inertia,
+    // gains, or timestep fail closed to zero torque without poisoning a
+    // previously finite integral.
+    if !integral.is_finite() {
+        *integral = DVec3::ZERO;
+    }
+    let inputs_valid = target.is_finite()
+        && current.is_finite()
+        && angular_velocity_body.is_finite()
+        && inertia_diag.is_finite()
+        && dt.is_finite()
+        && dt >= 0.0
+        && gains.kp.is_finite()
+        && gains.ki.is_finite()
+        && gains.kd.is_finite()
+        && gains.integral_clamp.is_finite()
+        && gains.integral_clamp >= 0.0
+        && gains.output_clamp.is_finite()
+        && gains.output_clamp > 0.0;
+    if !inputs_valid || !integral.is_finite() {
+        return DVec3::ZERO;
+    }
     let error = attitude_error_body(target, current);
     *integral = integral_with_anti_windup(*integral, error, dt, gains.integral_clamp);
     let angular_accel = gains.kp * error + gains.ki * *integral - gains.kd * angular_velocity_body;
-    clamp_torque(inertia_diag * angular_accel, gains.output_clamp)
+    let torque = inertia_diag * angular_accel;
+    if !angular_accel.is_finite() || !torque.is_finite() {
+        return DVec3::ZERO;
+    }
+    clamp_torque(torque, gains.output_clamp)
 }
 
 #[cfg(test)]
@@ -371,5 +421,165 @@ mod tests {
         // Under-limit torque is unchanged.
         let small = DVec3::new(1.0, 2.0, 3.0);
         assert_eq!(clamp_torque(small, 2.0e8), small);
+    }
+
+    #[test]
+    fn non_finite_control_inputs_fail_closed_and_preserve_integral() {
+        let gains = PidGains::default();
+        let target = DQuat::from_rotation_z(0.3);
+        let current = DQuat::IDENTITY;
+        let inertia = DVec3::splat(10.0);
+        let mut integral = DVec3::new(0.1, -0.2, 0.3);
+        let baseline = integral;
+        let bad_quat = DQuat::from_xyzw(f64::NAN, 0.0, 0.0, 1.0);
+
+        let invalid_cases = [
+            control_torque_body(
+                bad_quat,
+                current,
+                DVec3::ZERO,
+                inertia,
+                &gains,
+                &mut integral,
+                0.01,
+            ),
+            control_torque_body(
+                target,
+                bad_quat,
+                DVec3::ZERO,
+                inertia,
+                &gains,
+                &mut integral,
+                0.01,
+            ),
+            control_torque_body(
+                target,
+                current,
+                DVec3::new(f64::INFINITY, 0.0, 0.0),
+                inertia,
+                &gains,
+                &mut integral,
+                0.01,
+            ),
+            control_torque_body(
+                target,
+                current,
+                DVec3::ZERO,
+                DVec3::new(10.0, f64::NAN, 10.0),
+                &gains,
+                &mut integral,
+                0.01,
+            ),
+            control_torque_body(
+                target,
+                current,
+                DVec3::ZERO,
+                inertia,
+                &gains,
+                &mut integral,
+                f64::NAN,
+            ),
+            control_torque_body(
+                target,
+                current,
+                DVec3::ZERO,
+                inertia,
+                &gains,
+                &mut integral,
+                -0.01,
+            ),
+            control_torque_body(
+                target,
+                current,
+                DVec3::ZERO,
+                inertia,
+                &PidGains {
+                    kp: f64::NAN,
+                    ..gains
+                },
+                &mut integral,
+                0.01,
+            ),
+            control_torque_body(
+                target,
+                current,
+                DVec3::ZERO,
+                inertia,
+                &PidGains {
+                    output_clamp: f64::NAN,
+                    ..gains
+                },
+                &mut integral,
+                0.01,
+            ),
+        ];
+        for torque in invalid_cases {
+            assert_eq!(
+                torque,
+                DVec3::ZERO,
+                "invalid control input must fail closed"
+            );
+        }
+        assert_eq!(
+            integral, baseline,
+            "invalid control inputs must not poison the finite integral"
+        );
+
+        // A corrupt integral is discarded before the next control solve:
+        // the result matches a clean zero-integral solve.
+        let mut corrupt_integral = DVec3::new(f64::NAN, 0.0, 0.0);
+        let corrupt_torque = control_torque_body(
+            target,
+            current,
+            DVec3::ZERO,
+            inertia,
+            &gains,
+            &mut corrupt_integral,
+            0.01,
+        );
+        let mut clean_integral = DVec3::ZERO;
+        let clean_torque = control_torque_body(
+            target,
+            current,
+            DVec3::ZERO,
+            inertia,
+            &gains,
+            &mut clean_integral,
+            0.01,
+        );
+        assert_eq!(corrupt_torque, clean_torque);
+        assert_eq!(corrupt_integral, clean_integral);
+        assert!(corrupt_torque.is_finite() && corrupt_integral.is_finite());
+
+        // Helper-level guards keep the state finite too.
+        assert_eq!(attitude_error_body(bad_quat, current), DVec3::ZERO);
+        assert_eq!(attitude_error_angle(target, bad_quat), 0.0);
+        assert_eq!(
+            integral_with_anti_windup(baseline, DVec3::new(f64::NAN, 0.0, 0.0), 0.01, 5.0),
+            baseline
+        );
+        assert_eq!(
+            integral_with_anti_windup(DVec3::new(f64::NAN, 0.0, 0.0), DVec3::ZERO, 0.01, 5.0),
+            DVec3::ZERO
+        );
+        assert_eq!(
+            clamp_torque(DVec3::new(f64::NAN, 0.0, 0.0), 1.0e8),
+            DVec3::ZERO
+        );
+        assert_eq!(clamp_torque(DVec3::X, f64::NAN), DVec3::ZERO);
+
+        // A valid state still produces finite, nonzero torque.
+        let mut valid_integral = DVec3::ZERO;
+        let valid = control_torque_body(
+            target,
+            current,
+            DVec3::ZERO,
+            inertia,
+            &gains,
+            &mut valid_integral,
+            0.01,
+        );
+        assert!(valid.is_finite() && valid.length() > 0.0);
+        assert!(valid_integral.is_finite());
     }
 }

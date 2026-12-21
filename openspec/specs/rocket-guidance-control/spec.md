@@ -53,6 +53,11 @@ The control layer SHALL convert guidance attitude targets and current state into
 - **WHEN** the controller produces a command
 - **THEN** it is bounded to actuator limits before being applied
 
+#### Scenario: Non-finite control inputs fail closed
+
+- **WHEN** the attitude controller receives a non-finite target, current attitude, angular rate, inertia, gain, or timestep
+- **THEN** it returns zero torque without poisoning a previously finite integral, and a corrupt integral is discarded
+
 #### Scenario: Non-finite attitude proposals are discarded
 
 - **WHEN** an arbitration winner supplies a non-finite or zero-norm target attitude from the player, assist, or autopilot
@@ -76,6 +81,11 @@ The actuation layer SHALL apply physical actuator constraints (gimbal range, thr
 
 - **WHEN** a throttle command changes faster than the actuator allows
 - **THEN** the actuation layer limits the rate of change
+
+#### Scenario: Non-finite actuation inputs fail closed
+
+- **WHEN** a throttle, deflection, gimbal, RCS torque, engine operating-point, or actuator-limit input is non-finite or otherwise invalid
+- **THEN** actuation and propulsion fail closed to finite cutoff/neutral/zero outputs without panicking or injecting `NaN`
 
 ### Requirement: Physics remains authoritative
 

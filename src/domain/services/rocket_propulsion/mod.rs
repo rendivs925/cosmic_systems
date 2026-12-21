@@ -886,4 +886,46 @@ mod tests {
         state.mass_kg -= consumption.consumed_kg as f64;
         assert!((state.mass_kg - (547_600.0 - 12_500.0)).abs() < 1.0);
     }
+
+    #[test]
+    fn non_finite_propulsion_inputs_fail_closed() {
+        let engine = engine_with_throttle(0.0, 1.0);
+        let zero = EngineOperatingPoint {
+            specific_impulse_s: 0.0,
+            mass_flow_kg_s: 0.0,
+            thrust_n: 0.0,
+        };
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(selected_isp(282.0, 311.0, bad), 0.0);
+            assert_eq!(EngineOperatingPoint::from_engine(&engine, 1.0, bad), zero);
+            assert_eq!(
+                EngineOperatingPoint::from_engine(&engine, bad as f32, 0.0),
+                zero
+            );
+            assert_eq!(clamp_throttle_range(bad as f32, 0.4, 0.9), 0.0);
+            assert_eq!(clamp_throttle_range(0.5, bad as f32, 0.9), 0.0);
+            assert_eq!(clamp_throttle_range(0.5, 0.4, bad as f32), 0.0);
+            assert_eq!(
+                stage_thrust_body(std::slice::from_ref(&engine), bad as f32, 0.0),
+                (DVec3::ZERO, 0.0)
+            );
+            assert_eq!(
+                stage_thrust_body(std::slice::from_ref(&engine), 1.0, bad),
+                (DVec3::ZERO, 0.0)
+            );
+            assert_eq!(
+                stage_available_thrust_body(std::slice::from_ref(&engine), bad as f32, 0.0),
+                (DVec3::ZERO, 0.0)
+            );
+            assert_eq!(
+                stage_available_thrust_body(std::slice::from_ref(&engine), 1.0, bad),
+                (DVec3::ZERO, 0.0)
+            );
+        }
+
+        // Finite engine properties still produce the established thrust.
+        let point = EngineOperatingPoint::from_engine(&engine, 1.0, SEA_LEVEL_PRESSURE_PA);
+        assert!((point.thrust_n - 1_000_000.0).abs() < 1e-6);
+        assert!(point.mass_flow_kg_s > 0.0);
+    }
 }

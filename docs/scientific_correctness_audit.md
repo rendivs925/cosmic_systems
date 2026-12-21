@@ -2682,6 +2682,34 @@ their existing values. Regression tests
 conditions and corrupt deflections plus a valid nonzero case) cover both levels.
 Committed flight baselines are unchanged.
 
+## SC-57 — Non-finite control and actuation inputs could panic or inject NaN
+
+The actuation limits (`limit_throttle_slew`, `clamp_deflection`,
+`clamp_rcs_torque`, `clamp_gimbal`) used `f32/f64::clamp` directly. A `NaN`
+range or negative authority limit made `clamp` panic, while a `NaN` command
+returned `NaN`; a non-finite control input poisoned the PID integral and
+produced `NaN` torque, which then flowed into gimbal/RCS commands. The engine
+operating point and stage thrust helpers likewise propagated non-finite
+throttle or ambient pressure into `NaN` thrust and mass flow instead of
+failing closed.
+
+The control and actuation domain now validate their inputs before applying
+limits: non-finite attitude/rate/inertia/gain/timestep inputs return zero
+torque without modifying a finite integral (a corrupt integral is reset);
+non-finite throttle commands cut off, broken slew limits hold the last finite
+throttle, and non-finite deflections, gimbal/RCS commands, or authority limits
+become neutral/zero finite outputs. Gimbal direction, torque, allocation, and
+staged thrust helpers reject non-finite geometry/throttle/pressure/angle
+inputs, and engine thrust/ISP/clamping helpers return zero for invalid inputs.
+Finite inputs keep their previous values bit-for-bit. Regression tests
+`non_finite_or_invalid_actuation_inputs_fail_closed`,
+`non_finite_control_inputs_fail_closed_and_preserve_integral`,
+`non_finite_propulsion_inputs_fail_closed`,
+`non_finite_gimbal_inputs_fail_closed`, and the adapter tests
+`non_finite_flight_state_yields_zero_control_commands` and
+`non_finite_actuation_commands_fail_closed` cover the domain and ECS layers.
+Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
