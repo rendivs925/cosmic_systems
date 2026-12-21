@@ -39,6 +39,11 @@ The system SHALL control four grid fins to steer the stage during atmospheric en
 - **WHEN** the stage is at hypersonic speeds
 - **THEN** the control model accounts for reduced fin effectiveness and shock interactions
 
+#### Scenario: Non-finite grid-fin inputs fail closed
+
+- **WHEN** a flight-condition sample, deflection, or torque input is non-finite
+- **THEN** grid-fin effectiveness is zero for non-finite Mach, invalid deflections produce no normal force, and the adapter adds no force or torque instead of injecting `NaN`
+
 ### Requirement: Landing leg deployment
 
 The system SHALL deploy landing legs at a configured altitude/velocity gate and lock them down for touchdown.

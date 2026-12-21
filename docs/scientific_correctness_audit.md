@@ -2660,6 +2660,28 @@ unchanged bit-for-bit. Regression test
 covers direct player, assisted, and autopilot proposals with `NaN`, infinity,
 and a zero quaternion. Committed flight baselines are unchanged.
 
+## SC-56 — Non-finite grid-fin inputs produced NaN forces and full subsonic authority
+
+`grid_fin_effectiveness(NaN)` evaluated `mach.max(0.0)`, which returned zero
+and then full subsonic effectiveness `1.0` for an undefined Mach number.
+`GridFinSpec::normal_forces_n` multiplied `scale · sin(deflection)` without
+rejecting non-finite deflections (and `0 · sin(∞)` yielded `NaN`), while
+`grid_fin_aerodynamics` skipped only subsonic/non-positive density samples.
+A corrupt atmosphere sample, orientation, or fin deflection could therefore
+inject `NaN` force and torque into the rigid-body accumulators through the
+second aerodynamic force writer.
+
+`grid_fin_effectiveness` now returns zero for non-finite Mach;
+`normal_forces_n` returns all zeros when the force scale is unusable and zero
+per non-finite deflection; `torque_body_nm` rejects non-finite or non-positive
+radial arms; and `grid_fin_aerodynamics` validates the complete atmosphere
+sample, orientation, and center of mass before accumulating. Finite inputs keep
+their existing values. Regression tests
+`non_finite_grid_fin_inputs_fail_closed` (domain) and
+`non_finite_grid_fin_inputs_add_no_force_or_torque` (adapter, NaN/infinite
+conditions and corrupt deflections plus a valid nonzero case) cover both levels.
+Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

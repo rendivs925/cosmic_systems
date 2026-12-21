@@ -158,7 +158,16 @@ impl GridFinSpec {
         mach: f64,
     ) -> [f64; GRID_FIN_COUNT] {
         let scale = self.normal_force_scale_n(dynamic_pressure_pa, mach);
-        deflections_rad.map(|deflection| scale * deflection.sin())
+        if !scale.is_finite() || scale <= 0.0 {
+            return [0.0; GRID_FIN_COUNT];
+        }
+        deflections_rad.map(|deflection| {
+            if deflection.is_finite() {
+                scale * deflection.sin()
+            } else {
+                0.0
+            }
+        })
     }
 
     /// Body-frame force from the fins, newtons.
@@ -188,7 +197,11 @@ impl GridFinSpec {
         center_of_mass_y_m: f64,
     ) -> DVec3 {
         let arm_y = self.axial_station_m - center_of_mass_y_m;
-        if self.count as usize != GRID_FIN_COUNT || !arm_y.is_finite() {
+        if self.count as usize != GRID_FIN_COUNT
+            || !arm_y.is_finite()
+            || !self.radial_arm_m.is_finite()
+            || self.radial_arm_m <= 0.0
+        {
             return DVec3::ZERO;
         }
         let forces = self.normal_forces_n(deflections_rad, dynamic_pressure_pa, mach);
@@ -309,5 +322,52 @@ mod tests {
         let mut invalid = spec();
         invalid.max_deflection_rad = std::f64::consts::FRAC_PI_2;
         assert!(invalid.validate().is_err());
+    }
+
+    #[test]
+    fn non_finite_grid_fin_inputs_fail_closed() {
+        let spec = spec();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(grid_fin_effectiveness(bad), 0.0);
+            assert_eq!(spec.normal_force_scale_n(bad, MACH), 0.0);
+            assert_eq!(spec.normal_force_scale_n(Q_PA, bad), 0.0);
+            assert_eq!(
+                spec.allocate_deflections(DVec3::splat(1.0e4), bad, MACH, 0.0),
+                [0.0; GRID_FIN_COUNT]
+            );
+            assert_eq!(
+                spec.allocate_deflections(DVec3::splat(1.0e4), Q_PA, bad, 0.0),
+                [0.0; GRID_FIN_COUNT]
+            );
+            assert_eq!(
+                spec.allocate_deflections(DVec3::new(bad, 0.0, 0.0), Q_PA, MACH, 0.0),
+                [0.0; GRID_FIN_COUNT]
+            );
+            let deflections = [bad, bad, bad, bad];
+            assert_eq!(
+                spec.normal_forces_n(&deflections, Q_PA, MACH),
+                [0.0; GRID_FIN_COUNT]
+            );
+            assert_eq!(spec.force_body_n(&deflections, Q_PA, MACH), DVec3::ZERO);
+            assert_eq!(
+                spec.torque_body_nm(&deflections, Q_PA, MACH, bad),
+                DVec3::ZERO
+            );
+        }
+
+        // Mixed valid/invalid deflections fail closed per fin.
+        let mixed = [0.2, f64::NAN, f64::INFINITY, 0.1];
+        let forces = spec.normal_forces_n(&mixed, Q_PA, MACH);
+        assert!(forces[0].is_finite() && forces[0] > 0.0);
+        assert_eq!(forces[1], 0.0);
+        assert_eq!(forces[2], 0.0);
+        assert!(forces[3].is_finite());
+        assert!(spec.force_body_n(&mixed, Q_PA, MACH).is_finite());
+        assert!(spec.torque_body_nm(&mixed, Q_PA, MACH, 0.0).is_finite());
+
+        // Valid inputs retain the existing fin authority.
+        let valid = spec.normal_forces_n(&[0.2; 4], Q_PA, MACH);
+        assert!(valid.iter().all(|force| force.is_finite() && *force > 0.0));
+        assert!(grid_fin_effectiveness(0.5) > 0.0);
     }
 }

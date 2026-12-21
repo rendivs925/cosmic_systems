@@ -24,7 +24,14 @@ pub fn grid_fin_aerodynamics(
     )>,
 ) {
     for (rocket, conditions, fins, mut force_accum, mut torque_accum) in fin_query.iter_mut() {
-        if conditions.airspeed_mps < 1.0 || conditions.density_kg_m3 <= 0.0 {
+        let sample_valid = conditions.airspeed_mps.is_finite()
+            && conditions.density_kg_m3.is_finite()
+            && conditions.dynamic_pressure_pa.is_finite()
+            && conditions.mach_number.is_finite()
+            && conditions.atmosphere_relative_velocity_mps.is_finite()
+            && rocket.dynamics.orientation.is_finite()
+            && rocket.dynamics.center_of_mass_m.is_finite();
+        if !sample_valid || conditions.airspeed_mps < 1.0 || conditions.density_kg_m3 <= 0.0 {
             continue;
         }
         let center_of_mass_y_m = rocket.dynamics.center_of_mass_m.y;
@@ -49,7 +56,7 @@ mod tests {
     use crate::domain::services::grid_fin::GridFinSpec;
     use crate::domain::services::rocket_dynamics::{rocket_inertia_tensor, RocketDynamicsState};
     use bevy::math::{DQuat, DVec3};
-    use bevy::prelude::{App, Update};
+    use bevy::prelude::{App, Entity, Update, With};
 
     fn app_with_fins(deflections_rad: [f64; 4]) -> App {
         let spec = GridFinSpec {
@@ -125,5 +132,68 @@ mod tests {
         };
         assert_eq!(force, DVec3::ZERO);
         assert_eq!(torque, DVec3::ZERO);
+    }
+
+    #[test]
+    fn non_finite_grid_fin_inputs_add_no_force_or_torque() {
+        use crate::domain::services::atmosphere::FlightConditions;
+
+        let bad_conditions = [
+            (|c: &mut FlightConditions| c.airspeed_mps = f64::NAN) as fn(&mut FlightConditions),
+            |c: &mut FlightConditions| c.density_kg_m3 = f64::NAN,
+            |c: &mut FlightConditions| c.dynamic_pressure_pa = f64::NAN,
+            |c: &mut FlightConditions| c.mach_number = f64::NAN,
+            |c: &mut FlightConditions| {
+                c.atmosphere_relative_velocity_mps = DVec3::new(f64::NAN, 0.0, 0.0)
+            },
+            |c: &mut FlightConditions| c.density_kg_m3 = f64::INFINITY,
+        ];
+        for mutate in bad_conditions {
+            let mut app = app_with_fins([0.2; 4]);
+            let entity = {
+                let world = app.world_mut();
+                let mut query = world.query_filtered::<Entity, With<GridFins>>();
+                query.single(world).unwrap()
+            };
+            let mut sample = FlightConditions::from_atmosphere(
+                10_000.0,
+                crate::domain::services::atmosphere::AtmosphereProperties {
+                    temperature_k: 223.0,
+                    pressure_pa: 26_500.0,
+                    density_kg_m3: 0.414,
+                    speed_of_sound_mps: 300.0,
+                },
+                DVec3::Y * 200.0,
+            );
+            mutate(&mut sample);
+            app.world_mut()
+                .get_mut::<RocketFlightConditions>(entity)
+                .unwrap()
+                .replace_sample(sample);
+            app.update();
+            let force = app.world().get::<ForceAccumulator>(entity).unwrap();
+            let torque = app.world().get::<TorqueAccumulator>(entity).unwrap();
+            assert_eq!(force.force_n(), DVec3::ZERO);
+            assert_eq!(torque.torque_nm(), DVec3::ZERO);
+        }
+
+        // Valid flight conditions with a corrupt fin deflection also fail
+        // closed for that fin instead of injecting NaN force/torque.
+        let mut app = app_with_fins([0.2, f64::NAN, f64::INFINITY, 0.1]);
+        app.update();
+        let world = app.world_mut();
+        let mut query = world.query::<(&ForceAccumulator, &TorqueAccumulator)>();
+        let (force, torque) = query.single(world).expect("one rocket");
+        assert!(force.force_n().is_finite());
+        assert!(torque.torque_nm().is_finite());
+
+        // A valid sample still adds force and torque.
+        let mut app = app_with_fins([0.2; 4]);
+        app.update();
+        let world = app.world_mut();
+        let mut query = world.query::<(&ForceAccumulator, &TorqueAccumulator)>();
+        let (force, torque) = query.single(world).expect("one rocket");
+        assert!(force.force_n().length() > 0.0);
+        assert!(torque.torque_nm().length() > 0.0);
     }
 }

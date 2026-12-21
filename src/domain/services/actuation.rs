@@ -63,6 +63,9 @@ pub const GRID_FIN_MAX_DEFLECTION_RAD: f64 = 30.0_f64.to_radians();
 /// Full in the subsonic regime, tapering to a 0.35 floor at hypersonic speed
 /// (10 g/cm³-scale plasma seals the gaps and shock interactions dominate).
 pub fn grid_fin_effectiveness(mach: f64) -> f64 {
+    if !mach.is_finite() {
+        return 0.0;
+    }
     let taper = 1.0 / (1.0 + 0.1 * mach.max(0.0));
     (0.35 + 0.65 * taper).clamp(0.0, 1.0)
 }
