@@ -2643,6 +2643,23 @@ pins the composite height/radius/extent, mass, inertia, COM, active-stage
 origin, and the spent first stage's own 950 kg mass and 12.1 m geometry.
 Committed flight baselines are unchanged.
 
+## SC-55 — Arbitration forwarded non-finite attitude proposals to control
+
+`command_arbitration_system` validated finite throttle proposals through
+`finite_throttle` but copied target attitudes directly from the winning owner.
+A `NaN`/infinite/zero-norm player, assist, or autopilot quaternion therefore
+reached `RocketCommands::target_attitude` and then `control_torque_body`, where
+the attitude error and inertia-weighted torque became `NaN` and propagated into
+gimbal/RCS commands and the rigid-body accumulators.
+
+Arbitration now passes every attitude proposal through `finite_attitude`
+(finite and non-zero length), falling back to the last resolved target attitude
+when the winner's proposal is invalid. Valid attitude values are forwarded
+unchanged bit-for-bit. Regression test
+`non_finite_or_degenerate_attitude_proposals_hold_the_last_resolved_target`
+covers direct player, assisted, and autopilot proposals with `NaN`, infinity,
+and a zero quaternion. Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

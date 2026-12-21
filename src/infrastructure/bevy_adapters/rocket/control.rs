@@ -16,7 +16,7 @@ use crate::domain::services::rocket_propulsion::{
 };
 use crate::domain::services::simulation_time::SimulationTime;
 use bevy::log::warn;
-use bevy::math::DVec3;
+use bevy::math::{DQuat, DVec3};
 use bevy::prelude::{Entity, MessageWriter, Query, Res};
 
 /// Resolve player, assist and autopilot proposals into `RocketCommands` before
@@ -65,12 +65,16 @@ pub fn command_arbitration_system(
             .value(CommandAxis::Throttle)
             .map_or(resolved.throttle, |value| value as f32);
         let attitude = match authority.0.axis_owner(CommandAxis::Pitch) {
-            CommandSource::Autopilot => commands.target_attitude,
+            CommandSource::Autopilot => {
+                finite_attitude(commands.target_attitude).unwrap_or(resolved.target_attitude)
+            }
             CommandSource::Player => input
                 .player_target_attitude
+                .and_then(finite_attitude)
                 .unwrap_or(resolved.target_attitude),
             CommandSource::Assist => input
                 .assist_target_attitude
+                .and_then(finite_attitude)
                 .unwrap_or(resolved.target_attitude),
         };
 
@@ -84,6 +88,12 @@ pub fn command_arbitration_system(
 /// Accept a finite normalized throttle and discard a broken input sample.
 fn finite_throttle(value: f32) -> Option<f64> {
     value.is_finite().then(|| f64::from(value.clamp(0.0, 1.0)))
+}
+
+/// Accept a finite, non-degenerate quaternion target and discard a broken
+/// proposal so it cannot reach the attitude controller.
+fn finite_attitude(value: DQuat) -> Option<DQuat> {
+    (value.is_finite() && value.length_squared() > 1.0e-24).then_some(value)
 }
 
 /// Convert guidance attitude targets into gimbal, grid-fin, and RCS commands.
@@ -813,5 +823,93 @@ mod tests {
 
         let commands = app.world().get::<RocketCommands>(entity).unwrap();
         assert_eq!(commands.throttle_cmd, 0.4);
+    }
+
+    #[test]
+    fn non_finite_or_degenerate_attitude_proposals_hold_the_last_resolved_target() {
+        let last_attitude = DQuat::from_rotation_y(-0.2);
+        let bad_attitudes = [
+            DQuat::from_xyzw(f64::NAN, 0.0, 0.0, 1.0),
+            DQuat::from_xyzw(0.0, f64::INFINITY, 0.0, 1.0),
+            DQuat::from_xyzw(0.0, 0.0, 0.0, 0.0),
+        ];
+        for bad in bad_attitudes {
+            // Direct: an invalid player proposal falls back to the held value.
+            let (mut app, entity) = arbitration_app(
+                FlightControlMode::Direct,
+                FlightCommandInput {
+                    player_target_attitude: Some(bad),
+                    ..Default::default()
+                },
+                RocketCommands {
+                    target_attitude: DQuat::from_rotation_z(0.9),
+                    throttle_cmd: 0.5,
+                    ..Default::default()
+                },
+                ResolvedFlightCommands {
+                    throttle: 0.25,
+                    target_attitude: last_attitude,
+                },
+            );
+            app.update();
+            assert_eq!(
+                app.world()
+                    .get::<RocketCommands>(entity)
+                    .unwrap()
+                    .target_attitude,
+                last_attitude,
+                "direct invalid attitude {bad:?} must not reach control"
+            );
+
+            // Assisted: an invalid assist proposal likewise holds the last target.
+            let (mut app, entity) = arbitration_app(
+                FlightControlMode::Assisted,
+                FlightCommandInput {
+                    assist_target_attitude: Some(bad),
+                    ..Default::default()
+                },
+                RocketCommands {
+                    target_attitude: DQuat::from_rotation_z(0.9),
+                    ..Default::default()
+                },
+                ResolvedFlightCommands {
+                    throttle: 0.25,
+                    target_attitude: last_attitude,
+                },
+            );
+            app.update();
+            assert_eq!(
+                app.world()
+                    .get::<RocketCommands>(entity)
+                    .unwrap()
+                    .target_attitude,
+                last_attitude,
+                "assisted invalid attitude {bad:?} must not reach control"
+            );
+
+            // Autopilot: a corrupt guidance target must not poison the loop.
+            let (mut app, entity) = arbitration_app(
+                FlightControlMode::Autopilot,
+                FlightCommandInput::default(),
+                RocketCommands {
+                    target_attitude: bad,
+                    throttle_cmd: 0.5,
+                    ..Default::default()
+                },
+                ResolvedFlightCommands {
+                    throttle: 0.25,
+                    target_attitude: last_attitude,
+                },
+            );
+            app.update();
+            assert_eq!(
+                app.world()
+                    .get::<RocketCommands>(entity)
+                    .unwrap()
+                    .target_attitude,
+                last_attitude,
+                "autopilot invalid attitude {bad:?} must not reach control"
+            );
+        }
     }
 }

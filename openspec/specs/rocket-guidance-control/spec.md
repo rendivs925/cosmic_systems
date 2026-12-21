@@ -53,6 +53,11 @@ The control layer SHALL convert guidance attitude targets and current state into
 - **WHEN** the controller produces a command
 - **THEN** it is bounded to actuator limits before being applied
 
+#### Scenario: Non-finite attitude proposals are discarded
+
+- **WHEN** an arbitration winner supplies a non-finite or zero-norm target attitude from the player, assist, or autopilot
+- **THEN** arbitration holds the last resolved valid target attitude instead of forwarding the broken quaternion to control
+
 #### Scenario: Insertion throttle preservation
 
 - **WHEN** guidance commands a nonzero insertion throttle
