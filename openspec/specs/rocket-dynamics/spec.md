@@ -161,6 +161,11 @@ angular acceleration for the following tick.
 - **WHEN** the separated bodies are re-origined about their own centres of mass
 - **THEN** their orientation is unchanged by the re-origin
 
+#### Scenario: Surviving multi-stage stack keeps its aggregate properties
+
+- **WHEN** the lowest stage separates while more than one serial stage remains attached
+- **THEN** the surviving body's geometry envelope, bottom contact extent, mass, inertia, centre of mass, and active-stage origin are aggregated over every remaining stage, not only the newly active stage
+
 #### Scenario: Fairing halves carry their own rigid-body properties
 
 - **WHEN** a payload fairing separates into two halves

@@ -2746,6 +2746,147 @@ mod ascent_pipeline_tests {
     }
 
     #[test]
+    fn three_stage_separation_keeps_the_remaining_stack_aggregate() {
+        let mut vehicle = electron_like();
+        let launch = vehicle.stages.remove(0);
+        let mut middle = vehicle.stages.remove(0);
+        middle.name = "S2".into();
+        middle.height_m = 4.0;
+        middle.diameter_m = 1.2;
+        middle.dry_mass_kg = 400.0;
+        middle.propellant_mass_kg = 1_000.0;
+        let mut upper = middle.clone();
+        upper.name = "S3".into();
+        upper.height_m = 2.4;
+        upper.diameter_m = 0.8;
+        upper.dry_mass_kg = 250.0;
+        upper.propellant_mass_kg = 500.0;
+        vehicle.stages = vec![launch, middle, upper];
+        vehicle.height_m = 18.7;
+        vehicle.diameter_m = 1.2;
+
+        let propulsion = RocketPropulsion {
+            vehicle,
+            active_stage: 0,
+            propellant_remaining_kg: vec![0.0, 300.0, 200.0],
+            booster_attachment: BoosterAttachmentState::Detached,
+            throttle: 0.0,
+            gimbal_pitch_rad: 0.0,
+            gimbal_yaw_rad: 0.0,
+            time_since_separation_s: 10.0,
+            ullage_settle_time_s: 2.0,
+            separations_count: 0,
+            attached_payload_kg: 50.0,
+        };
+        let pre_geometry = RocketGeometry {
+            radius_m: 0.6,
+            height_m: 18.7,
+            lower_extent_y_m: -9.35,
+        };
+        let pre_properties = propulsion.mass_properties(pre_geometry, 0.0);
+
+        let mut app = App::new();
+        app.insert_resource(SimulationTime::new(DT));
+        register_rocket_messages(&mut app);
+        app.add_systems(FixedUpdate, propulsion_staging);
+        let entity = app
+            .world_mut()
+            .spawn((
+                RocketPhysicsState {
+                    dynamics: RocketDynamicsState::new(
+                        DVec3::X * (EARTH_RADIUS_M + 1_000.0),
+                        DVec3::new(10.0, 200.0, -5.0),
+                        DQuat::IDENTITY,
+                        pre_properties.mass_kg,
+                        pre_properties.inertia_body,
+                        pre_properties.center_of_mass_m,
+                    ),
+                },
+                pre_geometry,
+                RocketPlanetBinding {
+                    planet_name: CelestialBodyId::earth(),
+                },
+                propulsion,
+            ))
+            .id();
+
+        app.world_mut().run_schedule(FixedUpdate);
+
+        let world = app.world();
+        let propulsion = world
+            .get::<RocketPropulsion>(entity)
+            .expect("surviving stack keeps propulsion");
+        let rocket = world
+            .get::<RocketPhysicsState>(entity)
+            .expect("surviving stack keeps physics");
+        let geometry = *world
+            .get::<RocketGeometry>(entity)
+            .expect("surviving stack keeps geometry");
+        assert_eq!(propulsion.active_stage, 1);
+        assert_eq!(propulsion.separations_count, 1);
+        assert_eq!(
+            geometry.height_m, 6.4,
+            "remaining stack height must include both upper stages"
+        );
+        assert_eq!(
+            geometry.radius_m, 0.6,
+            "envelope radius is the widest stage"
+        );
+        assert_eq!(geometry.lower_extent_y_m, -3.2);
+
+        let expected_mass_kg = 400.0 + 250.0 + 300.0 + 200.0 + 50.0;
+        let (expected_inertia, expected_com) =
+            crate::domain::services::rocket_dynamics::rocket_inertia_tensor_with_mass_adjustments(
+                650.0,
+                500.0,
+                50.0,
+                0.0,
+                f64::from(geometry.radius_m),
+                f64::from(geometry.height_m),
+            );
+        assert!(
+            (rocket.dynamics.mass_kg - expected_mass_kg).abs() < 1.0e-6,
+            "surviving mass {} != remaining composite {expected_mass_kg}",
+            rocket.dynamics.mass_kg
+        );
+        assert!(
+            (rocket.dynamics.inertia_body.x_axis.x - expected_inertia.x_axis.x).abs() < 1.0e-6
+                && (rocket.dynamics.inertia_body.y_axis.y - expected_inertia.y_axis.y).abs()
+                    < 1.0e-6,
+            "surviving inertia {:?} != composite {:?}",
+            rocket.dynamics.inertia_body,
+            expected_inertia
+        );
+        assert!(
+            (rocket.dynamics.center_of_mass_m - expected_com).length() < 1.0e-9,
+            "surviving COM {:?} != composite {:?}",
+            rocket.dynamics.center_of_mass_m,
+            expected_com
+        );
+        let live_properties = propulsion.mass_properties(geometry, 0.0);
+        assert!((live_properties.mass_kg - rocket.dynamics.mass_kg).abs() < 1.0e-9);
+
+        // The newly active stage sits at the bottom of the remaining stack,
+        // not at the composite geometric centre.
+        let stage_origin = propulsion
+            .active_stage_origin_in_stack_m(geometry.height_m)
+            .expect("remaining stack has an active stage origin");
+        assert!(
+            (stage_origin - DVec3::Y * (-1.2)).length() < 1.0e-6,
+            "active stage origin {stage_origin:?} ignored the remaining upper stage"
+        );
+
+        let world = app.world_mut();
+        let mut spent_query =
+            world.query_filtered::<(&RocketPhysicsState, &RocketGeometry), With<SpentStage>>();
+        let spent: Vec<_> = spent_query.iter(world).collect();
+        assert_eq!(spent.len(), 1, "exactly one spent first stage");
+        assert!((spent[0].0.dynamics.mass_kg - 950.0).abs() < 1.0e-9);
+        assert_eq!(spent[0].1.radius_m, 0.6);
+        assert_eq!(spent[0].1.height_m, 12.1);
+    }
+
+    #[test]
     fn reserved_booster_enters_existing_recovery_pipeline_at_separation() {
         let mut app = burn_rig_app(1.0);
         {

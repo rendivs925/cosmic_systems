@@ -12,7 +12,7 @@ use crate::domain::services::rcs::REPRESENTATIVE_RCS_ISP_S;
 use crate::domain::services::rocket_propulsion::{
     burn_duration_s, consume_propellant, separate_parallel_boosters_dynamics,
     separate_stage_dynamics, shed_stage, stage_gimbal_torque_body, stage_gimbaled_thrust_body,
-    stage_mass_properties, stage_thrust_body, MIN_SEPARATION_CLEARANCE_M,
+    stage_mass_properties, stage_thrust_body, StageMassProperties, MIN_SEPARATION_CLEARANCE_M,
     PARALLEL_BOOSTER_SEPARATION_DV_MPS, SEPARATION_UPPER_DV_MPS, SPENT_STAGE_RETRO_DV_MPS,
 };
 use crate::domain::services::simulation_time::SimulationTime;
@@ -141,10 +141,25 @@ pub fn propulsion_staging(
         propulsion.separations_count += 1;
 
         let separated_stage = &propulsion.vehicle.stages[propulsion.active_stage - 1];
-        let active_stage = &propulsion.vehicle.stages[propulsion.active_stage];
-        geometry.radius_m = active_stage.diameter_m * 0.5;
-        geometry.height_m = active_stage.height_m;
-        geometry.lower_extent_y_m = -active_stage.height_m * 0.5;
+        let remaining_stages = &propulsion.vehicle.stages[propulsion.active_stage..];
+        let active_stage = &remaining_stages[0];
+        // The surviving serial stack may still carry upper stages above the
+        // newly active one. Its geometric envelope, bottom contact extent, and
+        // rigid-body aggregate must include every remaining stage; using the
+        // active stage alone made a three-stage vehicle shed the upper stage's
+        // mass/inertia on the next refresh and misplaced engine stations.
+        let attached_height_m = remaining_stages
+            .iter()
+            .map(|stage| stage.height_m)
+            .sum::<f32>();
+        let attached_radius_m = remaining_stages
+            .iter()
+            .map(|stage| stage.diameter_m)
+            .fold(0.0_f32, f32::max)
+            * 0.5;
+        geometry.radius_m = attached_radius_m;
+        geometry.height_m = attached_height_m;
+        geometry.lower_extent_y_m = -attached_height_m * 0.5;
         if let (Some(rocket_mesh), Some(meshes)) =
             (rocket_mesh.as_deref_mut(), meshes.as_deref_mut())
         {
@@ -165,16 +180,15 @@ pub fn propulsion_staging(
         }
 
         let ablation_mass_loss_kg = ablation.map_or(0.0, |ablation| ablation.mass_loss_kg);
-        let upper_properties = stage_mass_properties(
-            active_stage,
-            propulsion
-                .propellant_remaining_kg
-                .get(propulsion.active_stage)
-                .copied()
-                .unwrap_or(0.0),
-            propulsion.attached_payload_kg,
-            ablation_mass_loss_kg,
-        );
+        // One aggregate for every remaining stage, matching the mass authority
+        // used by consumption/telemetry on the following fixed tick.
+        let remaining_properties = propulsion.mass_properties(*geometry, ablation_mass_loss_kg);
+        let upper_properties = StageMassProperties {
+            mass_kg: remaining_properties.mass_kg,
+            inertia_body: remaining_properties.inertia_body,
+            center_of_mass_m: remaining_properties.center_of_mass_m,
+            height_m: f64::from(attached_height_m),
+        };
         let spent_properties = stage_mass_properties(
             separated_stage,
             propulsion

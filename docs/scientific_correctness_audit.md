@@ -2616,6 +2616,33 @@ spawn positions, nose-plus-lever velocities, lateral symmetric impulse, and
 finite half-shell properties. The existing mass-property and single-jettison
 tests still pass. Committed flight baselines are unchanged.
 
+## SC-54 — Three-stage vehicles discarded upper-stage mass and geometry at staging
+
+`propulsion_staging` rebuilt the surviving vehicle after a serial separation
+from only `stages[active_stage]`: geometry height/radius came from the newly
+active stage, and `upper_properties` used `stage_mass_properties(active_stage, …)`.
+For the shipped two-stage vehicles the remaining stack is one stage, so the
+result coincided with the correct aggregate. For a three-stage stack (the
+player-assembly limit is three), separating the first stage dropped the top
+stage's dry/propellant mass from the upper rigid body and sized inertia,
+aerodynamic center of pressure, bottom contact extent, and active-stage gimbal
+origin to the middle stage alone. The next consumption refresh then restored
+the top stage's mass, causing a discontinuous mass/inertia/COM jump after
+separation, while the gimbal origin remained wrong.
+
+The staging path now computes the attached serial envelope from all remaining
+stages: height is their summed height, radius is half the widest remaining
+diameter, bottom extent is minus half that height, and `upper_properties` is
+built from the shared `propulsion.mass_properties` aggregate (same authority
+as the following fixed tick). `active_stage_origin_in_stack_m` therefore places
+the newly active stage at the bottom of the remaining stack. Two-stage behavior
+is bit-for-bit unchanged (the remaining slice has one stage). Regression test
+`three_stage_separation_keeps_the_remaining_stack_aggregate` runs the real
+staging system on a three-stage stack with payload and remaining propellant and
+pins the composite height/radius/extent, mass, inertia, COM, active-stage
+origin, and the spent first stage's own 950 kg mass and 12.1 m geometry.
+Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
