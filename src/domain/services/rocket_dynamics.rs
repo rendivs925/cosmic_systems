@@ -309,6 +309,21 @@ pub fn rocket_inertia_tensor(
     )
 }
 
+/// Axial station of attached nose payload/fairing hardware as a fraction of
+/// the stack height, measured forward (+Y) from the geometric center. Shared
+/// by the inertia/COM model and detached-hardware handoff so mass and spawn
+/// geometry agree.
+pub const ATTACHED_PAYLOAD_CENTER_HEIGHT_FRACTION: f64 = 0.4;
+
+/// Body-frame center of an attached nose payload/fairing of stack height
+/// `stack_height_m`. Non-finite dimensions fail closed to the stack origin.
+pub fn attached_payload_center_body_m(stack_height_m: f64) -> DVec3 {
+    if !stack_height_m.is_finite() {
+        return DVec3::ZERO;
+    }
+    DVec3::Y * (stack_height_m * ATTACHED_PAYLOAD_CENTER_HEIGHT_FRACTION)
+}
+
 /// Inertia and center of mass for the active vehicle including attached
 /// payload hardware and TPS mass already ablated away. Payload is modeled as a
 /// compact nose-mounted mass; ablation is removed from the dry cylindrical
@@ -327,7 +342,7 @@ pub fn rocket_inertia_tensor_with_mass_adjustments(
     let fuel_mass_kg = fuel_mass_kg.max(0.0);
     let fuel_height = height_m * 0.5;
     let fuel_center_y = -height_m * 0.25;
-    let payload_center_y = height_m * 0.4;
+    let payload_center_y = attached_payload_center_body_m(height_m).y;
     let total = (dry_mass_kg + fuel_mass_kg + payload_mass_kg).max(1e-9);
     let com_y = (fuel_mass_kg * fuel_center_y + payload_mass_kg * payload_center_y) / total;
 

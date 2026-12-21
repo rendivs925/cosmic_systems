@@ -168,3 +168,8 @@ angular acceleration for the following tick.
   cylinder inertia tensor and center of mass, never the parent's remaining
   full-stage inertia or center-of-mass offset
 
+#### Scenario: Fairing halves spawn at the nose station with inherited motion
+
+- **WHEN** a payload fairing separates from a moving, rotating stage
+- **THEN** each half starts at the nose axial station used by the attached-payload mass model, with the parent origin velocity plus the rotational lever-arm velocity `ω × r` and its lateral separation impulse, while preserving attitude and angular velocity
+

@@ -2593,6 +2593,29 @@ tests `boostback_fails_closed_without_valid_thrust_or_state` (domain) and
 pin zero throttle on the exhaustion handoff tick where the old path wrote 1.0.
 Committed flight baselines are unchanged.
 
+## SC-53 — Fairing halves spawned at the stack center without rotational velocity
+
+`check_fairing_separation` copied the parent dynamics into each half and set
+only mass, inertia, center of mass, and a lateral separation velocity. The
+halves therefore started at the surviving stage's geometric origin (the middle
+of the cylinder) rather than at the nose fairing station used by the attached
+payload mass model (`0.4 · height` along body `+Y`). Their inherited velocity
+was the parent geometric-origin velocity, so for a rotating stage the missing
+`ω × r` lever arm also left each detached half with the wrong inertial velocity
+at its actual spawn point.
+
+The attached-payload axial station now has one authority,
+`rocket_dynamics::attached_payload_center_body_m`, shared by the inertia/COM
+model and fairing separation. Each fairing half spawns at the parent position
+plus that rotated nose offset with velocity equal to the parent origin velocity
+plus `ω_world × r_nose` plus its ±X separation impulse, while continuing to
+inherit orientation and body angular velocity. Regression test
+`fairing_halves_spawn_at_the_nose_with_rotational_lever_velocity` runs the real
+fairing-jettison system on a translating, rotating stage and pins both halves'
+spawn positions, nose-plus-lever velocities, lateral symmetric impulse, and
+finite half-shell properties. The existing mass-property and single-jettison
+tests still pass. Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

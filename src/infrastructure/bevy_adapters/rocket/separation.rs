@@ -293,12 +293,26 @@ pub fn check_fairing_separation(
                 f64::from(half_radius_m),
                 f64::from(half_height_m),
             );
+        // The fairing is mounted on the nose at the same axial station the
+        // mass model assigns its attached-payload mass. Spawn each half there
+        // and include the rigid-body rotational lever-arm velocity so the
+        // debris does not start at the stack center or with a missing
+        // omega x r velocity.
+        let nose_offset_body_m =
+            crate::domain::services::rocket_dynamics::attached_payload_center_body_m(f64::from(
+                geometry.height_m,
+            ));
+        let nose_offset_world_m = orientation * nose_offset_body_m;
+        let angular_velocity_world_radps = orientation * rocket.dynamics.angular_velocity_radps;
+        let nose_velocity_mps =
+            rocket.dynamics.velocity_mps + angular_velocity_world_radps.cross(nose_offset_world_m);
         let half_dynamics = |sign: f64| {
             let mut d = rocket.dynamics;
+            d.position_m = rocket.dynamics.position_m + nose_offset_world_m;
+            d.velocity_mps = nose_velocity_mps + lateral * sign * FAIRING_HALF_LATERAL_DV_MPS;
             d.mass_kg = half_mass_kg;
             d.inertia_body = half_inertia_body;
             d.center_of_mass_m = half_center_of_mass_m;
-            d.velocity_mps += lateral * sign * FAIRING_HALF_LATERAL_DV_MPS;
             d
         };
         for sign in [1.0, -1.0] {
@@ -682,6 +696,124 @@ mod tests {
         assert!(
             parent.dynamics.inertia_body.x_axis.x > expected_inertia.x_axis.x * 10.0,
             "the surviving stage must keep its own inertia, not a fairing half's"
+        );
+    }
+
+    #[test]
+    fn fairing_halves_spawn_at_the_nose_with_rotational_lever_velocity() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>();
+        app.init_resource::<Assets<StandardMaterial>>();
+        app.add_message::<FairingSeparatedEvent>();
+        app.add_systems(FixedUpdate, check_fairing_separation);
+
+        let mut vehicle = Rocket::falcon9_test_fixture();
+        vehicle.stages[1].fairing_dry_mass_kg = Some(50.0);
+        let final_stage = &vehicle.stages[1];
+        let final_stage_diameter_m = final_stage.diameter_m;
+        let final_stage_height_m = final_stage.height_m;
+        let final_stage_dry_mass_kg = final_stage.dry_mass_kg;
+        let final_stage_propellant_mass_kg = final_stage.propellant_mass_kg;
+        let fairing_mass_kg = final_stage
+            .fairing_dry_mass_kg
+            .expect("test fairing belongs to final stage");
+        let propellant_remaining_kg = vec![0.0, f64::from(final_stage_propellant_mass_kg)];
+        let initial_mass_kg = final_stage_dry_mass_kg as f64
+            + final_stage_propellant_mass_kg as f64
+            + fairing_mass_kg as f64;
+        let (inertia, center_of_mass_m) = rocket_inertia_tensor(
+            initial_mass_kg,
+            0.0,
+            final_stage_diameter_m as f64 * 0.5,
+            final_stage_height_m as f64,
+        );
+        let parent_position_m = DVec3::new(6_500_000.0, 10_000.0, -2_000.0);
+        let parent_velocity_mps = DVec3::new(120.0, 2_100.0, -45.0);
+        let parent_orientation = DQuat::from_rotation_z(0.4);
+        let parent_angular_velocity_radps = DVec3::new(0.25, 0.05, -0.1);
+        let mut dynamics = RocketDynamicsState::new(
+            parent_position_m,
+            parent_velocity_mps,
+            parent_orientation,
+            initial_mass_kg,
+            inertia,
+            center_of_mass_m,
+        );
+        dynamics.angular_velocity_radps = parent_angular_velocity_radps;
+
+        app.world_mut().spawn((
+            RocketPhysicsState { dynamics },
+            RocketGeometry {
+                radius_m: final_stage_diameter_m * 0.5,
+                height_m: final_stage_height_m,
+                lower_extent_y_m: -final_stage_height_m * 0.5,
+            },
+            RocketFlightConditions::from_sample(FlightConditions {
+                altitude_m: FAIRING_JETTISON_ALTITUDE_M,
+                ..default()
+            }),
+            RocketPropulsion {
+                vehicle,
+                active_stage: 1,
+                propellant_remaining_kg,
+                booster_attachment: BoosterAttachmentState::Detached,
+                throttle: 0.0,
+                gimbal_pitch_rad: 0.0,
+                gimbal_yaw_rad: 0.0,
+                time_since_separation_s: 0.0,
+                ullage_settle_time_s: 0.0,
+                separations_count: 1,
+                attached_payload_kg: fairing_mass_kg,
+            },
+            RocketPlanetBinding {
+                planet_name: CelestialBodyId::earth(),
+            },
+            PayloadFairing {
+                dry_mass_kg: fairing_mass_kg,
+            },
+        ));
+
+        app.world_mut().run_schedule(FixedUpdate);
+
+        let expected_nose_offset_body_m =
+            crate::domain::services::rocket_dynamics::attached_payload_center_body_m(f64::from(
+                final_stage_height_m,
+            ));
+        let expected_nose_offset_world_m = parent_orientation * expected_nose_offset_body_m;
+        let expected_position_m = parent_position_m + expected_nose_offset_world_m;
+        let expected_nose_velocity_mps = parent_velocity_mps
+            + (parent_orientation * parent_angular_velocity_radps)
+                .cross(expected_nose_offset_world_m);
+        let lateral_world = parent_orientation * DVec3::X;
+
+        let world = app.world_mut();
+        let mut query = world.query_filtered::<&RocketPhysicsState, With<SpentStage>>();
+        let halves: Vec<&RocketPhysicsState> = query.iter(world).collect();
+        assert_eq!(halves.len(), 2, "exactly two detached fairing halves");
+        for half in &halves {
+            assert!(
+                (half.dynamics.position_m - expected_position_m).length() < 1.0e-9,
+                "fairing half spawned at {:?}, expected nose station {:?}",
+                half.dynamics.position_m,
+                expected_position_m
+            );
+            let lever_velocity = half.dynamics.velocity_mps - expected_nose_velocity_mps;
+            assert!(
+                (lever_velocity.length() - FAIRING_HALF_LATERAL_DV_MPS).abs() < 1.0e-9,
+                "fairing half velocity must include the rotational lever arm and lateral push"
+            );
+            assert!(
+                (lever_velocity.dot(lateral_world).abs() - FAIRING_HALF_LATERAL_DV_MPS).abs()
+                    < 1.0e-9,
+                "lateral separation impulse must remain along body X"
+            );
+        }
+        let difference = halves[0].dynamics.velocity_mps - halves[1].dynamics.velocity_mps;
+        assert!(
+            (difference - lateral_world * (2.0 * FAIRING_HALF_LATERAL_DV_MPS)).length() < 1.0e-9
+                || (difference + lateral_world * (2.0 * FAIRING_HALF_LATERAL_DV_MPS)).length()
+                    < 1.0e-9,
+            "halves must separate symmetrically along body +/-X"
         );
     }
 }
