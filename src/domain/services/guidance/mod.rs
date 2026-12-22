@@ -1384,4 +1384,189 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn ascent_guidance_fails_closed_on_non_finite_or_invalid_inputs() {
+        let profile = profile();
+        let up = up_dir();
+        let axis = pitch_axis_from_reference(up, DVec3::Z).unwrap();
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(gravity_turn_pitch_angle(&profile, bad), 0.0);
+            assert_eq!(gravity_turn_pitch_angle_time(&profile, bad), 0.0);
+            assert_eq!(gravity_turn_pitch_angle_combined(&profile, bad, 30.0), 0.0);
+            assert_eq!(
+                gravity_turn_pitch_angle_combined(&profile, 40_000.0, bad),
+                0.0
+            );
+            assert!(!ascent_pitch_gate_clear(&profile, bad, 100.0));
+            assert!(!ascent_pitch_gate_clear(&profile, 1_000.0, bad));
+            for direction in [
+                gravity_turn_direction(&profile, DVec3::new(bad, 0.0, 0.0), axis, 40_000.0),
+                gravity_turn_direction(&profile, up, DVec3::new(bad, 0.0, 0.0), 40_000.0),
+                gravity_turn_direction_engaged(&profile, up, axis, bad, 30.0, true),
+                gravity_turn_direction_engaged(&profile, up, axis, 40_000.0, bad, true),
+                gravity_turn_direction_gated(&profile, up, axis, bad, 30.0, 100.0),
+                gravity_turn_direction_gated(&profile, up, axis, 40_000.0, 30.0, bad),
+            ] {
+                assert!(direction.is_finite());
+                assert!((direction.length() - 1.0).abs() < 1e-12);
+            }
+            assert_eq!(
+                advance_ascent_phase(RocketMissionState::Launch, bad, 5_000.0, false),
+                RocketMissionState::Launch
+            );
+            assert_eq!(
+                advance_ascent_phase(RocketMissionState::Launch, 6_000.0, bad, false),
+                RocketMissionState::Launch
+            );
+            assert_eq!(
+                advance_ascent_phase(RocketMissionState::Launch, f64::INFINITY, 5_000.0, false),
+                RocketMissionState::Launch
+            );
+        }
+
+        // Degenerate or corrupt schedules stay vertical instead of dividing
+        // by zero or producing NaN pitch.
+        let corrupt_schedules = [
+            AscentGuidanceProfile {
+                turn_end_altitude_m: profile.turn_start_altitude_m,
+                ..profile
+            },
+            AscentGuidanceProfile {
+                turn_end_altitude_m: f64::NAN,
+                ..profile
+            },
+            AscentGuidanceProfile {
+                max_turn_angle_rad: f64::NAN,
+                ..profile
+            },
+            AscentGuidanceProfile {
+                max_turn_angle_rad: -0.1,
+                ..profile
+            },
+        ];
+        for corrupt in corrupt_schedules {
+            assert_eq!(gravity_turn_pitch_angle(&corrupt, 40_000.0), 0.0);
+            assert!(gravity_turn_direction(&corrupt, up, axis, 40_000.0).is_finite());
+        }
+        let corrupt_time_profile = AscentGuidanceProfile {
+            turn_end_time_s: profile.turn_start_time_s,
+            ..profile
+        };
+        assert_eq!(
+            gravity_turn_pitch_angle_time(&corrupt_time_profile, 30.0),
+            0.0
+        );
+        let corrupt_gate_profile = AscentGuidanceProfile {
+            pitch_gate_min_altitude_m: f64::NAN,
+            ..profile
+        };
+        assert!(!ascent_pitch_gate_clear(
+            &corrupt_gate_profile,
+            1_000.0,
+            100.0
+        ));
+
+        assert!(gravity_turn_direction(&profile, DVec3::ZERO, axis, 40_000.0).is_finite());
+        assert!(gravity_turn_direction(&profile, up, DVec3::ZERO, 40_000.0).is_finite());
+    }
+
+    #[test]
+    fn transfer_guidance_fails_closed_on_non_finite_or_invalid_inputs() {
+        let mu = 3.986e14;
+        let bad_values = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+
+        for bad in bad_values {
+            assert_eq!(deorbit_burn_dv(bad, 6_471_000.0, mu), 0.0);
+            assert_eq!(deorbit_burn_dv(6_771_000.0, bad, mu), 0.0);
+            assert_eq!(deorbit_burn_dv(6_771_000.0, 6_471_000.0, bad), 0.0);
+            assert_eq!(deorbit_burn_dv(0.0, 6_471_000.0, mu), 0.0);
+            assert_eq!(deorbit_burn_dv(6_771_000.0, -1.0, mu), 0.0);
+            assert_eq!(deorbit_burn_dv(6_771_000.0, 6_471_000.0, 0.0), 0.0);
+
+            let hohmann = hohmann_transfer(bad, 42_164_000.0, mu);
+            assert_eq!(hohmann.total_dv_mps(), 0.0);
+            assert_eq!(hohmann.transfer_time_s, 0.0);
+            let hohmann = hohmann_transfer(6_678_000.0, bad, mu);
+            assert_eq!(hohmann.total_dv_mps(), 0.0);
+            assert_eq!(hohmann.transfer_time_s, 0.0);
+            let hohmann = hohmann_transfer(6_678_000.0, 42_164_000.0, bad);
+            assert_eq!(hohmann.total_dv_mps(), 0.0);
+            assert_eq!(hohmann.transfer_time_s, 0.0);
+            assert_eq!(hohmann_transfer(0.0, 42_164_000.0, mu).total_dv_mps(), 0.0);
+            assert_eq!(
+                hohmann_transfer(6_678_000.0, 42_164_000.0, 0.0).total_dv_mps(),
+                0.0
+            );
+
+            let bielliptic = bielliptic_transfer(bad, 100_000_000.0, 500_000_000.0, mu);
+            assert_eq!(bielliptic.total_dv_mps(), 0.0);
+            assert_eq!(bielliptic.transfer_time_s, 0.0);
+            let bielliptic = bielliptic_transfer(7_000_000.0, 100_000_000.0, bad, mu);
+            assert_eq!(bielliptic.total_dv_mps(), 0.0);
+            assert_eq!(bielliptic.transfer_time_s, 0.0);
+            let bielliptic = bielliptic_transfer(7_000_000.0, 100_000_000.0, 500_000_000.0, bad);
+            assert_eq!(bielliptic.total_dv_mps(), 0.0);
+            assert_eq!(bielliptic.transfer_time_s, 0.0);
+            // Intermediate apoapsis must lie outside both circular orbits.
+            let bielliptic = bielliptic_transfer(7_000_000.0, 100_000_000.0, 50_000_000.0, mu);
+            assert_eq!(bielliptic.total_dv_mps(), 0.0);
+            assert_eq!(bielliptic.transfer_time_s, 0.0);
+
+            assert!(!bielliptic_potentially_favorable(bad, 90_000_000.0));
+            assert!(!bielliptic_potentially_favorable(7_000_000.0, bad));
+            assert!(!bielliptic_potentially_favorable(0.0, 90_000_000.0));
+
+            assert_eq!(combined_maneuver_dv(bad, 400.0, 0.5), 0.0);
+            assert_eq!(combined_maneuver_dv(300.0, bad, 0.5), 0.0);
+            assert_eq!(combined_maneuver_dv(300.0, 400.0, bad), 0.0);
+            assert_eq!(combined_maneuver_dv(-300.0, 400.0, 0.5), 0.0);
+
+            assert_eq!(
+                transfer_burn_phase(bad, 10_000_000.0, 7_100_000.0, 7_000_000.0, 0.01),
+                TransferBurnPhase::Coast
+            );
+            assert_eq!(
+                transfer_burn_phase(7_000_000.0, bad, 7_100_000.0, 7_000_000.0, 0.01),
+                TransferBurnPhase::Coast
+            );
+            assert_eq!(
+                transfer_burn_phase(7_000_000.0, 10_000_000.0, bad, 7_000_000.0, 0.01),
+                TransferBurnPhase::Coast
+            );
+            assert_eq!(
+                transfer_burn_phase(7_000_000.0, 10_000_000.0, 7_100_000.0, bad, 0.01),
+                TransferBurnPhase::Coast
+            );
+            assert_eq!(
+                transfer_burn_phase(7_000_000.0, 10_000_000.0, 7_100_000.0, 7_000_000.0, bad),
+                TransferBurnPhase::Coast
+            );
+            let (dv, attitude) = deorbit_burn_targeting(
+                DVec3::new(bad, 0.0, 0.0),
+                DVec3::Y * 7_600.0,
+                6_471_000.0,
+                mu,
+            );
+            assert_eq!(dv, 0.0);
+            assert_eq!(attitude, DQuat::IDENTITY);
+            let (dv, attitude) = deorbit_burn_targeting(
+                DVec3::X * 6_771_000.0,
+                DVec3::new(0.0, bad, 0.0),
+                6_471_000.0,
+                mu,
+            );
+            assert_eq!(dv, 0.0);
+            assert_eq!(attitude, DQuat::IDENTITY);
+        }
+
+        assert_eq!(
+            transfer_burn_phase(0.0, 10_000_000.0, 7_100_000.0, 7_000_000.0, 0.01),
+            TransferBurnPhase::Coast
+        );
+        assert_eq!(
+            transfer_burn_phase(7_000_000.0, 10_000_000.0, 7_100_000.0, 7_000_000.0, -0.1),
+            TransferBurnPhase::Coast
+        );
+    }
 }

@@ -34,8 +34,8 @@ Guidance SHALL compute desired trajectory targets, including attitude and thrott
 
 #### Scenario: Non-finite guidance inputs fail closed
 
-- **WHEN** landing, entry, attitude, or entry-burn guidance receives a non-finite or invalid state, configuration limit, command, or plan
-- **THEN** it returns finite neutral or cutoff targets (zero thrust, unbanked/vertical attitude, zero range errors, no new ignition, and cutoff of an already-started entry burn) without panicking or injecting `NaN`
+- **WHEN** landing, entry, ascent-pitch, orbital-transfer, attitude, or entry-burn guidance receives a non-finite or invalid state, configuration limit, orbit parameter, command, or plan
+- **THEN** it returns finite neutral or cutoff targets (zero thrust, zero pitch/bank/range error, vertical/identity attitude, no departure burn, no new ignition, and cutoff of an already-started entry burn) without panicking or injecting `NaN`
 
 ### Requirement: Control commands actuators
 

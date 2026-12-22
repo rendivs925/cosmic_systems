@@ -50,6 +50,29 @@ impl Default for AscentGuidanceProfile {
     }
 }
 
+fn usable_direction(direction: DVec3) -> bool {
+    if !direction.is_finite() {
+        return false;
+    }
+    let length_squared = direction.length_squared();
+    length_squared.is_finite() && length_squared > 1e-24
+}
+
+fn gravity_turn_direction_for_angle(up_dir: DVec3, pitch_axis: DVec3, angle: f64) -> DVec3 {
+    if !usable_direction(up_dir) {
+        return DVec3::Y;
+    }
+    if !usable_direction(pitch_axis) || !angle.is_finite() {
+        return up_dir.normalize();
+    }
+    let direction = (DQuat::from_axis_angle(pitch_axis, angle) * up_dir).normalize();
+    if direction.is_finite() {
+        direction
+    } else {
+        up_dir.normalize()
+    }
+}
+
 impl AscentGuidanceProfile {
     pub fn new(
         ascent_start_altitude_m: f64,
@@ -138,10 +161,24 @@ pub fn prograde_ascending_node_launch_heading(
 /// to [`AscentGuidanceProfile::max_turn_angle_rad`] at
 /// [`AscentGuidanceProfile::turn_end_altitude_m`].
 pub fn gravity_turn_pitch_angle(profile: &AscentGuidanceProfile, altitude_m: f64) -> f64 {
+    if !altitude_m.is_finite()
+        || !profile.turn_start_altitude_m.is_finite()
+        || !profile.turn_end_altitude_m.is_finite()
+        || profile.turn_end_altitude_m <= profile.turn_start_altitude_m
+        || !profile.max_turn_angle_rad.is_finite()
+        || profile.max_turn_angle_rad < 0.0
+    {
+        return 0.0;
+    }
     let t = ((altitude_m - profile.turn_start_altitude_m)
         / (profile.turn_end_altitude_m - profile.turn_start_altitude_m))
         .clamp(0.0, 1.0);
-    profile.max_turn_angle_rad * t
+    let angle = profile.max_turn_angle_rad * t;
+    if angle.is_finite() {
+        angle
+    } else {
+        0.0
+    }
 }
 
 /// Pitch angle for gravity turn using time-based schedule (more realistic).
@@ -150,10 +187,24 @@ pub fn gravity_turn_pitch_angle_time(
     profile: &AscentGuidanceProfile,
     time_since_liftoff_s: f64,
 ) -> f64 {
+    if !time_since_liftoff_s.is_finite()
+        || !profile.turn_start_time_s.is_finite()
+        || !profile.turn_end_time_s.is_finite()
+        || profile.turn_end_time_s <= profile.turn_start_time_s
+        || !profile.max_turn_angle_rad.is_finite()
+        || profile.max_turn_angle_rad < 0.0
+    {
+        return 0.0;
+    }
     let t = ((time_since_liftoff_s - profile.turn_start_time_s)
         / (profile.turn_end_time_s - profile.turn_start_time_s))
         .clamp(0.0, 1.0);
-    profile.max_turn_angle_rad * t
+    let angle = profile.max_turn_angle_rad * t;
+    if angle.is_finite() {
+        angle
+    } else {
+        0.0
+    }
 }
 
 /// Combined pitch angle using both altitude and time (whichever is more advanced).
@@ -162,8 +213,14 @@ pub fn gravity_turn_pitch_angle_combined(
     altitude_m: f64,
     time_since_liftoff_s: f64,
 ) -> f64 {
+    if !altitude_m.is_finite() || !time_since_liftoff_s.is_finite() {
+        return 0.0;
+    }
     let altitude_angle = gravity_turn_pitch_angle(profile, altitude_m);
     let time_angle = gravity_turn_pitch_angle_time(profile, time_since_liftoff_s);
+    if !altitude_angle.is_finite() || !time_angle.is_finite() {
+        return 0.0;
+    }
     altitude_angle.max(time_angle)
 }
 
@@ -175,7 +232,11 @@ pub fn ascent_pitch_gate_clear(
     altitude_m: f64,
     vertical_speed_mps: f64,
 ) -> bool {
-    altitude_m >= profile.pitch_gate_min_altitude_m
+    altitude_m.is_finite()
+        && vertical_speed_mps.is_finite()
+        && profile.pitch_gate_min_altitude_m.is_finite()
+        && profile.pitch_gate_min_vertical_speed_mps.is_finite()
+        && altitude_m >= profile.pitch_gate_min_altitude_m
         && vertical_speed_mps >= profile.pitch_gate_min_vertical_speed_mps
 }
 
@@ -245,7 +306,7 @@ pub fn gravity_turn_direction_engaged(
         time_since_liftoff_s,
         pitch_over_engaged,
     );
-    (DQuat::from_axis_angle(pitch_axis, angle) * up_dir).normalize()
+    gravity_turn_direction_for_angle(up_dir, pitch_axis, angle)
 }
 
 /// Desired body-axis direction for the gravity turn: the local vertical
@@ -258,7 +319,7 @@ pub fn gravity_turn_direction(
     altitude_m: f64,
 ) -> DVec3 {
     let angle = gravity_turn_pitch_angle(profile, altitude_m);
-    (DQuat::from_axis_angle(pitch_axis, angle) * up_dir).normalize()
+    gravity_turn_direction_for_angle(up_dir, pitch_axis, angle)
 }
 
 /// Desired body-axis direction for the gated ascent schedule: local vertical
@@ -279,7 +340,7 @@ pub fn gravity_turn_direction_gated(
         time_since_liftoff_s,
         vertical_speed_mps,
     );
-    (DQuat::from_axis_angle(pitch_axis, angle) * up_dir).normalize()
+    gravity_turn_direction_for_angle(up_dir, pitch_axis, angle)
 }
 
 /// Advance the ascent mission phase from the current state:
@@ -293,6 +354,9 @@ pub fn advance_ascent_phase(
     ascent_start_altitude_m: f64,
     target_orbit_reached: bool,
 ) -> RocketMissionState {
+    if !altitude_m.is_finite() || !ascent_start_altitude_m.is_finite() {
+        return phase;
+    }
     match phase {
         RocketMissionState::Launch if altitude_m >= ascent_start_altitude_m => {
             RocketMissionState::Ascent

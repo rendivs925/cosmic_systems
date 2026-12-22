@@ -514,6 +514,21 @@ pub fn guidance_system(
                 // the target, OrbitInsertion machinery owns the coast and
                 // circularization burn (burn-coast-burn composition).
                 let target_radius_m = autopilot.transfer_target_radius_m;
+                if !target_radius_m.is_finite()
+                    || target_radius_m <= 0.0
+                    || !radius_m.is_finite()
+                    || !radius.is_finite()
+                    || !orbital.apoapsis_m.is_finite()
+                    || !orbital.periapsis_m.is_finite()
+                    || !orbital.eccentricity.is_finite()
+                    || !inertial_velocity_mps.is_finite()
+                {
+                    // A corrupt target/state must never select the departure
+                    // burn; hold finite attitude at zero throttle.
+                    commands.target_attitude = prograde_attitude(inertial_velocity_mps);
+                    commands.throttle_cmd = 0.0;
+                    continue;
+                }
                 if target_radius_m <= radius_m {
                     // No target configured: hold and hand back.
                     autopilot.mode = AutopilotMode::OrbitInsertion;
@@ -1244,6 +1259,60 @@ mod tests {
         });
         app.add_systems(Update, guidance_system);
         app
+    }
+
+    #[test]
+    fn transfer_guidance_cuts_off_on_non_finite_state_or_target() {
+        let radius_m = 6_771_000.0;
+        for target_radius_m in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -1.0] {
+            let mut app = insertion_app();
+            let entity =
+                spawn_insertion_rocket(&mut app, DVec3::X * radius_m, DVec3::Y * 7_600.0, false);
+            {
+                let mut autopilot = app.world_mut().get_mut::<RocketAutopilot>(entity).unwrap();
+                autopilot.mode = AutopilotMode::Transfer;
+                autopilot.transfer_target_radius_m = target_radius_m;
+            }
+            app.update();
+            let commands = app.world().get::<RocketCommands>(entity).unwrap();
+            assert_eq!(
+                commands.throttle_cmd, 0.0,
+                "corrupt transfer target {target_radius_m} must not ignite"
+            );
+            assert!(commands.target_attitude.is_finite());
+        }
+
+        // Non-finite velocity must not select a departure burn either.
+        let mut app = insertion_app();
+        let entity = spawn_insertion_rocket(
+            &mut app,
+            DVec3::X * radius_m,
+            DVec3::new(0.0, f64::NAN, 0.0),
+            false,
+        );
+        {
+            let mut autopilot = app.world_mut().get_mut::<RocketAutopilot>(entity).unwrap();
+            autopilot.mode = AutopilotMode::Transfer;
+            autopilot.transfer_target_radius_m = 10_000_000.0;
+        }
+        app.update();
+        let commands = app.world().get::<RocketCommands>(entity).unwrap();
+        assert_eq!(commands.throttle_cmd, 0.0);
+        assert!(commands.target_attitude.is_finite());
+
+        // A finite configured target still commands the departure burn.
+        let mut app = insertion_app();
+        let entity =
+            spawn_insertion_rocket(&mut app, DVec3::X * radius_m, DVec3::Y * 7_600.0, false);
+        {
+            let mut autopilot = app.world_mut().get_mut::<RocketAutopilot>(entity).unwrap();
+            autopilot.mode = AutopilotMode::Transfer;
+            autopilot.transfer_target_radius_m = 10_000_000.0;
+        }
+        app.update();
+        let commands = app.world().get::<RocketCommands>(entity).unwrap();
+        assert_eq!(commands.throttle_cmd, 1.0);
+        assert!(commands.target_attitude.is_finite());
     }
 
     #[test]

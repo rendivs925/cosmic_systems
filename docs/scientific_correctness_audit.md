@@ -2782,6 +2782,33 @@ inputs retain their previous values. Regression tests
 `invalid_entry_state_or_plan_never_ignites_and_cuts_off_a_started_burn` cover
 the domain paths. Committed flight baselines are unchanged.
 
+## SC-61 — Ascent pitch and orbital transfer guidance could divide by zero or command a burn from corrupt state
+
+The gravity-turn pitch schedules divided by the profile span without
+validating the altitude/time input or profile fields: a `NaN` input propagated
+into a `NaN` pitch angle, while a zero span produced `0/0`. Ascent direction
+helpers and `advance_ascent_phase` accepted non-finite state, and the transfer
+solvers (`deorbit_burn_dv`, `hohmann_transfer`, `bielliptic_transfer`,
+`combined_maneuver_dv`) produced `NaN`/infinite delta-v or times on corrupt
+radii, gravitational parameters, or angles. `transfer_burn_phase` classified
+non-finite orbital state as `Departure`, and the ECS transfer branch would then
+command full-throttle departure thrust toward an invalid target.
+
+Ascent pitch schedules, gate checks, direction helpers, and phase advancement
+now require finite inputs and valid profile spans; invalid pitch schedules stay
+vertical and invalid directions become a finite unit fallback. Transfer solvers
+return zero solutions for non-finite/non-positive parameters (and for a
+bi-elliptic intermediate apoapsis inside either circular orbit), invalid
+transfer state classifies as `Coast` rather than `Departure`, and deorbit
+targeting fails closed to zero delta-v with identity attitude. The adapter's
+transfer branch cuts throttle to zero and holds a finite prograde attitude when
+target, state, orbital elements, or velocity are invalid. Finite valid inputs
+retain their previous values. Regression tests
+`ascent_guidance_fails_closed_on_non_finite_or_invalid_inputs`,
+`transfer_guidance_fails_closed_on_non_finite_or_invalid_inputs`, and adapter
+test `transfer_guidance_cuts_off_on_non_finite_state_or_target` cover the
+domain and ECS paths. Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

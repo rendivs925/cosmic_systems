@@ -10,12 +10,26 @@ use crate::domain::services::physics_orbital::{
 /// Uses the vis-viva equation for a Hohmann transfer to an elliptical orbit
 /// with the target periapsis.
 pub fn deorbit_burn_dv(orbit_radius_m: f64, target_periapsis_m: f64, mu_m3_s2: f64) -> f64 {
+    if !orbit_radius_m.is_finite()
+        || orbit_radius_m <= 0.0
+        || !target_periapsis_m.is_finite()
+        || target_periapsis_m <= 0.0
+        || !mu_m3_s2.is_finite()
+        || mu_m3_s2 <= 0.0
+    {
+        return 0.0;
+    }
     let r1 = orbit_radius_m;
     let r2 = target_periapsis_m;
     let a = (r1 + r2) / 2.0; // semi-major axis of transfer ellipse
     let v_circular = circular_speed_mps(mu_m3_s2, r1);
     let v_transfer = vis_viva_speed_mps(mu_m3_s2, r1, a);
-    (v_circular - v_transfer).max(0.0)
+    let dv = (v_circular - v_transfer).max(0.0);
+    if dv.is_finite() {
+        dv
+    } else {
+        0.0
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -70,10 +84,27 @@ impl BiellipticSolution {
 /// impulse magnitudes come from the shared transfer authority; this wrapper
 /// adds the transfer time and the guidance solution type.
 pub fn hohmann_transfer(r1_m: f64, r2_m: f64, mu_m3_s2: f64) -> TransferSolution {
+    let zero = TransferSolution {
+        departure_dv_mps: 0.0,
+        arrival_dv_mps: 0.0,
+        transfer_time_s: 0.0,
+    };
+    if !r1_m.is_finite()
+        || r1_m <= 0.0
+        || !r2_m.is_finite()
+        || r2_m <= 0.0
+        || !mu_m3_s2.is_finite()
+        || mu_m3_s2 <= 0.0
+    {
+        return zero;
+    }
     let (departure_dv, arrival_dv) = hohmann_transfer_dv(r1_m, r2_m, mu_m3_s2);
     let a_transfer = (r1_m + r2_m) / 2.0;
     let transfer_time =
         std::f64::consts::PI * (a_transfer * a_transfer * a_transfer / mu_m3_s2).sqrt();
+    if !departure_dv.is_finite() || !arrival_dv.is_finite() || !transfer_time.is_finite() {
+        return zero;
+    }
     TransferSolution {
         departure_dv_mps: departure_dv,
         arrival_dv_mps: arrival_dv,
@@ -85,6 +116,23 @@ pub fn hohmann_transfer(r1_m: f64, r2_m: f64, mu_m3_s2: f64) -> TransferSolution
 /// (rb > max(r1, r2)). Beats the Hohmann only for large radius ratios and a
 /// sufficiently high rb ([`BIELLIPTIC_FAVORABLE_RATIO`]).
 pub fn bielliptic_transfer(r1_m: f64, r2_m: f64, rb_m: f64, mu_m3_s2: f64) -> BiellipticSolution {
+    let zero = BiellipticSolution {
+        departure_dv_mps: 0.0,
+        mid_dv_mps: 0.0,
+        arrival_dv_mps: 0.0,
+        transfer_time_s: 0.0,
+    };
+    if !r1_m.is_finite()
+        || r1_m <= 0.0
+        || !r2_m.is_finite()
+        || r2_m <= 0.0
+        || !rb_m.is_finite()
+        || rb_m <= r1_m.max(r2_m)
+        || !mu_m3_s2.is_finite()
+        || mu_m3_s2 <= 0.0
+    {
+        return zero;
+    }
     let a1 = (r1_m + rb_m) / 2.0; // first ellipse: r1 → rb
     let a2 = (r2_m + rb_m) / 2.0; // second ellipse: rb → r2
     let dv1 = (vis_viva_speed_mps(mu_m3_s2, r1_m, a1) - circular_speed_mps(mu_m3_s2, r1_m)).abs();
@@ -96,6 +144,9 @@ pub fn bielliptic_transfer(r1_m: f64, r2_m: f64, rb_m: f64, mu_m3_s2: f64) -> Bi
     // underestimate the coast by the cross term.
     let time =
         std::f64::consts::PI * ((a1.powi(3) / mu_m3_s2).sqrt() + (a2.powi(3) / mu_m3_s2).sqrt());
+    if !dv1.is_finite() || !dv_mid.is_finite() || !dv2.is_finite() || !time.is_finite() {
+        return zero;
+    }
     BiellipticSolution {
         departure_dv_mps: dv1,
         mid_dv_mps: dv_mid,
@@ -107,8 +158,11 @@ pub fn bielliptic_transfer(r1_m: f64, r2_m: f64, rb_m: f64, mu_m3_s2: f64) -> Bi
 /// True when the target/current radius ratio is large enough that a tall
 /// bi-elliptic transfer can beat the Hohmann (verify per case with rb).
 pub fn bielliptic_potentially_favorable(r1_m: f64, r2_m: f64) -> bool {
+    if !r1_m.is_finite() || r1_m <= 0.0 || !r2_m.is_finite() || r2_m <= 0.0 {
+        return false;
+    }
     let ratio = r1_m.max(r2_m) / r1_m.min(r2_m);
-    ratio > BIELLIPTIC_FAVORABLE_RATIO
+    ratio.is_finite() && ratio > BIELLIPTIC_FAVORABLE_RATIO
 }
 
 /// Combined-maneuver identity: performing a tangential burn `dv1_mps` and a
@@ -120,8 +174,22 @@ pub fn bielliptic_potentially_favorable(r1_m: f64, r2_m: f64) -> bool {
 /// change paired with a prograde burn this is π − i; callers pass the angle
 /// they mean).
 pub fn combined_maneuver_dv(dv1_mps: f64, dv2_mps: f64, angle_between_rad: f64) -> f64 {
-    (dv1_mps * dv1_mps + dv2_mps * dv2_mps - 2.0 * dv1_mps * dv2_mps * angle_between_rad.cos())
-        .sqrt()
+    if !dv1_mps.is_finite()
+        || dv1_mps < 0.0
+        || !dv2_mps.is_finite()
+        || dv2_mps < 0.0
+        || !angle_between_rad.is_finite()
+    {
+        return 0.0;
+    }
+    let dv = (dv1_mps * dv1_mps + dv2_mps * dv2_mps
+        - 2.0 * dv1_mps * dv2_mps * angle_between_rad.cos())
+    .sqrt();
+    if dv.is_finite() {
+        dv
+    } else {
+        0.0
+    }
 }
 
 /// Which leg of the two-impulse transfer the autopilot is executing.
@@ -150,6 +218,18 @@ pub fn transfer_burn_phase(
     periapsis_m: f64,
     eccentricity: f64,
 ) -> TransferBurnPhase {
+    if !current_radius_m.is_finite()
+        || current_radius_m <= 0.0
+        || !target_radius_m.is_finite()
+        || target_radius_m <= 0.0
+        || !apoapsis_m.is_finite()
+        || !periapsis_m.is_finite()
+        || !eccentricity.is_finite()
+        || eccentricity < 0.0
+    {
+        // An invalid state must not request a departure burn.
+        return TransferBurnPhase::Coast;
+    }
     if (current_radius_m - target_radius_m).abs() < 1.0 && eccentricity < 0.01 {
         return TransferBurnPhase::Done;
     }
@@ -181,8 +261,20 @@ pub fn deorbit_burn_targeting(
     target_periapsis_m: f64,
     mu_m3_s2: f64,
 ) -> (f64, DQuat) {
+    if !position_m.is_finite()
+        || !velocity_mps.is_finite()
+        || !target_periapsis_m.is_finite()
+        || target_periapsis_m <= 0.0
+        || !mu_m3_s2.is_finite()
+        || mu_m3_s2 <= 0.0
+    {
+        return (0.0, DQuat::IDENTITY);
+    }
     let r = position_m.length();
     let v = velocity_mps.length();
+    if !r.is_finite() || r <= 0.0 || !v.is_finite() {
+        return (0.0, DQuat::IDENTITY);
+    }
     let dv = deorbit_burn_dv(r, target_periapsis_m, mu_m3_s2);
     // Retrograde attitude: opposite to velocity vector.
     let burn_attitude = if v > 1e-6 {
@@ -190,5 +282,9 @@ pub fn deorbit_burn_targeting(
     } else {
         DQuat::IDENTITY
     };
-    (dv, burn_attitude)
+    if !burn_attitude.is_finite() {
+        (0.0, DQuat::IDENTITY)
+    } else {
+        (dv, burn_attitude)
+    }
 }
