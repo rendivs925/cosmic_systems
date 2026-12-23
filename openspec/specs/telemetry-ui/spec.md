@@ -62,6 +62,12 @@ track, apoapsis/periapsis markers, and encounter predictions.
 - **AND** a body set without declared parents keeps the acceleration-dominance
   fallback, which differs by 3.57× for Earth–Sun
 
+#### Scenario: Invalid sphere-of-influence inputs fail closed
+
+- **WHEN** the orbital semi-major axis or body/parent mass is non-finite or
+  non-positive
+- **THEN** the sphere-of-influence radius is zero rather than `NaN`
+
 #### Scenario: Maneuver nodes
 
 - **WHEN** the user places a maneuver node

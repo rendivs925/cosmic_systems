@@ -101,11 +101,22 @@ pub fn sphere_of_influence_radius(
     body_mass_kg: f64,
     parent_mass_kg: f64,
 ) -> f64 {
-    if parent_mass_kg <= 0.0 || !orbital_semi_major_m.is_finite() || orbital_semi_major_m <= 0.0 {
+    if !orbital_semi_major_m.is_finite()
+        || orbital_semi_major_m <= 0.0
+        || !body_mass_kg.is_finite()
+        || body_mass_kg <= 0.0
+        || !parent_mass_kg.is_finite()
+        || parent_mass_kg <= 0.0
+    {
         return 0.0;
     }
     let ratio = (body_mass_kg / parent_mass_kg).powf(2.0 / 5.0);
-    orbital_semi_major_m * ratio
+    let radius = orbital_semi_major_m * ratio;
+    if radius.is_finite() && radius > 0.0 {
+        radius
+    } else {
+        0.0
+    }
 }
 
 /// Laplace sphere-of-influence radius from validated standard gravitational
@@ -1317,5 +1328,38 @@ mod tests {
             prediction.maneuver.expect("plan metadata").execute_after_s,
             120.0
         );
+    }
+    #[test]
+    fn sphere_of_influence_fails_closed_on_invalid_inputs() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                sphere_of_influence_radius(bad, EARTH_MASS_KG, SUN_MASS_KG),
+                0.0
+            );
+            assert_eq!(sphere_of_influence_radius(1.496e11, bad, SUN_MASS_KG), 0.0);
+            assert_eq!(
+                sphere_of_influence_radius(1.496e11, EARTH_MASS_KG, bad),
+                0.0
+            );
+        }
+        assert_eq!(
+            sphere_of_influence_radius(0.0, EARTH_MASS_KG, SUN_MASS_KG),
+            0.0
+        );
+        assert_eq!(
+            sphere_of_influence_radius(-1.0, EARTH_MASS_KG, SUN_MASS_KG),
+            0.0
+        );
+        assert_eq!(sphere_of_influence_radius(1.496e11, 0.0, SUN_MASS_KG), 0.0);
+        assert_eq!(sphere_of_influence_radius(1.496e11, -1.0, SUN_MASS_KG), 0.0);
+        assert_eq!(
+            sphere_of_influence_radius(1.496e11, EARTH_MASS_KG, 0.0),
+            0.0
+        );
+        assert_eq!(
+            sphere_of_influence_radius(1.496e11, EARTH_MASS_KG, -1.0),
+            0.0
+        );
+        assert!(sphere_of_influence_radius(1.496e11, EARTH_MASS_KG, SUN_MASS_KG) > 0.0);
     }
 }

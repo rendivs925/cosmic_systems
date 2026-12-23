@@ -225,11 +225,26 @@ pub fn retro_propulsion_effectiveness(
     mach_threshold: f64,
     base_pressure_coefficient: f64,
 ) -> f64 {
+    if !mach.is_finite()
+        || mach < 0.0
+        || !mach_threshold.is_finite()
+        || mach_threshold < 0.0
+        || !base_pressure_coefficient.is_finite()
+        || base_pressure_coefficient < 0.0
+    {
+        return 0.0;
+    }
     if mach <= mach_threshold {
         return 1.0;
     }
     let mach_excess = (mach - mach_threshold).min(MAX_RETRO_MACH_EXCESS);
-    (1.0 - base_pressure_coefficient * mach_excess).max(MIN_RETRO_EFFECTIVENESS)
+    let effectiveness =
+        (1.0 - base_pressure_coefficient * mach_excess).max(MIN_RETRO_EFFECTIVENESS);
+    if effectiveness.is_finite() {
+        effectiveness
+    } else {
+        0.0
+    }
 }
 
 /// Whether an engine plume faces the oncoming freestream.
@@ -244,7 +259,11 @@ pub fn retro_propulsion_plume_faces_freestream(
     thrust: crate::domain::math::DVec3,
     atmosphere_relative_velocity_mps: crate::domain::math::DVec3,
 ) -> bool {
-    if thrust.length_squared() <= 0.0 || atmosphere_relative_velocity_mps.length_squared() <= 0.0 {
+    if !thrust.is_finite()
+        || !atmosphere_relative_velocity_mps.is_finite()
+        || thrust.length_squared() <= 0.0
+        || atmosphere_relative_velocity_mps.length_squared() <= 0.0
+    {
         return false;
     }
     thrust.dot(atmosphere_relative_velocity_mps) < 0.0
@@ -326,6 +345,29 @@ pub struct ParachuteDeploymentState {
     pub current_drag_area_m2: f64,
 }
 
+fn canopy_config_is_valid(config: &CanopyConfig) -> bool {
+    config.deploy_mach.is_finite()
+        && config.deploy_mach >= 0.0
+        && config.deploy_altitude_m.is_finite()
+        && config.deploy_altitude_m >= 0.0
+        && config.reef_time_s.is_finite()
+        && config.reef_time_s >= 0.0
+        && config.reef_cd.is_finite()
+        && config.reef_cd >= 0.0
+        && config.full_cd.is_finite()
+        && config.full_cd >= 0.0
+        && config.reference_area_m2.is_finite()
+        && config.reference_area_m2 >= 0.0
+}
+
+fn canopy_is_deployable(config: &CanopyConfig) -> bool {
+    canopy_config_is_valid(config) && config.reference_area_m2 > 0.0 && config.full_cd > 0.0
+}
+
+fn parachute_config_is_valid(config: &ParachuteConfig) -> bool {
+    canopy_config_is_valid(&config.drogue) && canopy_config_is_valid(&config.main)
+}
+
 impl ParachuteDeploymentState {
     fn refresh_drag_area_m2(&mut self, config: &ParachuteConfig) {
         let mut drag_area_m2 = 0.0;
@@ -345,7 +387,11 @@ impl ParachuteDeploymentState {
             };
             drag_area_m2 += cd * config.main.reference_area_m2;
         }
-        self.current_drag_area_m2 = drag_area_m2;
+        self.current_drag_area_m2 = if drag_area_m2.is_finite() && drag_area_m2 > 0.0 {
+            drag_area_m2
+        } else {
+            0.0
+        };
     }
 
     /// Advance the deployment sequence by `dt`. Deployment requires descent:
@@ -361,8 +407,18 @@ impl ParachuteDeploymentState {
         dt: f64,
     ) -> ParachuteTransitions {
         let mut transitions = ParachuteTransitions::default();
+        if !altitude_m.is_finite()
+            || !mach.is_finite()
+            || !vertical_speed_mps.is_finite()
+            || !dt.is_finite()
+            || dt <= 0.0
+            || !parachute_config_is_valid(config)
+        {
+            return transitions;
+        }
         if !self.drogue_deployed {
-            let gate_open = vertical_speed_mps < 0.0
+            let gate_open = canopy_is_deployable(&config.drogue)
+                && vertical_speed_mps < 0.0
                 && mach <= config.drogue.deploy_mach
                 && altitude_m <= config.drogue.deploy_altitude_m;
             if gate_open {
@@ -388,7 +444,10 @@ impl ParachuteDeploymentState {
         }
 
         // Main deploys only after the drogue has fully inflated.
-        if !self.main_deployed && altitude_m <= config.main.deploy_altitude_m {
+        if !self.main_deployed
+            && canopy_is_deployable(&config.main)
+            && altitude_m <= config.main.deploy_altitude_m
+        {
             self.main_deployed = true;
             self.main_reefed = true;
             self.main_timer_s = 0.0;
@@ -682,6 +741,83 @@ mod tests {
         let expected_full_main = config.drogue.full_cd * config.drogue.reference_area_m2
             + config.main.full_cd * config.main.reference_area_m2;
         assert!((state.current_drag_area_m2 - expected_full_main).abs() < 1e-12);
+    }
+
+    #[test]
+    fn parachute_and_retro_helpers_fail_closed_on_invalid_inputs() {
+        let config = earth_config();
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut state = ParachuteDeploymentState::default();
+            assert!(!state.advance(&config, bad, 2.0, -200.0, 0.016).any());
+            assert!(!state.drogue_deployed);
+            assert!(!state.advance(&config, 14_000.0, bad, -200.0, 0.016).any());
+            assert!(!state.drogue_deployed);
+            assert!(!state.advance(&config, 14_000.0, 2.0, bad, 0.016).any());
+            assert!(!state.drogue_deployed);
+            assert!(!state.advance(&config, 14_000.0, 2.0, -200.0, bad).any());
+            assert!(!state.drogue_deployed);
+
+            assert_eq!(retro_propulsion_effectiveness(bad, 1.2, 0.1), 0.0);
+            assert_eq!(retro_propulsion_effectiveness(9.0, bad, 0.1), 0.0);
+            assert_eq!(retro_propulsion_effectiveness(9.0, 1.2, bad), 0.0);
+            assert!(!retro_propulsion_plume_faces_freestream(
+                DVec3::new(bad, -1.0, 0.0),
+                DVec3::NEG_Y,
+            ));
+            assert!(!retro_propulsion_plume_faces_freestream(
+                DVec3::NEG_Y,
+                DVec3::new(bad, -1.0, 0.0),
+            ));
+        }
+        assert_eq!(retro_propulsion_effectiveness(-1.0, 1.2, 0.1), 0.0);
+        assert_eq!(retro_propulsion_effectiveness(9.0, -1.0, 0.1), 0.0);
+        assert_eq!(retro_propulsion_effectiveness(9.0, 1.2, -0.1), 0.0);
+
+        // A deployed drogue's timers are not advanced or poisoned by bad dt.
+        let mut state = ParachuteDeploymentState::default();
+        state.advance(&config, 14_000.0, 2.0, -200.0, 0.016);
+        assert!(state.drogue_deployed);
+        let timer_before = state.drogue_timer_s;
+        assert!(!state.advance(&config, 12_000.0, 1.5, -80.0, f64::NAN).any());
+        assert!(!state.advance(&config, 12_000.0, 1.5, -80.0, 0.0).any());
+        assert!(!state.advance(&config, 12_000.0, 1.5, -80.0, -0.1).any());
+        assert_eq!(state.drogue_timer_s, timer_before);
+
+        // Corrupt canopies never deploy and a disabled config cannot trigger at
+        // the surface even with zero Mach.
+        for corrupt in [
+            ParachuteConfig {
+                drogue: CanopyConfig {
+                    full_cd: f64::NAN,
+                    ..config.drogue
+                },
+                ..config
+            },
+            ParachuteConfig {
+                drogue: CanopyConfig {
+                    deploy_altitude_m: f64::NAN,
+                    ..config.drogue
+                },
+                ..config
+            },
+            ParachuteConfig {
+                main: CanopyConfig {
+                    reef_time_s: f64::INFINITY,
+                    ..config.main
+                },
+                ..config
+            },
+        ] {
+            let mut state = ParachuteDeploymentState::default();
+            assert!(!state.advance(&corrupt, 14_000.0, 2.0, -200.0, 0.016).any());
+            assert!(!state.drogue_deployed);
+        }
+        let disabled = ParachuteConfig::disabled();
+        let mut state = ParachuteDeploymentState::default();
+        assert!(!state.advance(&disabled, 0.0, 0.0, -10.0, 0.016).any());
+        assert!(!state.drogue_deployed);
+        assert_eq!(state.current_drag_area_m2, 0.0);
     }
 
     #[test]

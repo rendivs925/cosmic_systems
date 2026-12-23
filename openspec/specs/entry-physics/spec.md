@@ -99,6 +99,11 @@ The system SHALL model mortar deployment, reefing stages, and inflation dynamics
 - **WHEN** density or speed supplied to deployed parachute drag is non-finite
 - **THEN** the canopy drag force is zero
 
+#### Scenario: Invalid parachute or retro-propulsion inputs fail closed
+
+- **WHEN** parachute deployment receives non-finite altitude, Mach, descent speed, timestep, or canopy configuration, or retro-propulsion effectiveness/plume gating receives a non-finite or negative Mach/threshold/coefficient/vector
+- **THEN** no canopy transition occurs and deploy timers are unchanged, retro-propulsion effectiveness is zero, and the plume-freestream gate is false; a disabled canopy configuration cannot deploy even at zero altitude
+
 ### Requirement: Supersonic retro-propulsion
 
 The system SHALL model engine plume interaction with the supersonic freestream (plume-induced separation, base pressure changes) during powered descent initiation.

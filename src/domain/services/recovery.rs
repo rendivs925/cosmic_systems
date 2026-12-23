@@ -37,14 +37,47 @@ impl DroneShip {
     /// aim for so the boostback margin covers the ship's motion over the
     /// remaining descent.
     pub fn predict_position(&self, horizon_s: f64) -> DVec3 {
-        self.position_m
+        if !horizon_s.is_finite()
+            || horizon_s < 0.0
+            || !self.position_m.is_finite()
+            || !self.velocity_mps.is_finite()
+            || !self.external_accel_mps2.is_finite()
+        {
+            return if self.position_m.is_finite() {
+                self.position_m
+            } else {
+                DVec3::ZERO
+            };
+        }
+        let predicted = self.position_m
             + self.velocity_mps * horizon_s
-            + 0.5 * self.external_accel_mps2 * horizon_s * horizon_s
+            + 0.5 * self.external_accel_mps2 * horizon_s * horizon_s;
+        if predicted.is_finite() {
+            predicted
+        } else {
+            self.position_m
+        }
     }
 
     /// Estimated drift velocity after `horizon_s`.
     pub fn predict_velocity(&self, horizon_s: f64) -> DVec3 {
-        self.velocity_mps + self.external_accel_mps2 * horizon_s
+        if !horizon_s.is_finite()
+            || horizon_s < 0.0
+            || !self.velocity_mps.is_finite()
+            || !self.external_accel_mps2.is_finite()
+        {
+            return if self.velocity_mps.is_finite() {
+                self.velocity_mps
+            } else {
+                DVec3::ZERO
+            };
+        }
+        let predicted = self.velocity_mps + self.external_accel_mps2 * horizon_s;
+        if predicted.is_finite() {
+            predicted
+        } else {
+            self.velocity_mps
+        }
     }
 }
 
@@ -66,14 +99,37 @@ impl StationKeeper {
     /// envelope. The damping term opposes drift; the P term recovers from any
     /// positional offset; the feed-forward cancels the constant disturbance.
     pub fn thrust(&self, ship: &DroneShip, target_m: DVec3) -> DVec3 {
+        if !self.kp.is_finite()
+            || self.kp < 0.0
+            || !self.kd.is_finite()
+            || self.kd < 0.0
+            || !self.max_thrust_n.is_finite()
+            || self.max_thrust_n < 0.0
+            || !target_m.is_finite()
+            || !ship.position_m.is_finite()
+            || !ship.velocity_mps.is_finite()
+            || !ship.external_accel_mps2.is_finite()
+            || !ship.mass_kg.is_finite()
+            || ship.mass_kg <= 0.0
+        {
+            return DVec3::ZERO;
+        }
         let err = target_m - ship.position_m;
         let desired_accel = self.kp * err - self.kd * ship.velocity_mps - ship.external_accel_mps2;
         let thrust = desired_accel * ship.mass_kg;
         let magnitude = thrust.length();
-        if magnitude > self.max_thrust_n && magnitude > 0.0 {
+        if !thrust.is_finite() || !magnitude.is_finite() {
+            return DVec3::ZERO;
+        }
+        let bounded = if magnitude > self.max_thrust_n && magnitude > 0.0 {
             thrust * (self.max_thrust_n / magnitude)
         } else {
             thrust
+        };
+        if bounded.is_finite() {
+            bounded
+        } else {
+            DVec3::ZERO
         }
     }
 }
@@ -226,6 +282,61 @@ mod tests {
             "station-keeping should converge, residual {} m",
             ship.position_m.length()
         );
+    }
+
+    #[test]
+    fn non_finite_recovery_support_inputs_fail_closed() {
+        let ship = DroneShip {
+            position_m: DVec3::new(10.0, 0.0, 0.0),
+            velocity_mps: DVec3::new(-1.0, 0.0, 0.0),
+            external_accel_mps2: DVec3::new(0.3, 0.0, 0.0),
+            mass_kg: 1_000.0,
+        };
+        let target = DVec3::ZERO;
+        let keeper = StationKeeper {
+            kp: 0.05,
+            kd: 0.2,
+            max_thrust_n: 1.0e6,
+        };
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            let position = ship.predict_position(bad);
+            assert!(position.is_finite());
+            let velocity = ship.predict_velocity(bad);
+            assert!(velocity.is_finite());
+        }
+        let mut bad_ship = ship;
+        bad_ship.position_m.x = f64::NAN;
+        assert_eq!(bad_ship.predict_position(10.0), DVec3::ZERO);
+        assert!(bad_ship.predict_velocity(10.0).is_finite());
+        let mut bad_ship = ship;
+        bad_ship.velocity_mps.x = f64::NAN;
+        assert_eq!(bad_ship.predict_position(10.0), ship.position_m);
+        assert_eq!(bad_ship.predict_velocity(10.0), DVec3::ZERO);
+
+        for mutate in [
+            (|k: &mut StationKeeper| k.kp = f64::NAN) as fn(&mut StationKeeper),
+            |k: &mut StationKeeper| k.kd = f64::INFINITY,
+            |k: &mut StationKeeper| k.kp = -1.0,
+            |k: &mut StationKeeper| k.max_thrust_n = f64::NAN,
+            |k: &mut StationKeeper| k.max_thrust_n = -1.0,
+        ] {
+            let mut corrupt = keeper;
+            mutate(&mut corrupt);
+            assert_eq!(corrupt.thrust(&ship, target), DVec3::ZERO);
+        }
+        let mut bad_ship = ship;
+        bad_ship.velocity_mps.x = f64::NAN;
+        assert_eq!(keeper.thrust(&bad_ship, target), DVec3::ZERO);
+        let mut bad_ship = ship;
+        bad_ship.mass_kg = 0.0;
+        assert_eq!(keeper.thrust(&bad_ship, target), DVec3::ZERO);
+        assert_eq!(keeper.thrust(&ship, DVec3::NAN), DVec3::ZERO);
+
+        // Valid inputs still produce a finite bounded command.
+        let valid = keeper.thrust(&ship, target);
+        assert!(valid.is_finite());
+        assert!(valid.length() <= keeper.max_thrust_n + 1e-9);
     }
 
     #[test]

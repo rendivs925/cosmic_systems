@@ -9,15 +9,27 @@ pub const PARAMETRIC_RESONANCE_THRESHOLD: f32 = 0.42;
 pub const PARAMETRIC_GAIN_SLOPE: f32 = 2.6;
 
 pub fn lift_force(dc: f32) -> f32 {
-    (47.0 * dc.clamp(0.0, 1.0).powf(1.35)).min(65.0)
+    if !dc.is_finite() {
+        return 0.0;
+    }
+    let lift = (47.0 * dc.clamp(0.0, 1.0).powf(1.35)).min(65.0);
+    if lift.is_finite() {
+        lift
+    } else {
+        0.0
+    }
 }
 
 /// Parametric gain factor from pulsed magnetic resonance.
 /// Below 42% pulse: gain = 1.0
 /// Above 42%: gain = 1.0 + (pulse - 0.42) * 2.6
 pub fn parametric_gain(pulse: f32) -> f32 {
-    if pulse > PARAMETRIC_RESONANCE_THRESHOLD {
-        1.0 + (pulse - PARAMETRIC_RESONANCE_THRESHOLD) * PARAMETRIC_GAIN_SLOPE
+    if !pulse.is_finite() || pulse <= PARAMETRIC_RESONANCE_THRESHOLD {
+        return 1.0;
+    }
+    let gain = 1.0 + (pulse - PARAMETRIC_RESONANCE_THRESHOLD) * PARAMETRIC_GAIN_SLOPE;
+    if gain.is_finite() {
+        gain
     } else {
         1.0
     }
@@ -25,29 +37,48 @@ pub fn parametric_gain(pulse: f32) -> f32 {
 
 /// Duty cycle synergy factor: 1.0 + 0.4 * dc
 pub fn duty_synergy(dc: f32) -> f32 {
+    if !dc.is_finite() {
+        return 1.0;
+    }
     1.0 + 0.4 * dc.clamp(0.0, 1.0)
 }
 
 /// ZPE power extracted (kW)
 /// P = 210 * pulse^1.8 * parametric_gain * duty_synergy, capped at 1250 kW
 pub fn zpe_power(pulse: f32, dc: f32) -> f32 {
+    if !pulse.is_finite() || !dc.is_finite() {
+        return 0.0;
+    }
     let base = 210.0 * pulse.clamp(0.0, 1.0).powf(1.8);
     let boost = parametric_gain(pulse);
     let synergy = duty_synergy(dc);
-    (base * boost * synergy).min(1250.0)
+    let power = (base * boost * synergy).min(1250.0);
+    if power.is_finite() {
+        power
+    } else {
+        0.0
+    }
 }
 
 /// Whether parametric gain is active (pulse above the resonance threshold)
 pub fn parametric_gain_active(pulse: f32) -> bool {
-    pulse > PARAMETRIC_RESONANCE_THRESHOLD
+    pulse.is_finite() && pulse > PARAMETRIC_RESONANCE_THRESHOLD
 }
 
 /// Vacuum polarization gradient at a distance from the hull (T/m).
 /// G(d) = 12.0 * dc * exp(-d * 3.0)
 /// where d is distance from hull surface in meters.
 pub fn polarization_gradient(dc: f32, distance_from_hull: f32) -> f32 {
+    if !dc.is_finite() || !distance_from_hull.is_finite() {
+        return 0.0;
+    }
     let d = distance_from_hull.max(0.0);
-    12.0 * dc.clamp(0.0, 1.0) * (-d * 3.0).exp()
+    let gradient = 12.0 * dc.clamp(0.0, 1.0) * (-d * 3.0).exp();
+    if gradient.is_finite() {
+        gradient
+    } else {
+        0.0
+    }
 }
 
 /// Vacuum density modifier near a massive body.
@@ -56,8 +87,16 @@ pub fn polarization_gradient(dc: f32, distance_from_hull: f32) -> f32 {
 /// Returns relative density (1.0 = far space, >1.0 = near mass).
 pub fn vacuum_density(mass_kg: f64, distance_m: f64) -> f64 {
     const C2: f64 = 8.987551787e16;
+    if !mass_kg.is_finite() || mass_kg < 0.0 || !distance_m.is_finite() || distance_m <= 0.0 {
+        return 1.0;
+    }
     let correction = GRAVITATIONAL_CONSTANT * mass_kg / (C2 * distance_m.max(1.0));
-    (1.0 + correction).min(2.0)
+    let density = (1.0 + correction).min(2.0);
+    if density.is_finite() {
+        density
+    } else {
+        1.0
+    }
 }
 
 #[cfg(test)]
@@ -144,6 +183,31 @@ mod tests {
                 assert!(zpe_power(pulse, dc) >= 0.0);
             }
         }
+    }
+
+    #[test]
+    fn non_finite_vacuum_inputs_fail_closed() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(lift_force(bad), 0.0);
+            assert_eq!(parametric_gain(bad), 1.0);
+            assert!(!parametric_gain_active(bad));
+            assert_eq!(duty_synergy(bad), 1.0);
+            assert_eq!(zpe_power(bad, 0.5), 0.0);
+            assert_eq!(zpe_power(0.5, bad), 0.0);
+            assert_eq!(polarization_gradient(bad, 1.0), 0.0);
+            assert_eq!(polarization_gradient(0.5, bad), 0.0);
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(vacuum_density(bad, 1.0e7), 1.0);
+            assert_eq!(vacuum_density(1.0e24, bad), 1.0);
+        }
+        assert_eq!(vacuum_density(-1.0, 1.0e7), 1.0);
+        assert_eq!(vacuum_density(1.0e24, 0.0), 1.0);
+
+        // Finite valid inputs still produce the established bounded values.
+        assert!(lift_force(0.38) > 1.0 && lift_force(0.38) <= 65.0);
+        assert!(zpe_power(0.5, 0.38) > 0.0 && zpe_power(0.5, 0.38) <= 1250.0);
+        assert!(vacuum_density(5.972e24, 6.371e6) >= 1.0);
     }
 
     #[test]

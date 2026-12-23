@@ -241,12 +241,21 @@ pub fn station_keep_drone_ships(
 ) {
     let dt = sim_time.fixed_timestep();
     for mut ship in &mut ships {
-        if ship.state.mass_kg <= 0.0 || !ship.state.mass_kg.is_finite() {
+        if ship.state.mass_kg <= 0.0
+            || !ship.state.mass_kg.is_finite()
+            || !ship.state.position_m.is_finite()
+            || !ship.state.velocity_mps.is_finite()
+            || !ship.state.external_accel_mps2.is_finite()
+            || !ship.station_target_position_m.is_finite()
+        {
             continue;
         }
         let thrust_n = ship
             .station_keeper
             .thrust(&ship.state, ship.station_target_position_m);
+        if !thrust_n.is_finite() {
+            continue;
+        }
         let acceleration_mps2 = ship.state.external_accel_mps2 + thrust_n / ship.state.mass_kg;
         ship.state.velocity_mps += acceleration_mps2 * dt;
         let velocity_mps = ship.state.velocity_mps;
@@ -489,6 +498,60 @@ mod tests {
             vec![orientation],
             vec![(NaifBodyId::EARTH, gravitational_parameter(earth_mass_kg))],
         )
+    }
+
+    #[test]
+    fn station_keeping_skips_corrupt_state_without_poisoning_motion() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(SimulationTime::new(DEFAULT_FIXED_TIMESTEP_S));
+        app.add_systems(Update, station_keep_drone_ships);
+
+        let good = app
+            .world_mut()
+            .spawn(DroneShip {
+                state: DomainDroneShip {
+                    position_m: DVec3::X * 10.0,
+                    velocity_mps: DVec3::ZERO,
+                    external_accel_mps2: DVec3::ZERO,
+                    mass_kg: 1.0e6,
+                },
+                station_target_position_m: DVec3::ZERO,
+                station_keeper: StationKeeper {
+                    kp: 0.05,
+                    kd: 0.2,
+                    max_thrust_n: 1.0e5,
+                },
+                deck_half_extent_m: 25.0,
+            })
+            .id();
+        let corrupt = app
+            .world_mut()
+            .spawn(DroneShip {
+                state: DomainDroneShip {
+                    position_m: DVec3::X * 10.0,
+                    velocity_mps: DVec3::new(f64::NAN, 0.0, 0.0),
+                    external_accel_mps2: DVec3::ZERO,
+                    mass_kg: 1.0e6,
+                },
+                station_target_position_m: DVec3::ZERO,
+                station_keeper: StationKeeper {
+                    kp: 0.05,
+                    kd: 0.2,
+                    max_thrust_n: 1.0e5,
+                },
+                deck_half_extent_m: 25.0,
+            })
+            .id();
+
+        app.update();
+        let good = app.world().get::<DroneShip>(good).unwrap();
+        assert!(good.state.position_m.is_finite());
+        assert!(good.state.position_m.x < 10.0, "valid ship keeps station");
+        let corrupt = app.world().get::<DroneShip>(corrupt).unwrap();
+        assert_eq!(corrupt.state.position_m, DVec3::X * 10.0);
+        assert!(corrupt.state.velocity_mps.x.is_nan());
+        assert!(corrupt.state.external_accel_mps2.is_finite());
     }
 
     #[test]

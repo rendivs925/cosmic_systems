@@ -41,6 +41,14 @@ differently clamped implementation.
 - **THEN** it produces the same clamped result as `vacuum_physics::lift_force`
   and `vacuum_physics::zpe_power`
 
+#### Scenario: Non-finite vacuum-physics inputs fail closed
+
+- **WHEN** lift, ZPE power, parametric gain, duty synergy, polarization
+  gradient, or vacuum density receives non-finite or invalid inputs
+- **THEN** lift, ZPE power, and polarization gradient return zero, while
+  parametric gain, duty synergy, and vacuum density return their neutral finite
+  values (1.0) instead of fabricating a maximum-clamped result
+
 ### Requirement: Rocket mode reuses shared solar-system infrastructure
 
 The rocket mode SHALL compose the shared solar-system world (celestial bodies, gravity source data, rendering, camera plumbing, assets) rather than constructing a separate scene.

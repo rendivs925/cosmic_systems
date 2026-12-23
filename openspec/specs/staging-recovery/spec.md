@@ -101,6 +101,11 @@ The system SHALL simulate a drone ship that holds position within a tolerance us
 - **WHEN** the ship moves due to waves/wind
 - **THEN** the guidance divert adjusts the target point in real time
 
+#### Scenario: Non-finite station-keeping inputs fail closed
+
+- **WHEN** drone-ship state, prediction horizon, station-keeping gain or thrust limit, or station target is non-finite or invalid
+- **THEN** prediction returns a finite fallback position/velocity, station-keeping thrust is zero, and the adapter skips corrupt ship state instead of integrating NaN
+
 #### Scenario: Deck floats on the terrain sea-level datum
 
 - **WHEN** a body-fixed drone-ship deck is anchored on a body with measured terrain

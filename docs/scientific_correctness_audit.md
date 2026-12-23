@@ -2809,6 +2809,39 @@ retain their previous values. Regression tests
 test `transfer_guidance_cuts_off_on_non_finite_state_or_target` cover the
 domain and ECS paths. Committed flight baselines are unchanged.
 
+## SC-62 — Remaining support helpers produced NaN or fail-open max outputs on invalid inputs
+
+`vacuum_physics` clamped raw `f32` inputs before its final `min`/`max`
+operations: with `NaN`, Rust's `f64`/`f32` `min`/`max` returned the finite bound,
+so `lift_force(NaN)` fabricated the 65-unit maximum lift, `zpe_power(NaN, dc)`
+fabricated the 1250 kW cap, and `vacuum_density(NaN, r)` fabricated the
+maximum density. `DroneShip` prediction and `StationKeeper::thrust` propagated
+non-finite state/horizon/gain/limit values, and the station-keeping adapter
+integrated corrupt ship state directly. `ParachuteDeploymentState::advance`
+accepted non-finite altitude/Mach/speed/timestep and could deploy on a negative
+infinite descent, poison reef timers, or deploy a disabled canopy at zero
+altitude; retro-propulsion effectiveness and plume gating lacked finite-input
+validation. The trajectory sphere-of-influence helper propagated non-finite or
+non-positive masses into `NaN`.
+
+Vacuum-physics helpers now reject non-finite/invalid inputs: lift, ZPE, and
+polarization return zero; parametric gain, duty synergy, and vacuum density
+return their neutral 1.0 value. Drone-ship prediction holds a finite current
+state on invalid horizon/state, station-keeping returns zero thrust on invalid
+state/gain/limit, and the adapter skips corrupt ship state. Parachute deployment
+requires finite state, positive timestep, and valid canopy configuration, never
+advances timers on invalid input, and requires a deployable canopy (positive
+drag area and full drag coefficient) before ignition. Retro-propulsion helpers
+fail closed to zero effectiveness/false gate on invalid inputs. Sphere-of-
+influence radius returns zero for invalid geometry/masses. Finite valid inputs
+retain their previous values. Regression tests
+`non_finite_vacuum_inputs_fail_closed`,
+`non_finite_recovery_support_inputs_fail_closed`,
+`station_keeping_skips_corrupt_state_without_poisoning_motion`,
+`parachute_and_retro_helpers_fail_closed_on_invalid_inputs`, and
+`sphere_of_influence_fails_closed_on_invalid_inputs` cover the changes.
+Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
