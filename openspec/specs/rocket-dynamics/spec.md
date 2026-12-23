@@ -132,6 +132,19 @@ model, step or error-control configuration, and documented validity envelope.
 - **THEN** the calculation returns zero impulse and the impulse application
   leaves the state unchanged instead of propagating `NaN`
 
+#### Scenario: Rigid-body integration fails closed on invalid inputs
+
+- **WHEN** translation, rotation, or coupled rigid-body integration receives a
+  non-finite/non-positive timestep, non-finite force or torque, non-finite state,
+  or non-positive mass
+- **THEN** the state is left unchanged instead of propagating `NaN`
+
+#### Scenario: Inertia helpers reject invalid dimensions
+
+- **WHEN** cylinder, rocket, or adjusted-mass inertia helpers receive
+  non-finite or negative masses/dimensions
+- **THEN** they return zero inertia and zero center of mass instead of `NaN`
+
 ### Requirement: Numerical accuracy is validated by scenario
 
 The system SHALL publish scenario-specific numerical error budgets for at least

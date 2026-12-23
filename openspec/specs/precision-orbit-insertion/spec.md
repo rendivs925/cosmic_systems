@@ -30,3 +30,11 @@ The system SHALL preserve the guidance throttle target through control and actua
 #### Scenario: Circularization burn
 - **WHEN** insertion guidance requires a prograde burn
 - **THEN** the commanded throttle SHALL reach propulsion without a mission-phase throttle override
+
+#### Scenario: Invalid orbital rate and transfer inputs fail closed
+
+- **WHEN** vis-viva/circular-speed, circularization, Hohmann, or plane-change
+  helpers receive non-finite or non-positive radii, gravitational parameters,
+  or invalid state/angles
+- **THEN** speed/delta-v outputs are zero (with a finite valid radius preserved
+  where the API returns one) instead of `NaN`

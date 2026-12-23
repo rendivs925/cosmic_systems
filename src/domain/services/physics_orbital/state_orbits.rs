@@ -529,13 +529,39 @@ fn positive_angle(from: DVec3, to: DVec3, normal: DVec3) -> f64 {
 /// Vis-viva orbital speed on an ellipse with semi-major axis `a_m` at radius
 /// `r_m`, m/s. The single authority for transfer speed math.
 pub fn vis_viva_speed_mps(mu_m3_s2: f64, r_m: f64, a_m: f64) -> f64 {
-    (mu_m3_s2 * (2.0 / r_m - 1.0 / a_m)).sqrt()
+    if !mu_m3_s2.is_finite()
+        || mu_m3_s2 <= 0.0
+        || !r_m.is_finite()
+        || r_m <= 0.0
+        || !a_m.is_finite()
+        || a_m <= 0.0
+    {
+        return 0.0;
+    }
+    let radicand = mu_m3_s2 * (2.0 / r_m - 1.0 / a_m);
+    if !radicand.is_finite() || radicand < 0.0 {
+        return 0.0;
+    }
+    let speed = radicand.sqrt();
+    if speed.is_finite() {
+        speed
+    } else {
+        0.0
+    }
 }
 
 /// Circular-orbit speed at radius `r_m` around a body with gravitational
 /// parameter `mu_m3_s2`, m/s.
 pub fn circular_speed_mps(mu_m3_s2: f64, r_m: f64) -> f64 {
-    (mu_m3_s2 / r_m).sqrt()
+    if !mu_m3_s2.is_finite() || mu_m3_s2 <= 0.0 || !r_m.is_finite() || r_m <= 0.0 {
+        return 0.0;
+    }
+    let speed = (mu_m3_s2 / r_m).sqrt();
+    if speed.is_finite() {
+        speed
+    } else {
+        0.0
+    }
 }
 
 /// Tangential speed change along the current velocity direction required to
@@ -543,23 +569,59 @@ pub fn circular_speed_mps(mu_m3_s2: f64, r_m: f64) -> f64 {
 /// value decelerates; this scalar does not remove the radial component.
 pub fn circularize_burn_dv(position_m: DVec3, velocity_mps: DVec3, mu: f64) -> (f64, f64) {
     let r = position_m.length();
+    if !position_m.is_finite()
+        || !velocity_mps.is_finite()
+        || !mu.is_finite()
+        || mu <= 0.0
+        || !r.is_finite()
+        || r <= 0.0
+    {
+        return (0.0, if r.is_finite() && r > 0.0 { r } else { 0.0 });
+    }
     let tangential_speed_mps = position_m.cross(velocity_mps).length() / r;
+    if !tangential_speed_mps.is_finite() {
+        return (0.0, r);
+    }
     let dv = circular_speed_mps(mu, r) - tangential_speed_mps;
-    (dv, r)
+    if dv.is_finite() {
+        (dv, r)
+    } else {
+        (0.0, r)
+    }
 }
 
 /// Hohmann transfer delta-v from current circular orbit at r1 to target circular orbit at r2.
 /// Returns (delta_v1, delta_v2) for the two burns.
 pub fn hohmann_transfer_dv(r1: f64, r2: f64, mu: f64) -> (f64, f64) {
+    if !r1.is_finite() || r1 <= 0.0 || !r2.is_finite() || r2 <= 0.0 || !mu.is_finite() || mu <= 0.0
+    {
+        return (0.0, 0.0);
+    }
     let a_transfer = (r1 + r2) / 2.0;
     let dv1 = (vis_viva_speed_mps(mu, r1, a_transfer) - circular_speed_mps(mu, r1)).abs();
     let dv2 = (circular_speed_mps(mu, r2) - vis_viva_speed_mps(mu, r2, a_transfer)).abs();
-    (dv1, dv2)
+    if dv1.is_finite() && dv2.is_finite() {
+        (dv1, dv2)
+    } else {
+        (0.0, 0.0)
+    }
 }
 
 /// Plane change delta-v given current velocity and desired inclination change.
 pub fn plane_change_dv(velocity_mps: f64, inclination_change_rad: f64) -> f64 {
-    2.0 * velocity_mps * (inclination_change_rad / 2.0).sin()
+    if !velocity_mps.is_finite()
+        || velocity_mps < 0.0
+        || !inclination_change_rad.is_finite()
+        || inclination_change_rad < 0.0
+    {
+        return 0.0;
+    }
+    let dv = 2.0 * velocity_mps * (inclination_change_rad / 2.0).sin();
+    if dv.is_finite() {
+        dv
+    } else {
+        0.0
+    }
 }
 
 #[cfg(test)]
@@ -921,5 +983,53 @@ mod conic_tests {
                 reconstructed_m.distance(position_reflected_m)
             );
         }
+    }
+    #[test]
+    fn orbital_rate_helpers_fail_closed_on_invalid_inputs() {
+        const MU: f64 = EARTH_MU;
+        const R: f64 = 7_000_000.0;
+        const A: f64 = 9_000_000.0;
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(vis_viva_speed_mps(bad, R, A), 0.0);
+            assert_eq!(vis_viva_speed_mps(MU, bad, A), 0.0);
+            assert_eq!(vis_viva_speed_mps(MU, R, bad), 0.0);
+            assert_eq!(circular_speed_mps(bad, R), 0.0);
+            assert_eq!(circular_speed_mps(MU, bad), 0.0);
+            let (dv, radius) =
+                circularize_burn_dv(DVec3::new(bad, 0.0, 0.0), DVec3::Y * 7_500.0, MU);
+            assert_eq!(dv, 0.0);
+            assert_eq!(radius, 0.0);
+            let (dv, radius) = circularize_burn_dv(DVec3::X * R, DVec3::new(bad, 0.0, 0.0), MU);
+            assert_eq!(dv, 0.0);
+            assert!(radius.is_finite());
+            assert_eq!(hohmann_transfer_dv(bad, R, MU), (0.0, 0.0));
+            assert_eq!(hohmann_transfer_dv(R, bad, MU), (0.0, 0.0));
+            assert_eq!(hohmann_transfer_dv(R, A, bad), (0.0, 0.0));
+            assert_eq!(plane_change_dv(bad, 0.5), 0.0);
+            assert_eq!(plane_change_dv(7_500.0, bad), 0.0);
+        }
+        assert_eq!(vis_viva_speed_mps(0.0, R, A), 0.0);
+        assert_eq!(vis_viva_speed_mps(MU, 0.0, A), 0.0);
+        assert_eq!(vis_viva_speed_mps(MU, R, 0.0), 0.0);
+        assert_eq!(vis_viva_speed_mps(MU, 1.0, 0.1), 0.0);
+        assert_eq!(circular_speed_mps(0.0, R), 0.0);
+        assert_eq!(circular_speed_mps(MU, 0.0), 0.0);
+        let (dv, radius) = circularize_burn_dv(DVec3::ZERO, DVec3::Y, MU);
+        assert_eq!((dv, radius), (0.0, 0.0));
+        assert_eq!(circularize_burn_dv(DVec3::X * R, DVec3::Y, 0.0).0, 0.0);
+        assert_eq!(hohmann_transfer_dv(0.0, A, MU), (0.0, 0.0));
+        assert_eq!(hohmann_transfer_dv(R, 0.0, MU), (0.0, 0.0));
+        assert_eq!(hohmann_transfer_dv(R, A, 0.0), (0.0, 0.0));
+        assert_eq!(plane_change_dv(-1.0, 0.5), 0.0);
+        assert_eq!(plane_change_dv(7_500.0, -0.1), 0.0);
+
+        // Finite valid inputs retain the established values.
+        assert!(vis_viva_speed_mps(MU, R, A) > 0.0);
+        assert!(circular_speed_mps(MU, R) > 0.0);
+        assert!(circularize_burn_dv(DVec3::X * R, DVec3::Y * 7_500.0, MU)
+            .0
+            .is_finite());
+        assert!(hohmann_transfer_dv(R, A, MU).0 > 0.0);
+        assert!(plane_change_dv(7_500.0, 0.5) > 0.0);
     }
 }

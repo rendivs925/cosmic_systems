@@ -88,9 +88,17 @@ impl RocketDynamicsState {
     /// also apply torque must use [`Self::integrate_rigid_body`] to keep the
     /// center-of-mass offset consistent.
     pub fn integrate_translation(&mut self, net_force_n: DVec3, dt: f64) {
-        if self.mass_kg > 0.0 {
-            self.velocity_mps += net_force_n / self.mass_kg * dt;
+        if !dt.is_finite()
+            || dt <= 0.0
+            || !self.position_m.is_finite()
+            || !self.velocity_mps.is_finite()
+            || !self.mass_kg.is_finite()
+            || self.mass_kg <= 0.0
+            || !net_force_n.is_finite()
+        {
+            return;
         }
+        self.velocity_mps += net_force_n / self.mass_kg * dt;
         self.position_m += self.velocity_mps * dt;
     }
 
@@ -101,13 +109,33 @@ impl RocketDynamicsState {
     /// This is the rotation-only component update. For the authoritative
     /// coupled step use [`Self::integrate_rigid_body`].
     pub fn integrate_rotation(&mut self, net_torque_nm: DVec3, dt: f64) {
+        if !dt.is_finite()
+            || dt <= 0.0
+            || !net_torque_nm.is_finite()
+            || !self.inertia_body.is_finite()
+            || !self.angular_velocity_radps.is_finite()
+            || !self.orientation.is_finite()
+        {
+            return;
+        }
         let angular_momentum = self.inertia_body * self.angular_velocity_radps;
         let gyroscopic = self.angular_velocity_radps.cross(angular_momentum);
         let alpha = self.inertia_body.inverse() * (net_torque_nm - gyroscopic);
+        if !alpha.is_finite() {
+            return;
+        }
+        let angular_velocity_radps = self.angular_velocity_radps + alpha * dt;
+        if !angular_velocity_radps.is_finite() {
+            return;
+        }
+        let delta = DQuat::from_scaled_axis(angular_velocity_radps * dt);
+        let orientation = (self.orientation * delta).normalize();
+        if !orientation.is_finite() {
+            return;
+        }
         self.angular_acceleration_radps2 = alpha;
-        self.angular_velocity_radps += alpha * dt;
-        let delta = DQuat::from_scaled_axis(self.angular_velocity_radps * dt);
-        self.orientation = (self.orientation * delta).normalize();
+        self.angular_velocity_radps = angular_velocity_radps;
+        self.orientation = orientation;
     }
 
     /// Authoritative 6-DOF semi-implicit Euler step with the state carried at
@@ -123,6 +151,21 @@ impl RocketDynamicsState {
     /// reduces bit-for-bit to the separate translation/rotation updates when
     /// `center_of_mass_m` is zero.
     pub fn integrate_rigid_body(&mut self, net_force_n: DVec3, net_torque_nm: DVec3, dt: f64) {
+        if !dt.is_finite()
+            || dt <= 0.0
+            || !net_force_n.is_finite()
+            || !net_torque_nm.is_finite()
+            || !self.position_m.is_finite()
+            || !self.velocity_mps.is_finite()
+            || !self.orientation.is_finite()
+            || !self.angular_velocity_radps.is_finite()
+            || !self.mass_kg.is_finite()
+            || self.mass_kg <= 0.0
+            || !self.inertia_body.is_finite()
+            || !self.center_of_mass_m.is_finite()
+        {
+            return;
+        }
         let center_of_mass_world_old = self.orientation * self.center_of_mass_m;
         let omega_world_old = self.orientation * self.angular_velocity_radps;
         let center_of_mass_velocity_mps =
@@ -131,25 +174,42 @@ impl RocketDynamicsState {
         let angular_momentum = self.inertia_body * self.angular_velocity_radps;
         let gyroscopic = self.angular_velocity_radps.cross(angular_momentum);
         let alpha = self.inertia_body.inverse() * (net_torque_nm - gyroscopic);
-        self.angular_acceleration_radps2 = alpha;
-        self.angular_velocity_radps += alpha * dt;
-        let delta = DQuat::from_scaled_axis(self.angular_velocity_radps * dt);
-        self.orientation = (self.orientation * delta).normalize();
+        if !alpha.is_finite() {
+            return;
+        }
+        let angular_velocity_radps = self.angular_velocity_radps + alpha * dt;
+        if !angular_velocity_radps.is_finite() {
+            return;
+        }
+        let delta = DQuat::from_scaled_axis(angular_velocity_radps * dt);
+        let orientation = (self.orientation * delta).normalize();
+        if !orientation.is_finite() {
+            return;
+        }
 
-        let center_of_mass_velocity_new_mps = if self.mass_kg > 0.0 {
-            center_of_mass_velocity_mps + net_force_n / self.mass_kg * dt
-        } else {
-            center_of_mass_velocity_mps
-        };
-        let center_of_mass_world_new = self.orientation * self.center_of_mass_m;
-        let omega_world_new = self.orientation * self.angular_velocity_radps;
+        let center_of_mass_velocity_new_mps =
+            center_of_mass_velocity_mps + net_force_n / self.mass_kg * dt;
+        let center_of_mass_world_new = orientation * self.center_of_mass_m;
+        let omega_world_new = orientation * angular_velocity_radps;
         // Write the COM displacement incrementally into the geometric origin
         // instead of subtracting two absolute planet-scale positions, which
         // would add avoidable f64 cancellation in `p_O = r_C − R·c`.
-        self.position_m += center_of_mass_velocity_new_mps * dt
+        let displacement_m = center_of_mass_velocity_new_mps * dt
             + (center_of_mass_world_old - center_of_mass_world_new);
-        self.velocity_mps =
+        let position_m = self.position_m + displacement_m;
+        let velocity_mps =
             center_of_mass_velocity_new_mps - omega_world_new.cross(center_of_mass_world_new);
+        if !center_of_mass_velocity_new_mps.is_finite()
+            || !position_m.is_finite()
+            || !velocity_mps.is_finite()
+        {
+            return;
+        }
+        self.angular_acceleration_radps2 = alpha;
+        self.angular_velocity_radps = angular_velocity_radps;
+        self.orientation = orientation;
+        self.position_m = position_m;
+        self.velocity_mps = velocity_mps;
     }
 
     /// Normal impulse for a perfectly inelastic contact at
@@ -267,9 +327,22 @@ pub fn orientation_from_up_and_heading(
 /// `(transverse_pitch_yaw, longitudinal_roll)` where the longitudinal axis is
 /// +Y.
 pub fn cylinder_inertia(mass_kg: f64, radius_m: f64, height_m: f64) -> (f64, f64) {
+    if !mass_kg.is_finite()
+        || mass_kg < 0.0
+        || !radius_m.is_finite()
+        || radius_m < 0.0
+        || !height_m.is_finite()
+        || height_m < 0.0
+    {
+        return (0.0, 0.0);
+    }
     let transverse = (1.0 / 12.0) * mass_kg * (3.0 * radius_m.powi(2) + height_m.powi(2));
     let longitudinal = 0.5 * mass_kg * radius_m.powi(2);
-    (transverse, longitudinal)
+    if transverse.is_finite() && longitudinal.is_finite() {
+        (transverse, longitudinal)
+    } else {
+        (0.0, 0.0)
+    }
 }
 
 /// Compute the body-frame inertia tensor and center of mass for a rocket
@@ -286,6 +359,18 @@ pub fn rocket_inertia_tensor(
     radius_m: f64,
     height_m: f64,
 ) -> (DMat3, DVec3) {
+    let zero = (DMat3::from_diagonal(DVec3::ZERO), DVec3::ZERO);
+    if !dry_mass_kg.is_finite()
+        || dry_mass_kg < 0.0
+        || !fuel_mass_kg.is_finite()
+        || fuel_mass_kg < 0.0
+        || !radius_m.is_finite()
+        || radius_m < 0.0
+        || !height_m.is_finite()
+        || height_m < 0.0
+    {
+        return zero;
+    }
     let fuel_height = height_m * 0.5;
     let fuel_center_y = -height_m * 0.25;
     let dry_center_y = 0.0;
@@ -302,6 +387,9 @@ pub fn rocket_inertia_tensor(
         + fuel_t
         + fuel_mass_kg * (fuel_center_y - com_y).powi(2);
     let longitudinal = dry_l + fuel_l;
+    if !transverse.is_finite() || !longitudinal.is_finite() || !com_y.is_finite() {
+        return zero;
+    }
 
     (
         DMat3::from_diagonal(DVec3::new(transverse, longitudinal, transverse)),
@@ -337,6 +425,18 @@ pub fn rocket_inertia_tensor_with_mass_adjustments(
     radius_m: f64,
     height_m: f64,
 ) -> (DMat3, DVec3) {
+    let zero = (DMat3::from_diagonal(DVec3::ZERO), DVec3::ZERO);
+    if !dry_mass_kg.is_finite()
+        || !fuel_mass_kg.is_finite()
+        || !attached_payload_kg.is_finite()
+        || !ablated_mass_kg.is_finite()
+        || !radius_m.is_finite()
+        || radius_m < 0.0
+        || !height_m.is_finite()
+        || height_m < 0.0
+    {
+        return zero;
+    }
     let dry_mass_kg = (dry_mass_kg - ablated_mass_kg.max(0.0)).max(0.0);
     let payload_mass_kg = attached_payload_kg.max(0.0);
     let fuel_mass_kg = fuel_mass_kg.max(0.0);
@@ -357,6 +457,9 @@ pub fn rocket_inertia_tensor_with_mass_adjustments(
         + fuel_mass_kg * (fuel_center_y - com_y).powi(2)
         + payload_t;
     let longitudinal = dry_l + fuel_l;
+    if !transverse.is_finite() || !longitudinal.is_finite() || !com_y.is_finite() {
+        return zero;
+    }
 
     (
         DMat3::from_diagonal(DVec3::new(transverse, longitudinal, transverse)),
@@ -1080,5 +1183,87 @@ mod tests {
             .is_none(),
             "a non-finite offset must not produce a state"
         );
+    }
+    #[test]
+    fn non_finite_dynamics_inputs_fail_closed() {
+        let initial = off_center_state();
+
+        for (force, dt) in [
+            (DVec3::NAN, 0.01),
+            (DVec3::INFINITY, 0.01),
+            (DVec3::X * 100.0, f64::NAN),
+            (DVec3::X * 100.0, f64::INFINITY),
+            (DVec3::X * 100.0, 0.0),
+            (DVec3::X * 100.0, -0.01),
+        ] {
+            let mut state = initial;
+            state.integrate_translation(force, dt);
+            assert_eq!(state.position_m, initial.position_m);
+            assert_eq!(state.velocity_mps, initial.velocity_mps);
+        }
+        let mut zero_mass = initial;
+        zero_mass.mass_kg = 0.0;
+        zero_mass.integrate_translation(DVec3::X * 100.0, 0.01);
+        assert_eq!(zero_mass.velocity_mps, initial.velocity_mps);
+        assert_eq!(zero_mass.position_m, initial.position_m);
+
+        for (torque, dt) in [
+            (DVec3::NAN, 0.01),
+            (DVec3::INFINITY, 0.01),
+            (DVec3::Y * 10.0, f64::NAN),
+            (DVec3::Y * 10.0, f64::INFINITY),
+            (DVec3::Y * 10.0, 0.0),
+            (DVec3::Y * 10.0, -0.01),
+        ] {
+            let mut state = initial;
+            state.integrate_rotation(torque, dt);
+            assert_eq!(state.orientation, initial.orientation);
+            assert_eq!(state.angular_velocity_radps, initial.angular_velocity_radps);
+            assert_eq!(state.angular_acceleration_radps2, DVec3::ZERO);
+        }
+
+        for (force, torque, dt) in [
+            (DVec3::NAN, DVec3::ZERO, 0.01),
+            (DVec3::ZERO, DVec3::NAN, 0.01),
+            (DVec3::ZERO, DVec3::ZERO, f64::NAN),
+            (DVec3::ZERO, DVec3::ZERO, f64::INFINITY),
+            (DVec3::ZERO, DVec3::ZERO, 0.0),
+            (DVec3::ZERO, DVec3::ZERO, -0.01),
+        ] {
+            let mut state = initial;
+            state.integrate_rigid_body(force, torque, dt);
+            assert_eq!(state.position_m, initial.position_m);
+            assert_eq!(state.velocity_mps, initial.velocity_mps);
+            assert_eq!(state.orientation, initial.orientation);
+            assert_eq!(state.angular_velocity_radps, initial.angular_velocity_radps);
+            assert_eq!(state.angular_acceleration_radps2, DVec3::ZERO);
+        }
+
+        let mut corrupt = initial;
+        corrupt.inertia_body = DMat3::from_diagonal(DVec3::new(f64::NAN, 1.0, 1.0));
+        corrupt.integrate_rotation(DVec3::Y * 10.0, 0.01);
+        assert!(corrupt.orientation.is_finite());
+        assert!(corrupt.angular_velocity_radps.is_finite());
+        assert_eq!(corrupt.angular_acceleration_radps2, DVec3::ZERO);
+
+        // Body-property helpers fail closed to zero rather than NaN.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            assert_eq!(cylinder_inertia(bad, 1.0, 10.0), (0.0, 0.0));
+            assert_eq!(cylinder_inertia(100.0, bad, 10.0), (0.0, 0.0));
+            assert_eq!(cylinder_inertia(100.0, 1.0, bad), (0.0, 0.0));
+            let (inertia, com) = rocket_inertia_tensor(bad, 100.0, 1.0, 10.0);
+            assert_eq!(inertia, DMat3::from_diagonal(DVec3::ZERO));
+            assert_eq!(com, DVec3::ZERO);
+        }
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let (inertia, com) =
+                rocket_inertia_tensor_with_mass_adjustments(100.0, 100.0, 10.0, bad, 1.0, 10.0);
+            assert_eq!(inertia, DMat3::from_diagonal(DVec3::ZERO));
+            assert_eq!(com, DVec3::ZERO);
+        }
+        // Finite negative ablation retains its existing clamp-to-zero meaning.
+        let (inertia, com) =
+            rocket_inertia_tensor_with_mass_adjustments(100.0, 100.0, 10.0, -1.0, 1.0, 10.0);
+        assert!(inertia.is_finite() && com.is_finite());
     }
 }

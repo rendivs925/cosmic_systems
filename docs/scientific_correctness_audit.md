@@ -2842,6 +2842,27 @@ retain their previous values. Regression tests
 `sphere_of_influence_fails_closed_on_invalid_inputs` cover the changes.
 Committed flight baselines are unchanged.
 
+## SC-63 — 6-DOF integration and shared orbital rate helpers propagated invalid state
+
+`RocketDynamicsState::integrate_translation`, `integrate_rotation`, and
+`integrate_rigid_body` accepted non-finite/non-positive timesteps, non-finite
+forces/torques, non-finite state, or non-positive mass and wrote `NaN` into the
+authoritative state. The cylinder/rocket inertia helpers also produced `NaN`
+for invalid masses or dimensions. Shared orbital helpers (`vis_viva_speed_mps`,
+`circular_speed_mps`, `circularize_burn_dv`, `hohmann_transfer_dv`,
+`plane_change_dv`) propagated invalid radii, gravitational parameters, states,
+or angles into `NaN`.
+
+Translational, rotational, and coupled integration now validate all state and
+input values before committing a step; invalid inputs leave the state unchanged
+and finite valid integration arithmetic is preserved. Inertia helpers return
+zero inertia/center of mass for invalid masses or dimensions. Orbital rate and
+transfer helpers return zero on invalid inputs or negative radicands, preserve a
+finite radius in `circularize_burn_dv`, and keep valid finite results unchanged.
+Regression tests `non_finite_dynamics_inputs_fail_closed` and
+`orbital_rate_helpers_fail_closed_on_invalid_inputs` cover the paths. Committed
+flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
