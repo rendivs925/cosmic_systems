@@ -22,7 +22,7 @@ use crate::infrastructure::bevy_adapters::entity_components::PlanetComponent;
 use crate::infrastructure::bevy_adapters::ephemeris::EphemerisSnapshot;
 use bevy::ecs::query::QueryData;
 use bevy::log::{debug, info};
-use bevy::math::DVec3;
+use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 
 /// Insertion burns stop 1 km short of the target apsis. The acceptance
@@ -257,7 +257,28 @@ pub fn guidance_system(
         };
         let position_m = rocket.dynamics.position_m;
         let radius = position_m.length();
-        if radius < 1.0 {
+        let attitude = rocket.dynamics.orientation;
+        let attitude_length_squared = attitude.length_squared();
+        let attitude_valid = attitude.is_finite()
+            && attitude_length_squared.is_finite()
+            && attitude_length_squared > 1e-24;
+        if !position_m.is_finite()
+            || !radius.is_finite()
+            || radius < 1.0
+            || !rocket.dynamics.velocity_mps.is_finite()
+            || !attitude.is_finite()
+            || !rocket.dynamics.angular_velocity_radps.is_finite()
+            || !rocket.dynamics.mass_kg.is_finite()
+            || rocket.dynamics.mass_kg <= 0.0
+        {
+            // A corrupt dynamics state must never command throttle or a
+            // non-finite attitude; hold neutral and cut off this tick.
+            commands.throttle_cmd = 0.0;
+            commands.target_attitude = if attitude_valid {
+                attitude.normalize()
+            } else {
+                DQuat::IDENTITY
+            };
             continue;
         }
         let up_dir = position_m / radius;
@@ -1259,6 +1280,67 @@ mod tests {
         });
         app.add_systems(Update, guidance_system);
         app
+    }
+
+    #[test]
+    fn guidance_cuts_off_on_corrupt_dynamics_state() {
+        let radius_m = 6_771_000.0;
+        let corruptions: [fn(&mut RocketDynamicsState); 4] = [
+            |dynamics| dynamics.velocity_mps = DVec3::new(f64::NAN, 0.0, 0.0),
+            |dynamics| dynamics.orientation = DQuat::from_xyzw(f64::NAN, 0.0, 0.0, 1.0),
+            |dynamics| dynamics.mass_kg = f64::NAN,
+            |dynamics| dynamics.angular_velocity_radps = DVec3::new(0.0, f64::INFINITY, 0.0),
+        ];
+        for corrupt in corruptions {
+            let mut app = insertion_app();
+            let entity =
+                spawn_insertion_rocket(&mut app, DVec3::X * radius_m, DVec3::Y * 7_600.0, false);
+            {
+                let mut mission = app
+                    .world_mut()
+                    .get_mut::<RocketMissionState>(entity)
+                    .unwrap();
+                *mission = RocketMissionState::Ascent;
+            }
+            {
+                let mut autopilot = app.world_mut().get_mut::<RocketAutopilot>(entity).unwrap();
+                autopilot.mode = AutopilotMode::Ascent;
+            }
+            corrupt(
+                &mut app
+                    .world_mut()
+                    .get_mut::<RocketPhysicsState>(entity)
+                    .unwrap()
+                    .dynamics,
+            );
+            app.update();
+            let commands = app.world().get::<RocketCommands>(entity).unwrap();
+            assert_eq!(commands.throttle_cmd, 0.0);
+            assert!(commands.target_attitude.is_finite());
+        }
+
+        // A finite ascent state still commands launch throttle.
+        let mut app = insertion_app();
+        let entity =
+            spawn_insertion_rocket(&mut app, DVec3::X * radius_m, DVec3::Y * 7_600.0, false);
+        {
+            let mut mission = app
+                .world_mut()
+                .get_mut::<RocketMissionState>(entity)
+                .unwrap();
+            *mission = RocketMissionState::Ascent;
+        }
+        {
+            let mut autopilot = app.world_mut().get_mut::<RocketAutopilot>(entity).unwrap();
+            autopilot.mode = AutopilotMode::Ascent;
+            // Keep the configured target apoapsis above the fixture apoapsis so
+            // the ascent branch does not immediately cut off.
+            autopilot.target_orbit.target_apoapsis_altitude_m = 1_000_000.0;
+        }
+        app.update();
+        let commands = app.world().get::<RocketCommands>(entity).unwrap();
+        assert_eq!(commands.throttle_cmd, 1.0);
+        assert!(commands.target_attitude.is_finite());
     }
 
     #[test]

@@ -342,6 +342,21 @@ enum ElementFrameHandedness {
     Reflected,
 }
 
+fn invalid_orbital_elements() -> StateVectorOrbitalElements {
+    StateVectorOrbitalElements {
+        semi_major_axis_m: 0.0,
+        eccentricity: 0.0,
+        inclination_rad: 0.0,
+        longitude_ascending_node_rad: 0.0,
+        argument_of_periapsis_rad: 0.0,
+        true_anomaly_rad: 0.0,
+        mean_anomaly_rad: 0.0,
+        orbital_period_s: 0.0,
+        apoapsis_m: 0.0,
+        periapsis_m: 0.0,
+    }
+}
+
 fn orbital_elements_from_state_in_frame(
     position_m: DVec3,
     velocity_mps: DVec3,
@@ -352,6 +367,20 @@ fn orbital_elements_from_state_in_frame(
 ) -> StateVectorOrbitalElements {
     let r = position_m;
     let v = velocity_mps;
+    let r_mag = r.length();
+    let v_sq = v.length_squared();
+    if !position_m.is_finite()
+        || !velocity_mps.is_finite()
+        || !mu.is_finite()
+        || mu <= 0.0
+        || !r_mag.is_finite()
+        || r_mag <= 0.0
+        || !v_sq.is_finite()
+        || !reference_normal.is_finite()
+        || !reference_x_axis.is_finite()
+    {
+        return invalid_orbital_elements();
+    }
     let reference_normal = reference_normal.normalize_or_zero();
     let reference_x_axis = (reference_x_axis
         - reference_normal * reference_x_axis.dot(reference_normal))
@@ -371,8 +400,6 @@ fn orbital_elements_from_state_in_frame(
     let n_mag = node.length();
 
     // Specific orbital energy: ε = v²/2 - μ/r
-    let r_mag = r.length();
-    let v_sq = v.length_squared();
     let energy = v_sq / 2.0 - mu / r_mag;
 
     // Semi-major axis: a = -μ / (2ε). The parabolic boundary is decided by the
@@ -1031,5 +1058,73 @@ mod conic_tests {
             .is_finite());
         assert!(hohmann_transfer_dv(R, A, MU).0 > 0.0);
         assert!(plane_change_dv(7_500.0, 0.5) > 0.0);
+    }
+    #[test]
+    fn orbital_elements_fail_closed_on_invalid_inputs() {
+        const MU: f64 = EARTH_MU;
+        const R: f64 = 7_000_000.0;
+        const V: f64 = 7_500.0;
+        let empty = StateVectorOrbitalElements {
+            semi_major_axis_m: 0.0,
+            eccentricity: 0.0,
+            inclination_rad: 0.0,
+            longitude_ascending_node_rad: 0.0,
+            argument_of_periapsis_rad: 0.0,
+            true_anomaly_rad: 0.0,
+            mean_anomaly_rad: 0.0,
+            orbital_period_s: 0.0,
+            apoapsis_m: 0.0,
+            periapsis_m: 0.0,
+        };
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                orbital_elements_from_state(DVec3::new(bad, 0.0, 0.0), DVec3::Y * V, MU),
+                empty
+            );
+            assert_eq!(
+                orbital_elements_from_state(DVec3::X * R, DVec3::new(0.0, bad, 0.0), MU),
+                empty
+            );
+            assert_eq!(
+                orbital_elements_from_state(DVec3::X * R, DVec3::Y * V, bad),
+                empty
+            );
+            assert_eq!(
+                orbital_elements_from_state_in_reference_frame(
+                    DVec3::X * R,
+                    DVec3::Y * V,
+                    MU,
+                    DVec3::new(bad, 0.0, 0.0),
+                    DVec3::X
+                ),
+                empty
+            );
+            assert_eq!(
+                orbital_elements_from_state_in_reference_frame(
+                    DVec3::X * R,
+                    DVec3::Y * V,
+                    MU,
+                    DVec3::Z,
+                    DVec3::new(bad, 0.0, 0.0)
+                ),
+                empty
+            );
+        }
+        assert_eq!(
+            orbital_elements_from_state(DVec3::ZERO, DVec3::Y * V, MU),
+            empty
+        );
+        assert_eq!(
+            orbital_elements_from_state(DVec3::X * R, DVec3::Y * V, 0.0),
+            empty
+        );
+        assert_eq!(
+            orbital_elements_from_state(DVec3::X * R, DVec3::Y * V, -1.0),
+            empty
+        );
+        assert_ne!(
+            orbital_elements_from_state(DVec3::X * R, DVec3::Y * V, MU),
+            empty
+        );
     }
 }

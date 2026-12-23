@@ -38,3 +38,8 @@ The system SHALL preserve the guidance throttle target through control and actua
   or invalid state/angles
 - **THEN** speed/delta-v outputs are zero (with a finite valid radius preserved
   where the API returns one) instead of `NaN`
+
+#### Scenario: Invalid orbital-element inputs fail closed
+
+- **WHEN** osculating element extraction receives a non-finite state or frame axis, a non-positive gravitational parameter, or a zero/non-finite radius
+- **THEN** it returns all-zero finite elements instead of `NaN`

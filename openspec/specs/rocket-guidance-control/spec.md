@@ -32,6 +32,11 @@ Guidance SHALL compute desired trajectory targets, including attitude and thrott
 - **WHEN** the mission requires orbit insertion
 - **THEN** guidance provides the target state, attitude, and throttle required to reach the insertion objective
 
+#### Scenario: Corrupt vehicle state cuts off guidance
+
+- **WHEN** guidance runs with a non-finite position, velocity, attitude, angular velocity, or mass
+- **THEN** throttle is zero and the target attitude is finite (the normalized valid held attitude or identity), never a non-finite command
+
 #### Scenario: Non-finite guidance inputs fail closed
 
 - **WHEN** landing, entry, ascent-pitch, orbital-transfer, attitude, or entry-burn guidance receives a non-finite or invalid state, configuration limit, orbit parameter, command, or plan

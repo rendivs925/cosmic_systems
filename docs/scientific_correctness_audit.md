@@ -2863,6 +2863,24 @@ Regression tests `non_finite_dynamics_inputs_fail_closed` and
 `orbital_rate_helpers_fail_closed_on_invalid_inputs` cover the paths. Committed
 flight baselines are unchanged.
 
+## SC-64 — Guidance adapter commanded throttle from corrupt state and orbital elements injected NaN
+
+The guidance adapter's only state gate was `radius < 1.0`, which is false for
+`NaN`; with a corrupt velocity, attitude, angular velocity, or mass the adapter
+still defaulted to mission-state throttle (for example full throttle in
+`Ascent`) before handing a malformed target downstream. Osculating orbital
+element extraction also had no finite-state gate, so non-finite state or frame
+axes, non-positive `mu`, or a zero radius returned elements containing `NaN`.
+
+Guidance now checks position/radius, velocity, attitude, angular velocity, and
+mass before any phase or target computation: corrupt state commands zero
+throttle and holds a finite normalized valid attitude (or identity). Osculating
+element extraction returns all-zero finite elements for invalid inputs while
+finite valid state still extracts normally. Regression tests
+`guidance_cuts_off_on_corrupt_dynamics_state` and
+`orbital_elements_fail_closed_on_invalid_inputs` cover the ECS and domain paths.
+Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
