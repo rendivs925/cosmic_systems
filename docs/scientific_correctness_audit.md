@@ -2881,6 +2881,25 @@ finite valid state still extracts normally. Regression tests
 `orbital_elements_fail_closed_on_invalid_inputs` cover the ECS and domain paths.
 Committed flight baselines are unchanged.
 
+## SC-65 — Non-finite atmosphere altitude fabricated sea-level air and poisoned flight conditions
+
+`geopotential_altitude_m` used `geometric_altitude_m.max(0.0)`, so a `NaN`
+altitude became sea level and `EarthAtmosphere` returned standard sea-level
+density/pressure (1.225 kg/m³, 101 kPa) instead of failing closed; `+∞`
+altitude produced `NaN` properties through the geopotential division, and
+extreme finite altitudes could also overflow to non-finite results.
+`FlightConditions::from_atmosphere` accepted non-finite altitude, velocity, or
+atmosphere properties and propagated them into Mach/dynamic-pressure state.
+
+`EarthAtmosphere` now returns vacuum-zero properties for non-finite altitudes
+or any non-finite computed field; `VacuumAtmosphere` shares the same zero
+helper. `FlightConditions::from_atmosphere` fails closed to neutral zero
+aerodynamic fields and zero air-relative velocity when any input property is
+non-finite (preserving only a finite altitude); finite valid atmosphere samples
+remain unchanged. Regression test
+`non_finite_atmosphere_inputs_fail_closed` covers the domain paths. Committed
+flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

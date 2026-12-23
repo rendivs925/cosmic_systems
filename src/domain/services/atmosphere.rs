@@ -136,12 +136,44 @@ pub struct FlightConditions {
     pub dynamic_pressure_pa: f64,
 }
 
+fn vacuum_properties() -> AtmosphereProperties {
+    AtmosphereProperties {
+        temperature_k: 0.0,
+        pressure_pa: 0.0,
+        density_kg_m3: 0.0,
+        speed_of_sound_mps: 0.0,
+    }
+}
+
 impl FlightConditions {
     pub fn from_atmosphere(
         altitude_m: f64,
         atmosphere: AtmosphereProperties,
         atmosphere_relative_velocity_mps: DVec3,
     ) -> Self {
+        if !altitude_m.is_finite()
+            || !atmosphere_relative_velocity_mps.is_finite()
+            || !atmosphere.temperature_k.is_finite()
+            || !atmosphere.pressure_pa.is_finite()
+            || !atmosphere.density_kg_m3.is_finite()
+            || !atmosphere.speed_of_sound_mps.is_finite()
+        {
+            return Self {
+                altitude_m: if altitude_m.is_finite() {
+                    altitude_m
+                } else {
+                    0.0
+                },
+                temperature_k: 0.0,
+                ambient_pressure_pa: 0.0,
+                density_kg_m3: 0.0,
+                speed_of_sound_mps: 0.0,
+                atmosphere_relative_velocity_mps: DVec3::ZERO,
+                airspeed_mps: 0.0,
+                mach_number: 0.0,
+                dynamic_pressure_pa: 0.0,
+            };
+        }
         let airspeed_mps = atmosphere_relative_velocity_mps.length();
         Self {
             altitude_m,
@@ -175,6 +207,9 @@ pub struct EarthAtmosphere;
 
 impl AtmosphereSource for EarthAtmosphere {
     fn properties(&self, altitude_m: f64) -> AtmosphereProperties {
+        if !altitude_m.is_finite() {
+            return vacuum_properties();
+        }
         let h = geopotential_altitude_m(altitude_m);
         let layer = EARTH_STANDARD_ATMOSPHERE_LAYERS
             .iter()
@@ -200,11 +235,20 @@ impl AtmosphereSource for EarthAtmosphere {
         let density_kg_m3 = pressure_pa / (SPECIFIC_GAS_CONSTANT_AIR * temperature_k);
         let speed_of_sound_mps =
             (HEAT_CAPACITY_RATIO_AIR * SPECIFIC_GAS_CONSTANT_AIR * temperature_k).sqrt();
-        AtmosphereProperties {
+        let properties = AtmosphereProperties {
             temperature_k,
             pressure_pa,
             density_kg_m3,
             speed_of_sound_mps,
+        };
+        if properties.temperature_k.is_finite()
+            && properties.pressure_pa.is_finite()
+            && properties.density_kg_m3.is_finite()
+            && properties.speed_of_sound_mps.is_finite()
+        {
+            properties
+        } else {
+            vacuum_properties()
         }
     }
 }
@@ -216,12 +260,7 @@ pub struct VacuumAtmosphere;
 
 impl AtmosphereSource for VacuumAtmosphere {
     fn properties(&self, _altitude_m: f64) -> AtmosphereProperties {
-        AtmosphereProperties {
-            temperature_k: 0.0,
-            pressure_pa: 0.0,
-            density_kg_m3: 0.0,
-            speed_of_sound_mps: 0.0,
-        }
+        vacuum_properties()
     }
 }
 
@@ -347,5 +386,84 @@ mod tests {
         assert_eq!(conditions.airspeed_mps, 100.0);
         assert!((conditions.mach_number - 100.0 / 350.0).abs() < 1e-12);
         assert_eq!(conditions.dynamic_pressure_pa, 5_000.0);
+    }
+    #[test]
+    fn non_finite_atmosphere_inputs_fail_closed() {
+        let zero = AtmosphereProperties {
+            temperature_k: 0.0,
+            pressure_pa: 0.0,
+            density_kg_m3: 0.0,
+            speed_of_sound_mps: 0.0,
+        };
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let properties = EarthAtmosphere.properties(bad);
+            assert_eq!(properties, zero);
+        }
+        // A finite extreme altitude stays inside the model's isothermal
+        // extrapolation with finite (zero-pressure/density) fields.
+        let extreme = EarthAtmosphere.properties(f64::MAX);
+        assert!(extreme.temperature_k.is_finite());
+        assert!(extreme.pressure_pa.is_finite());
+        assert!(extreme.density_kg_m3.is_finite());
+        assert!(extreme.speed_of_sound_mps.is_finite());
+        // Non-finite state or atmosphere sample produces neutral flight
+        // conditions with no aerodynamic demand.
+        let velocity = DVec3::new(100.0, 0.0, 0.0);
+        let valid = AtmosphereProperties {
+            temperature_k: 280.0,
+            pressure_pa: 90_000.0,
+            density_kg_m3: 1.0,
+            speed_of_sound_mps: 350.0,
+        };
+        for conditions in [
+            FlightConditions::from_atmosphere(f64::NAN, valid, velocity),
+            FlightConditions::from_atmosphere(1_000.0, valid, DVec3::NAN),
+            FlightConditions::from_atmosphere(
+                1_000.0,
+                AtmosphereProperties {
+                    temperature_k: f64::NAN,
+                    ..valid
+                },
+                velocity,
+            ),
+            FlightConditions::from_atmosphere(
+                1_000.0,
+                AtmosphereProperties {
+                    pressure_pa: f64::INFINITY,
+                    ..valid
+                },
+                velocity,
+            ),
+            FlightConditions::from_atmosphere(
+                1_000.0,
+                AtmosphereProperties {
+                    density_kg_m3: f64::NAN,
+                    ..valid
+                },
+                velocity,
+            ),
+            FlightConditions::from_atmosphere(
+                1_000.0,
+                AtmosphereProperties {
+                    speed_of_sound_mps: f64::NAN,
+                    ..valid
+                },
+                velocity,
+            ),
+        ] {
+            assert!(conditions.altitude_m.is_finite());
+            assert_eq!(conditions.temperature_k, 0.0);
+            assert_eq!(conditions.ambient_pressure_pa, 0.0);
+            assert_eq!(conditions.density_kg_m3, 0.0);
+            assert_eq!(conditions.speed_of_sound_mps, 0.0);
+            assert_eq!(conditions.atmosphere_relative_velocity_mps, DVec3::ZERO);
+            assert_eq!(conditions.airspeed_mps, 0.0);
+            assert_eq!(conditions.mach_number, 0.0);
+            assert_eq!(conditions.dynamic_pressure_pa, 0.0);
+        }
+        let valid_conditions = FlightConditions::from_atmosphere(1_000.0, valid, velocity);
+        assert!(valid_conditions.density_kg_m3 > 0.0);
+        assert!(valid_conditions.dynamic_pressure_pa > 0.0);
+        assert!(valid_conditions.mach_number > 0.0);
     }
 }

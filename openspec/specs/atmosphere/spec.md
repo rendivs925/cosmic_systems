@@ -25,6 +25,11 @@ The system SHALL provide an atmosphere model per planet that returns temperature
 - **WHEN** any subsystem needs atmospheric density or pressure
 - **THEN** it consumes the shared atmosphere model rather than defining its own formulas
 
+#### Scenario: Non-finite atmosphere inputs fail closed
+
+- **WHEN** the Earth atmosphere is sampled at a non-finite altitude or flight conditions receive a non-finite altitude, velocity, or atmosphere property
+- **THEN** the sample returns zero temperature/pressure/density/speed-of-sound and the flight conditions carry zero airspeed, Mach and dynamic pressure (with zero velocity), never a fabricated sea-level or `NaN` sample
+
 ### Requirement: Dynamic pressure and Mach are computed
 
 The system SHALL compute dynamic pressure `q = ½ρv²` and Mach number from density, velocity, and speed of sound.
