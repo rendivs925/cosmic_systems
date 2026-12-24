@@ -3,6 +3,41 @@
 use super::mass::{stage_mass_properties, StageMassProperties};
 use crate::domain::entities::rocket::{ParallelBoosters, RocketStage};
 use crate::domain::math::{DQuat, DVec3};
+use crate::domain::services::rocket_dynamics::RocketDynamicsState;
+
+fn dynamics_state_valid(state: &RocketDynamicsState) -> bool {
+    state.position_m.is_finite()
+        && state.velocity_mps.is_finite()
+        && state.orientation.is_finite()
+        && state.orientation.length_squared() > 1e-12
+        && state.angular_velocity_radps.is_finite()
+        && state.angular_acceleration_radps2.is_finite()
+        && state.mass_kg.is_finite()
+        && state.mass_kg > 0.0
+        && state.inertia_body.is_finite()
+        && state.center_of_mass_m.is_finite()
+}
+
+fn stage_properties_valid(properties: &StageMassProperties) -> bool {
+    properties.mass_kg.is_finite()
+        && properties.mass_kg > 0.0
+        && properties.inertia_body.is_finite()
+        && properties.center_of_mass_m.is_finite()
+        && properties.height_m.is_finite()
+        && properties.height_m >= 0.0
+}
+
+fn unchanged_separation_outcome(shared_velocity_mps: DVec3) -> SeparationOutcome {
+    let shared_velocity_mps = if shared_velocity_mps.is_finite() {
+        shared_velocity_mps
+    } else {
+        DVec3::ZERO
+    };
+    SeparationOutcome {
+        upper_velocity_mps: shared_velocity_mps,
+        spent_velocity_mps: shared_velocity_mps,
+    }
+}
 
 /// Result of a stage separation impulse applied to both bodies.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -28,16 +63,36 @@ pub fn separation_impulse(
     upper_dv_mps: f64,
     spent_retro_dv_mps: f64,
 ) -> SeparationOutcome {
+    let unchanged = unchanged_separation_outcome(shared_velocity_mps);
+    if !shared_velocity_mps.is_finite()
+        || !orientation.is_finite()
+        || orientation.length_squared() <= 1e-12
+        || !separation_axis_body.is_finite()
+        || separation_axis_body.length_squared() <= 1e-12
+        || !upper_mass_kg.is_finite()
+        || upper_mass_kg < 0.0
+        || !spent_mass_kg.is_finite()
+        || spent_mass_kg < 0.0
+        || !upper_dv_mps.is_finite()
+        || !spent_retro_dv_mps.is_finite()
+    {
+        return unchanged;
+    }
     let axis_world = (orientation * separation_axis_body).normalize_or_zero();
     let spent_pusher_dv_mps = if spent_mass_kg > 0.0 {
         upper_dv_mps * upper_mass_kg.max(0.0) / spent_mass_kg
     } else {
         0.0
     };
-    SeparationOutcome {
+    let outcome = SeparationOutcome {
         upper_velocity_mps: shared_velocity_mps + axis_world * upper_dv_mps,
         spent_velocity_mps: shared_velocity_mps
             - axis_world * (spent_pusher_dv_mps + spent_retro_dv_mps),
+    };
+    if outcome.upper_velocity_mps.is_finite() && outcome.spent_velocity_mps.is_finite() {
+        outcome
+    } else {
+        unchanged
     }
 }
 
@@ -56,29 +111,45 @@ pub fn separate_parallel_boosters_dynamics(
     booster_propellant_remaining_kg: &[f64],
     separation_dv_mps: f64,
 ) -> Vec<crate::domain::services::rocket_dynamics::RocketDynamicsState> {
+    if !dynamics_state_valid(&pre_separation)
+        || !separation_dv_mps.is_finite()
+        || booster_propellant_remaining_kg.len() < boosters.count()
+    {
+        return Vec::new();
+    }
     let angular_velocity_world_radps =
         pre_separation.orientation * pre_separation.angular_velocity_radps;
-    boosters
+    let mut states = Vec::with_capacity(boosters.count());
+    for (attachment_m, propellant_kg) in boosters
         .attachment_positions()
         .iter()
         .zip(booster_propellant_remaining_kg.iter())
-        .map(|(attachment_m, propellant_kg)| {
-            let properties = stage_mass_properties(&boosters.stage, *propellant_kg, 0.0, 0.0);
-            let attachment_world_m = pre_separation.orientation * attachment_m.as_dvec3();
-            let radial_body =
-                DVec3::new(attachment_m.x as f64, 0.0, attachment_m.z as f64).normalize_or_zero();
-            let mut dynamics = pre_separation;
-            dynamics.position_m = pre_separation.position_m + attachment_world_m;
-            dynamics.velocity_mps = pre_separation.velocity_mps
-                + angular_velocity_world_radps.cross(attachment_world_m)
-                + (pre_separation.orientation * radial_body) * separation_dv_mps;
-            dynamics.angular_acceleration_radps2 = DVec3::ZERO;
-            dynamics.mass_kg = properties.mass_kg;
-            dynamics.inertia_body = properties.inertia_body;
-            dynamics.center_of_mass_m = properties.center_of_mass_m;
-            dynamics
-        })
-        .collect()
+    {
+        let properties = stage_mass_properties(&boosters.stage, *propellant_kg, 0.0, 0.0);
+        if !stage_properties_valid(&properties) || !attachment_m.is_finite() {
+            return Vec::new();
+        }
+        let radial_body_vector = DVec3::new(attachment_m.x as f64, 0.0, attachment_m.z as f64);
+        if radial_body_vector.length_squared() <= 1e-12 {
+            return Vec::new();
+        }
+        let attachment_world_m = pre_separation.orientation * attachment_m.as_dvec3();
+        let radial_body = radial_body_vector.normalize_or_zero();
+        let mut dynamics = pre_separation;
+        dynamics.position_m = pre_separation.position_m + attachment_world_m;
+        dynamics.velocity_mps = pre_separation.velocity_mps
+            + angular_velocity_world_radps.cross(attachment_world_m)
+            + (pre_separation.orientation * radial_body) * separation_dv_mps;
+        dynamics.angular_acceleration_radps2 = DVec3::ZERO;
+        dynamics.mass_kg = properties.mass_kg;
+        dynamics.inertia_body = properties.inertia_body;
+        dynamics.center_of_mass_m = properties.center_of_mass_m;
+        if !dynamics_state_valid(&dynamics) {
+            return Vec::new();
+        }
+        states.push(dynamics);
+    }
+    states
 }
 
 /// Split a previously rigid launch stack into two non-overlapping bodies.
@@ -96,8 +167,27 @@ pub fn separate_stage_dynamics(
     spent_retro_dv_mps: f64,
     minimum_clearance_m: f64,
 ) -> StageSeparationDynamics {
+    let unchanged = StageSeparationDynamics {
+        upper: pre_separation,
+        spent: pre_separation,
+    };
+    if !dynamics_state_valid(&pre_separation)
+        || !stage_properties_valid(&upper_properties)
+        || !stage_properties_valid(&spent_properties)
+        || !separation_axis_body.is_finite()
+        || separation_axis_body.length_squared() <= 1e-12
+        || !upper_dv_mps.is_finite()
+        || !spent_retro_dv_mps.is_finite()
+        || !minimum_clearance_m.is_finite()
+        || minimum_clearance_m < 0.0
+    {
+        return unchanged;
+    }
+    let total_mass_kg = upper_properties.mass_kg + spent_properties.mass_kg;
+    if !total_mass_kg.is_finite() || total_mass_kg <= 0.0 {
+        return unchanged;
+    }
     let axis_world = (pre_separation.orientation * separation_axis_body).normalize_or_zero();
-    let total_mass_kg = (upper_properties.mass_kg + spent_properties.mass_kg).max(1e-9);
     let center_spacing_m = (upper_properties.height_m + spent_properties.height_m) * 0.5
         + minimum_clearance_m.max(0.0);
     let upper_origin_offset_from_spent_m = axis_world * center_spacing_m;
@@ -149,6 +239,9 @@ pub fn separate_stage_dynamics(
     spent.inertia_body = spent_properties.inertia_body;
     spent.center_of_mass_m = spent_properties.center_of_mass_m;
 
+    if !dynamics_state_valid(&upper) || !dynamics_state_valid(&spent) {
+        return unchanged;
+    }
     StageSeparationDynamics { upper, spent }
 }
 
@@ -160,14 +253,23 @@ pub fn shed_stage(
     propellant_remaining_kg: &[f64],
     active_stage: usize,
 ) -> Option<(usize, f64)> {
-    let next = active_stage + 1;
+    let next = active_stage.checked_add(1)?;
+    let stage = stages.get(active_stage)?;
     if next >= stages.len() {
         return None;
     }
-    let shed = stages[active_stage].dry_mass_kg as f64
-        + propellant_remaining_kg
-            .get(active_stage)
-            .copied()
-            .unwrap_or(0.0);
-    Some((next, shed))
+    let dry_mass_kg = f64::from(stage.dry_mass_kg);
+    let propellant_kg = propellant_remaining_kg
+        .get(active_stage)
+        .copied()
+        .unwrap_or(0.0);
+    if !dry_mass_kg.is_finite()
+        || dry_mass_kg < 0.0
+        || !propellant_kg.is_finite()
+        || propellant_kg < 0.0
+    {
+        return None;
+    }
+    let shed = dry_mass_kg + propellant_kg;
+    shed.is_finite().then_some((next, shed))
 }

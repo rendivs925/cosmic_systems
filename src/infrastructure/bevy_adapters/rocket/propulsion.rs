@@ -74,6 +74,11 @@ pub fn propulsion_staging(
                     booster_propellant_remaining_kg,
                     PARALLEL_BOOSTER_SEPARATION_DV_MPS,
                 );
+                if booster_dynamics.is_empty() {
+                    // Corrupt separation state: fail closed without detaching
+                    // the boosters or spawning malformed spent bodies.
+                    continue;
+                }
                 propulsion.detach_boosters();
                 let mut serial_stack = propulsion.vehicle.clone();
                 serial_stack.parallel_boosters = None;

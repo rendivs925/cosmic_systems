@@ -2956,6 +2956,32 @@ Regression tests `non_finite_landing_gear_inputs_fail_closed`,
 `stage_thrust_skips_invalid_engine_directions` cover the domain and adapter
 paths. Finite valid behavior is unchanged; committed baselines are unchanged.
 
+## SC-67 — Staging impulses, separation dynamics, and ullage gate propagated corrupt state
+
+`separation_impulse` normalized an invalid orientation/axis to zero but still
+propagated non-finite shared velocity or delta-v, and accepted negative masses
+into a bogus mass-weighted pusher impulse. `separate_stage_dynamics` divided
+by a minimum-mass denominator even when stage properties were corrupt and
+propagated non-finite geometry/impulse/clearance into both bodies.
+`separate_parallel_boosters_dynamics` zipped a short booster propellant slice
+(dropping boosters), accepted non-finite/zero radial attachment positions,
+and emitted spent bodies with zero/invalid mass properties.
+`shed_stage` returned `NaN` shed mass for corrupt dry/propellant inventory and
+overflowed on `active_stage = usize::MAX`. The ullage gate allowed ignition on
+an infinite separation time or a negative settle-time "disable".
+
+Staging helpers now validate state, properties, direction axes, masses,
+impulses, clearance, indices, and full booster inventory. Invalid impulses
+leave the shared velocity unchanged (zero when it is non-finite); invalid
+serial separation returns both states as the unchanged pre-separation state;
+invalid booster jettison returns an empty vector and the staging adapter keeps
+the boosters attached instead of detaching/spawning malformed bodies;
+`shed_stage` returns `None` on invalid inventory/indices; the ullage gate
+blocks non-finite/negative timing and only treats exactly zero settle time as
+disabled. Regression test `invalid_staging_inputs_fail_closed` covers the
+domain paths. Finite valid behavior is unchanged; committed baselines are
+unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

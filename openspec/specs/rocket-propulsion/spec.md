@@ -81,6 +81,17 @@ The system SHALL support multiple stages, shedding the spent stage's dry and res
 - **WHEN** the final stage's propellant is exhausted
 - **THEN** no engines remain active and thrust is zero
 
+#### Scenario: Corrupt staging inputs fail closed
+
+- **WHEN** separation impulse, serial stage separation, parallel booster
+  jettison, shed-stage accounting, or the ullage gate receives non-finite,
+  negative, zero-direction, out-of-range, or incomplete inventory/state values
+- **THEN** separation impulses leave the shared velocity unchanged (or zero if
+  it is non-finite), stage separation returns the unchanged pre-separation
+  state, parallel jettison returns no spent bodies so the adapter does not
+  detach the boosters, shed-stage returns no stage, and the ullage gate blocks
+  ignition
+
 ### Requirement: Engine gimbal produces torque
 
 The system SHALL apply gimbal deflection within the engine's range to produce a torque about the rocket's center of mass from the engine thrust offset.

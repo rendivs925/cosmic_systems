@@ -37,7 +37,14 @@ pub const DEFAULT_ULLAGE_SETTLE_TIME_S: f32 = 2.0;
 /// Ullage gate for engine ignition: blocked while the post-separation settle
 /// time has not elapsed.
 pub fn ignition_allowed_during_ullage(time_since_separation_s: f32, settle_time_s: f32) -> bool {
-    if settle_time_s <= 0.0 {
+    if !time_since_separation_s.is_finite()
+        || time_since_separation_s < 0.0
+        || !settle_time_s.is_finite()
+        || settle_time_s < 0.0
+    {
+        return false;
+    }
+    if settle_time_s == 0.0 {
         return true;
     }
     time_since_separation_s >= settle_time_s
@@ -1319,5 +1326,353 @@ mod tests {
         let (force, flow) = stage_gimbaled_thrust_body(&[valid], 1.0, 0.0, 0.0, 0.0);
         assert!(force.length() > 0.0);
         assert!(flow > 0.0);
+    }
+    #[test]
+    fn invalid_staging_inputs_fail_closed() {
+        use crate::domain::math::DMat3;
+
+        let shared = DVec3::new(1.0, 2.0, 3.0);
+        let unchanged_impulse = SeparationOutcome {
+            upper_velocity_mps: shared,
+            spent_velocity_mps: shared,
+        };
+        let valid_impulse = separation_impulse(
+            shared,
+            DQuat::IDENTITY,
+            DVec3::Y,
+            1_000.0,
+            2_000.0,
+            1.5,
+            0.5,
+        );
+        assert_ne!(valid_impulse, unchanged_impulse);
+        for outcome in [
+            separation_impulse(
+                shared,
+                DQuat::from_xyzw(f64::NAN, 0.0, 0.0, 1.0),
+                DVec3::Y,
+                1_000.0,
+                2_000.0,
+                1.5,
+                0.5,
+            ),
+            separation_impulse(
+                shared,
+                DQuat::from_xyzw(0.0, 0.0, 0.0, 0.0),
+                DVec3::Y,
+                1_000.0,
+                2_000.0,
+                1.5,
+                0.5,
+            ),
+            separation_impulse(
+                shared,
+                DQuat::IDENTITY,
+                DVec3::NAN,
+                1_000.0,
+                2_000.0,
+                1.5,
+                0.5,
+            ),
+            separation_impulse(
+                shared,
+                DQuat::IDENTITY,
+                DVec3::ZERO,
+                1_000.0,
+                2_000.0,
+                1.5,
+                0.5,
+            ),
+            separation_impulse(
+                shared,
+                DQuat::IDENTITY,
+                DVec3::Y,
+                f64::NAN,
+                2_000.0,
+                1.5,
+                0.5,
+            ),
+            separation_impulse(
+                shared,
+                DQuat::IDENTITY,
+                DVec3::Y,
+                1_000.0,
+                f64::INFINITY,
+                1.5,
+                0.5,
+            ),
+            separation_impulse(shared, DQuat::IDENTITY, DVec3::Y, -1.0, 2_000.0, 1.5, 0.5),
+            separation_impulse(
+                shared,
+                DQuat::IDENTITY,
+                DVec3::Y,
+                1_000.0,
+                2_000.0,
+                f64::NAN,
+                0.5,
+            ),
+            separation_impulse(
+                shared,
+                DQuat::IDENTITY,
+                DVec3::Y,
+                1_000.0,
+                2_000.0,
+                1.5,
+                f64::NEG_INFINITY,
+            ),
+        ] {
+            assert_eq!(outcome, unchanged_impulse);
+        }
+        assert_eq!(
+            separation_impulse(
+                DVec3::NAN,
+                DQuat::IDENTITY,
+                DVec3::Y,
+                1_000.0,
+                2_000.0,
+                1.5,
+                0.5,
+            ),
+            SeparationOutcome {
+                upper_velocity_mps: DVec3::ZERO,
+                spent_velocity_mps: DVec3::ZERO,
+            }
+        );
+
+        // Shed-stage accounting rejects corrupt inventory and indices.
+        let rocket = Rocket::falcon9_test_fixture();
+        let mut propellant = vec![411_000.0_f64, 107_000.0];
+        assert!(shed_stage(&rocket.stages, &propellant, 0).is_some());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            propellant[0] = bad;
+            assert_eq!(shed_stage(&rocket.stages, &propellant, 0), None);
+        }
+        propellant[0] = 411_000.0;
+        let mut bad_rocket = rocket.clone();
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
+            bad_rocket.stages[0].dry_mass_kg = bad;
+            assert_eq!(shed_stage(&bad_rocket.stages, &propellant, 0), None);
+        }
+        assert_eq!(shed_stage(&rocket.stages, &propellant, usize::MAX), None);
+        assert_eq!(shed_stage(&rocket.stages, &propellant, 99), None);
+
+        // Stage separation leaves the pre-separation state unchanged on
+        // invalid properties, direction, impulse, clearance, or state.
+        let upper = stage_mass_properties(&rocket.stages[1], 30_000.0, 0.0, 0.0);
+        let spent = stage_mass_properties(&rocket.stages[0], 0.0, 0.0, 0.0);
+        let pre_mass_kg = upper.mass_kg + spent.mass_kg;
+        let (inertia, com) = rocket_inertia_tensor(pre_mass_kg, 0.0, 1.85, 54.4);
+        let pre = RocketDynamicsState::new(
+            DVec3::new(6_500_000.0, 0.0, 0.0),
+            DVec3::new(0.0, 2_000.0, 0.0),
+            DQuat::from_rotation_x(0.2),
+            pre_mass_kg,
+            inertia,
+            com,
+        );
+        let unchanged = StageSeparationDynamics {
+            upper: pre,
+            spent: pre,
+        };
+        let valid = separate_stage_dynamics(
+            pre,
+            upper,
+            spent,
+            DVec3::Y,
+            SEPARATION_UPPER_DV_MPS,
+            SPENT_STAGE_RETRO_DV_MPS,
+            MIN_SEPARATION_CLEARANCE_M,
+        );
+        assert_ne!(valid, unchanged);
+        let bad_properties = [
+            StageMassProperties {
+                mass_kg: f64::NAN,
+                ..upper
+            },
+            StageMassProperties {
+                mass_kg: 0.0,
+                ..upper
+            },
+            StageMassProperties {
+                inertia_body: DMat3::from_diagonal(DVec3::splat(f64::NAN)),
+                ..upper
+            },
+            StageMassProperties {
+                center_of_mass_m: DVec3::NAN,
+                ..upper
+            },
+            StageMassProperties {
+                height_m: f64::NAN,
+                ..upper
+            },
+        ];
+        for properties in bad_properties {
+            assert_eq!(
+                separate_stage_dynamics(
+                    pre,
+                    properties,
+                    spent,
+                    DVec3::Y,
+                    SEPARATION_UPPER_DV_MPS,
+                    SPENT_STAGE_RETRO_DV_MPS,
+                    MIN_SEPARATION_CLEARANCE_M,
+                ),
+                unchanged
+            );
+            assert_eq!(
+                separate_stage_dynamics(
+                    pre,
+                    upper,
+                    properties,
+                    DVec3::Y,
+                    SEPARATION_UPPER_DV_MPS,
+                    SPENT_STAGE_RETRO_DV_MPS,
+                    MIN_SEPARATION_CLEARANCE_M,
+                ),
+                unchanged
+            );
+        }
+        for axis in [DVec3::NAN, DVec3::ZERO] {
+            assert_eq!(
+                separate_stage_dynamics(
+                    pre,
+                    upper,
+                    spent,
+                    axis,
+                    SEPARATION_UPPER_DV_MPS,
+                    SPENT_STAGE_RETRO_DV_MPS,
+                    MIN_SEPARATION_CLEARANCE_M,
+                ),
+                unchanged
+            );
+        }
+        for (upper_dv, retro_dv, clearance) in [
+            (f64::NAN, 0.5, 2.0),
+            (f64::INFINITY, 0.5, 2.0),
+            (1.0, f64::NAN, 2.0),
+            (1.0, 0.5, f64::NAN),
+            (1.0, 0.5, -1.0),
+        ] {
+            assert_eq!(
+                separate_stage_dynamics(pre, upper, spent, DVec3::Y, upper_dv, retro_dv, clearance,),
+                unchanged
+            );
+        }
+        let mut bad_pre = pre;
+        bad_pre.velocity_mps = DVec3::NAN;
+        let corrupt_out = separate_stage_dynamics(bad_pre, upper, spent, DVec3::Y, 1.0, 0.5, 2.0);
+        assert!(corrupt_out.upper.velocity_mps.is_nan());
+        assert_eq!(corrupt_out.upper.position_m, bad_pre.position_m);
+        assert_eq!(corrupt_out.spent.position_m, bad_pre.position_m);
+
+        // Parallel booster jettison rejects corrupt state/inventory and emits
+        // no malformed spent bodies.
+        let boosters = ParallelBoosters::new(
+            RocketStage {
+                name: "Pair".into(),
+                diameter_m: 2.0,
+                height_m: 8.0,
+                dry_mass_kg: 100.0,
+                propellant_mass_kg: 10.0,
+                recovery_propellant_reserve_kg: None,
+                landing_gear: None,
+                grid_fins: None,
+                fairing_dry_mass_kg: None,
+                engines: vec![engine_with_throttle(1.0, 1.0)],
+            },
+            vec![Vec3::new(-4.0, -1.0, 0.0), Vec3::new(4.0, -1.0, 0.0)],
+        );
+        let (booster_inertia, booster_com) = rocket_inertia_tensor(1_200.0, 0.0, 1.0, 12.0);
+        let mut booster_pre = RocketDynamicsState::new(
+            DVec3::new(10.0, 20.0, 30.0),
+            DVec3::new(40.0, 50.0, 60.0),
+            DQuat::from_rotation_z(0.2),
+            1_200.0,
+            booster_inertia,
+            booster_com,
+        );
+        booster_pre.angular_velocity_radps = DVec3::new(0.0, 0.0, 0.5);
+        assert_eq!(
+            separate_parallel_boosters_dynamics(
+                booster_pre,
+                &boosters,
+                &[0.0, 0.0],
+                PARALLEL_BOOSTER_SEPARATION_DV_MPS,
+            )
+            .len(),
+            2
+        );
+        let mut bad_booster_pre = booster_pre;
+        bad_booster_pre.velocity_mps = DVec3::NAN;
+        assert!(separate_parallel_boosters_dynamics(
+            bad_booster_pre,
+            &boosters,
+            &[0.0, 0.0],
+            PARALLEL_BOOSTER_SEPARATION_DV_MPS,
+        )
+        .is_empty());
+        let mut zero_mass_pre = booster_pre;
+        zero_mass_pre.mass_kg = 0.0;
+        assert!(separate_parallel_boosters_dynamics(
+            zero_mass_pre,
+            &boosters,
+            &[0.0, 0.0],
+            PARALLEL_BOOSTER_SEPARATION_DV_MPS,
+        )
+        .is_empty());
+        for (props, dv) in [
+            (&[0.0][..], PARALLEL_BOOSTER_SEPARATION_DV_MPS),
+            (&[0.0, f64::NAN][..], PARALLEL_BOOSTER_SEPARATION_DV_MPS),
+            (&[0.0, -1.0][..], PARALLEL_BOOSTER_SEPARATION_DV_MPS),
+            (&[0.0, 0.0][..], f64::NAN),
+            (&[0.0, 0.0][..], f64::INFINITY),
+        ] {
+            assert!(
+                separate_parallel_boosters_dynamics(booster_pre, &boosters, props, dv,).is_empty()
+            );
+        }
+        let mut bad_stage = boosters.stage.clone();
+        bad_stage.dry_mass_kg = f32::NAN;
+        let bad_stage_boosters = ParallelBoosters::new(
+            bad_stage,
+            vec![Vec3::new(-4.0, -1.0, 0.0), Vec3::new(4.0, -1.0, 0.0)],
+        );
+        assert!(separate_parallel_boosters_dynamics(
+            booster_pre,
+            &bad_stage_boosters,
+            &[0.0, 0.0],
+            PARALLEL_BOOSTER_SEPARATION_DV_MPS,
+        )
+        .is_empty());
+        let nan_attachment =
+            ParallelBoosters::new(boosters.stage.clone(), vec![Vec3::new(f32::NAN, 0.0, 0.0)]);
+        assert!(separate_parallel_boosters_dynamics(
+            booster_pre,
+            &nan_attachment,
+            &[0.0],
+            PARALLEL_BOOSTER_SEPARATION_DV_MPS,
+        )
+        .is_empty());
+        let axisless_attachment =
+            ParallelBoosters::new(boosters.stage.clone(), vec![Vec3::new(0.0, -1.0, 0.0)]);
+        assert!(separate_parallel_boosters_dynamics(
+            booster_pre,
+            &axisless_attachment,
+            &[0.0],
+            PARALLEL_BOOSTER_SEPARATION_DV_MPS,
+        )
+        .is_empty());
+
+        // Ullage gate rejects invalid timing values instead of allowing or
+        // freezing ignition.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
+            assert!(!ignition_allowed_during_ullage(bad, 2.0));
+            assert!(!ignition_allowed_during_ullage(2.0, bad));
+            assert!(!ignition_allowed_during_ullage(2.0, -1.0));
+        }
+        assert!(!ignition_allowed_during_ullage(f32::NAN, 0.0));
+        assert!(ignition_allowed_during_ullage(0.0, 0.0));
+        assert!(ignition_allowed_during_ullage(2.0, 2.0));
+        assert!(!ignition_allowed_during_ullage(1.999, 2.0));
     }
 }
