@@ -124,3 +124,12 @@ The system SHALL record a complete fixed-tick simulation snapshot (position, vel
 
 - **WHEN** the user seeks in the replay timeline
 - **THEN** the simulation restores the selected snapshot and the UI updates without rewinding the live simulation clock
+
+#### Scenario: Invalid patched-conic inputs fail closed
+
+- **WHEN** a patched-conics trajectory prediction receives no bodies, a
+  non-finite/non-positive body property, parent index, horizon, step, or stop
+  radius, or a non-finite state
+- **THEN** the infallible prediction returns an empty trajectory without
+  panicking, and the maneuver-prediction entry points return `InvalidState`
+  instead of producing `NaN` samples

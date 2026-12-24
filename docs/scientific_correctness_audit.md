@@ -3065,6 +3065,22 @@ or radius (and overflow), preserving finite positive results. Regression test
 `non_finite_scalar_gravity_inputs_fail_closed` covers the paths. Committed
 flight baselines are unchanged.
 
+## SC-72 — Patched-conics prediction panicked or propagated invalid bodies/state
+
+The infallible `predict_patched_conics` path asserted on empty bodies/zero step
+and propagated non-finite horizon/state/body properties into prediction points;
+`validate_patched_conics_inputs` checked only finiteness of the initial state,
+not body positions/velocities/μ, parent indices, or parent orbit radii.
+`dominant_body` debug-asserted on empty bodies.
+
+Patched-conics validation now checks state, horizon, step, every body's finite
+position/velocity/positive μ, and valid declared parent geometry. Invalid
+infallible predictions return an empty trajectory without panicking; maneuver
+entry points return `InvalidState`; public `dominant_body` returns index 0 for
+empty/non-finite input. Regression test
+`invalid_patched_conic_inputs_fail_closed_without_panicking` covers the paths.
+Finite valid trajectories are unchanged; committed baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

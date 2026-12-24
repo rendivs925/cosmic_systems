@@ -376,7 +376,9 @@ pub struct TrajectoryPrediction {
 ///   (`μ/r²`), which needs no hierarchy but differs materially from the Laplace
 ///   boundary (3.57× for Earth–Sun).
 pub fn dominant_body(position_m: DVec3, bodies: &[GravityBody]) -> usize {
-    debug_assert!(!bodies.is_empty(), "need at least one gravity body");
+    if bodies.is_empty() || !position_m.is_finite() {
+        return 0;
+    }
     if has_declared_hierarchy(bodies) {
         if let Some(index) = innermost_sphere_of_influence(position_m, bodies) {
             return index;
@@ -483,16 +485,19 @@ pub fn predict_patched_conics_until_radius(
     step_s: f64,
     stop_radius_m: Option<f64>,
 ) -> TrajectoryPrediction {
-    assert!(
-        !bodies.is_empty(),
-        "patched-conics prediction requires at least one gravity body"
-    );
-    assert!(step_s > 0.0, "prediction step must be positive");
-    let steps = if horizon_s <= 0.0 {
-        0
-    } else {
-        (horizon_s / step_s).round().max(0.0) as usize
-    };
+    let invalid_stop_radius =
+        stop_radius_m.is_some_and(|radius_m| !radius_m.is_finite() || radius_m <= 0.0);
+    if invalid_stop_radius
+        || validate_patched_conics_inputs(bodies, position_m, velocity_mps, horizon_s, step_s)
+            .is_err()
+    {
+        return TrajectoryPrediction {
+            points: Vec::new(),
+            body_transitions: Vec::new(),
+            maneuver: None,
+        };
+    }
+    let steps = (horizon_s / step_s).round().max(0.0) as usize;
 
     let mut r = position_m;
     let mut v = velocity_mps;
@@ -637,7 +642,22 @@ fn validate_patched_conics_inputs(
     if bodies.is_empty() {
         return Err(ManeuverPredictionError::EmptyBodies);
     }
-    if !position_m.is_finite() || !velocity_mps.is_finite() {
+    if !position_m.is_finite()
+        || !velocity_mps.is_finite()
+        || bodies.iter().enumerate().any(|(index, body)| {
+            !body.position_m.is_finite()
+                || !body.velocity_mps.is_finite()
+                || !body.mu_m3_s2.is_finite()
+                || body.mu_m3_s2 <= 0.0
+                || body.parent.is_some_and(|parent| {
+                    parent >= bodies.len()
+                        || parent == index
+                        || body
+                            .parent_orbit_radius_m
+                            .is_none_or(|radius_m| !radius_m.is_finite() || radius_m <= 0.0)
+                })
+        })
+    {
         return Err(ManeuverPredictionError::InvalidState);
     }
     if !horizon_s.is_finite() || horizon_s <= 0.0 {
@@ -1361,5 +1381,124 @@ mod tests {
             0.0
         );
         assert!(sphere_of_influence_radius(1.496e11, EARTH_MASS_KG, SUN_MASS_KG) > 0.0);
+    }
+    #[test]
+    fn invalid_patched_conic_inputs_fail_closed_without_panicking() {
+        let body = earth_at_origin();
+        let r = EARTH_RADIUS_M + 200_000.0;
+        let v = circular_orbit_speed_mps(EARTH_MASS_KG, r);
+        let position = DVec3::new(r, 0.0, 0.0);
+        let velocity = DVec3::new(0.0, 0.0, v);
+        let valid_maneuver = ManeuverImpulse {
+            execute_after_s: 10.0,
+            delta_v_mps: DVec3::X,
+        };
+        assert_eq!(dominant_body(DVec3::ZERO, &[]), 0);
+        assert!(
+            predict_patched_conics(std::slice::from_ref(&body), position, velocity, 100.0, 10.0)
+                .points
+                .len()
+                > 1
+        );
+
+        for prediction in [
+            predict_patched_conics(&[], position, velocity, 100.0, 10.0),
+            predict_patched_conics(
+                std::slice::from_ref(&body),
+                position,
+                velocity,
+                f64::NAN,
+                10.0,
+            ),
+            predict_patched_conics(std::slice::from_ref(&body), position, velocity, 0.0, 10.0),
+            predict_patched_conics(
+                std::slice::from_ref(&body),
+                position,
+                velocity,
+                100.0,
+                f64::NAN,
+            ),
+            predict_patched_conics(std::slice::from_ref(&body), position, velocity, 100.0, 0.0),
+            predict_patched_conics(
+                std::slice::from_ref(&body),
+                DVec3::NAN,
+                velocity,
+                100.0,
+                10.0,
+            ),
+            predict_patched_conics(
+                std::slice::from_ref(&body),
+                position,
+                DVec3::INFINITY,
+                100.0,
+                10.0,
+            ),
+            predict_patched_conics_until_radius(
+                std::slice::from_ref(&body),
+                position,
+                velocity,
+                100.0,
+                10.0,
+                Some(f64::NAN),
+            ),
+            predict_patched_conics_until_radius(
+                std::slice::from_ref(&body),
+                position,
+                velocity,
+                100.0,
+                10.0,
+                Some(-1.0),
+            ),
+        ] {
+            assert!(prediction.points.is_empty());
+            assert!(prediction.body_transitions.is_empty());
+            assert!(prediction.maneuver.is_none());
+        }
+
+        let mut bad_mu = body.clone();
+        bad_mu.mu_m3_s2 = f64::NAN;
+        let mut negative_mu = body.clone();
+        negative_mu.mu_m3_s2 = -1.0;
+        let mut bad_position = body.clone();
+        bad_position.position_m = DVec3::NAN;
+        let mut bad_velocity = body.clone();
+        bad_velocity.velocity_mps = DVec3::INFINITY;
+        let mut bad_parent = body.clone();
+        bad_parent.parent = Some(9);
+        let mut self_parent = body.clone();
+        self_parent.parent = Some(0);
+        self_parent.parent_orbit_radius_m = Some(1.0e11);
+        let mut bad_parent_radius = body.clone();
+        bad_parent_radius.parent = Some(0);
+        bad_parent_radius.parent_orbit_radius_m = None;
+        for bad_body in [
+            bad_mu,
+            negative_mu,
+            bad_position,
+            bad_velocity,
+            bad_parent,
+            self_parent,
+            bad_parent_radius,
+        ] {
+            let prediction = predict_patched_conics(
+                std::slice::from_ref(&bad_body),
+                position,
+                velocity,
+                100.0,
+                10.0,
+            );
+            assert!(prediction.points.is_empty());
+            assert_eq!(
+                predict_patched_conics_with_impulse(
+                    &[bad_body],
+                    position,
+                    velocity,
+                    100.0,
+                    10.0,
+                    valid_maneuver,
+                ),
+                Err(ManeuverPredictionError::InvalidState)
+            );
+        }
     }
 }
