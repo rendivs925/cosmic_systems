@@ -202,9 +202,10 @@ pub fn reentry_bank_angle(
     if constraint_margin <= 0.0 {
         base_bank * crossrange_sign
     } else {
-        // Within corridor: use smaller bank for crossrange steering.
+        // Within corridor: use smaller bank for crossrange steering, with
+        // the same left/right sign convention as the constraint branch.
         let max_crossrange_bank = 30.0_f64.to_radians();
-        (crossrange_remaining_m / 100_000.0).clamp(-1.0, 1.0) * max_crossrange_bank
+        (crossrange_remaining_m.abs() / 100_000.0).min(1.0) * max_crossrange_bank * crossrange_sign
     }
 }
 
@@ -302,20 +303,21 @@ pub fn reentry_bank_angle_enhanced(
     // Predictor: estimate constraint violations at next step.
     let constraint_margin = g_margin.min(q_margin / 1000.0).min(heat_margin / 1000.0);
 
-    // Base bank from reference trajectory (precomputed or analytical).
-    let mut bank = reference_bank_rad;
+    // Base bank magnitude from the reference trajectory profile. The sign is
+    // assigned once from crossrange below; keeping magnitude separate avoids
+    // losing constraint corrections when the reference bank is zero.
+    let mut bank_magnitude = reference_bank_rad.abs();
 
-    // Corrector: adjust bank to manage constraints.
+    // Corrector: adjust bank magnitude to manage constraints.
     if constraint_margin <= 0.0 {
         // Violating constraints: increase bank magnitude to increase drag.
         let violation = (-constraint_margin).min(5.0); // Cap correction
         let max_bank = 90.0_f64.to_radians();
-        let bank_mag = (bank.abs() + violation * 10.0_f64.to_radians()).min(max_bank);
-        bank = bank_mag * bank.signum();
+        bank_magnitude = (bank_magnitude + violation * 10.0_f64.to_radians()).min(max_bank);
     } else if constraint_margin < 2.0 {
         // Approaching constraints: gently increase bank.
         let max_bank = 70.0_f64.to_radians();
-        bank = (bank.abs() + 2.0_f64.to_radians()).min(max_bank) * bank.signum();
+        bank_magnitude = (bank_magnitude + 2.0_f64.to_radians()).min(max_bank);
     }
 
     // Crossrange steering: modulate bank sign based on crossrange error.
@@ -331,8 +333,9 @@ pub fn reentry_bank_angle_enhanced(
     let downrange_bank_adj =
         (downrange_error / 1_000_000.0).clamp(-0.5, 0.5) * 10.0_f64.to_radians();
 
-    // Combine corrections.
-    bank = (bank.abs() + downrange_bank_adj).min(90.0_f64.to_radians()) * crossrange_sign;
+    // Combine corrections; a negative adjustment cannot invert the bank.
+    let max_bank = 90.0_f64.to_radians();
+    let bank_magnitude = (bank_magnitude + downrange_bank_adj).clamp(0.0, max_bank);
 
-    bank
+    bank_magnitude * crossrange_sign
 }

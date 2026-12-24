@@ -3188,6 +3188,27 @@ and check AU-scale round trips;
 dates, non-finite directions, and polynomial overflow. The fixed flight mapping
 is untouched, so committed flight baselines are unchanged.
 
+## SC-77 — Reentry bank guidance inverted in-corridor steering and dropped zero-reference constraint corrections
+
+`reentry_bank_angle` documented the left-negative convention (positive
+crossrange means the target lies left, requiring negative bank) and used it in
+the constraint-violation branch, but the within-corridor branch multiplied
+positive crossrange by a positive bank. `reentry_bank_angle_enhanced` formed
+signed bank corrections with `bank.signum()`; with a zero reference bank,
+`signum()` is zero, so both the violation and approaching-constraint branches
+discarded their magnitude corrections. Its final downrange magnitude adjustment
+could also subtract below zero and flip the bank side.
+
+Both laws now keep the left-negative crossrange sign consistently. The enhanced
+law tracks bank magnitude separately from the crossrange sign so zero-reference
+violations and approaches still add bank, and clamps the post-adjustment
+magnitude to `[0°, 90°]` so a downrange adjustment cannot invert it. Regression
+tests cover positive/negative crossrange signs in both corridor states,
+zero-reference violation and approach corrections, negative reference magnitude,
+and the zero clamp. The downrange recovery profile enters `EntryDescent`
+directly and never uses these corridor laws, so committed flight baselines and
+the verified deck-flight path are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

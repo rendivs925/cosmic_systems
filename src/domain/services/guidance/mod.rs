@@ -743,6 +743,94 @@ mod tests {
     }
 
     #[test]
+    fn reentry_bank_angle_keeps_the_left_negative_sign_in_both_corridor_states() {
+        let config = DescentGuidanceConfig::default();
+        let max_crossrange_bank = 30.0_f64.to_radians();
+        let left_target = reentry_bank_angle(
+            80_000.0, 3_000.0, 10_000.0, 100_000.0, 2.0, &config, 10_000.0,
+        );
+        let right_target = reentry_bank_angle(
+            80_000.0, 3_000.0, 10_000.0, 100_000.0, 2.0, &config, -10_000.0,
+        );
+        let expected_magnitude = 0.1 * max_crossrange_bank;
+        assert!(
+            (left_target + expected_magnitude).abs() < 1e-9,
+            "positive (left) crossrange must command a negative bank, got {left_target}"
+        );
+        assert!(
+            (right_target - expected_magnitude).abs() < 1e-9,
+            "negative (right) crossrange must command a positive bank, got {right_target}"
+        );
+
+        let violating_left = reentry_bank_angle(
+            50_000.0, 5_000.0, 100_000.0, 100_000.0, 6.0, &config, 10_000.0,
+        );
+        let violating_right = reentry_bank_angle(
+            50_000.0, 5_000.0, 100_000.0, 100_000.0, 6.0, &config, -10_000.0,
+        );
+        assert!((violating_left + 90.0_f64.to_radians()).abs() < 1e-9);
+        assert!((violating_right - 90.0_f64.to_radians()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn enhanced_reentry_bank_angle_corrects_constraints_with_zero_reference_bank() {
+        let config = DescentGuidanceConfig::default();
+        let violating = reentry_bank_angle_enhanced(
+            50_000.0, 5_000.0, 10_000.0, 100_000.0, 6.0, &config, 10_000.0, 0.0, 0.0,
+        );
+        let expected_violation = -(2.0 * 10.0_f64.to_radians());
+        assert!(
+            (violating - expected_violation).abs() < 1e-9,
+            "violating g-load with zero reference must increase bank to -20 deg, got {} deg",
+            violating.to_degrees()
+        );
+
+        let approaching = reentry_bank_angle_enhanced(
+            80_000.0, 3_000.0, 10_000.0, 100_000.0, 3.0, &config, 10_000.0, 0.0, 0.0,
+        );
+        let expected_approach = -(2.0_f64.to_radians());
+        assert!(
+            (approaching - expected_approach).abs() < 1e-9,
+            "approaching margin with zero reference must add 2 deg, got {} deg",
+            approaching.to_degrees()
+        );
+
+        // A negative reference bank is a magnitude; crossrange owns the sign.
+        let negative_reference = reentry_bank_angle_enhanced(
+            50_000.0,
+            5_000.0,
+            10_000.0,
+            100_000.0,
+            6.0,
+            &config,
+            -10_000.0,
+            0.0,
+            -30.0_f64.to_radians(),
+        );
+        let expected_negative_reference = 50.0_f64.to_radians();
+        assert!(
+            (negative_reference - expected_negative_reference).abs() < 1e-9,
+            "magnitude and right-crossrange sign mismatch: {} deg",
+            negative_reference.to_degrees()
+        );
+
+        // A negative downrange adjustment clamps at zero instead of flipping
+        // the bank to the opposite side.
+        let clamped = reentry_bank_angle_enhanced(
+            80_000.0,
+            3_000.0,
+            10_000.0,
+            100_000.0,
+            2.0,
+            &config,
+            10_000.0,
+            -2_000_000.0,
+            0.0,
+        );
+        assert_eq!(clamped, 0.0);
+    }
+
+    #[test]
     fn surface_range_errors_follow_the_local_flight_frame() {
         let radius_m = 6_371_000.0;
         let position = DVec3::new(radius_m, 0.0, 0.0);

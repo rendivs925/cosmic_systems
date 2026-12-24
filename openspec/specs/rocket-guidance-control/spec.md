@@ -123,6 +123,28 @@ Guidance SHALL use the authoritative atmosphere-relative dynamic pressure when e
 - **WHEN** reentry guidance evaluates a vehicle traversing the atmosphere
 - **THEN** its phase and bank constraints use dynamic pressure derived from the current atmosphere-relative velocity
 
+### Requirement: Reentry bank guidance preserves steering sign and constraint authority
+
+Reentry bank guidance SHALL steer crossrange with one left-negative bank sign
+convention in both corridor-tracking and constraint-violation states. The
+enhanced law SHALL increase bank magnitude on constraint violations or approach
+even when the reference bank is zero, and a downrange magnitude adjustment SHALL
+not invert the bank direction.
+
+#### Scenario: Crossrange steering sign
+
+- **WHEN** the vehicle is within the corridor and the recovery target lies to
+  its left (positive crossrange)
+- **THEN** guidance commands a negative bank, and a target to its right
+  commands a positive bank
+
+#### Scenario: Constraint correction with zero reference bank
+
+- **WHEN** the enhanced law sees a violated or approaching constraint while the
+  reference bank is zero
+- **THEN** it commands a nonzero bank magnitude with the crossrange steering
+  sign instead of dropping the correction
+
 ### Requirement: Ascent target inclination follows the launch site
 
 Ascent and orbit-insertion guidance SHALL derive the target orbital inclination
