@@ -329,6 +329,36 @@ mod tests {
     }
 
     #[test]
+    fn staged_delta_v_ignores_engines_without_ignition_budget() {
+        let mut exhausted = stage(1_000.0, 9_000.0, 300.0, 100.0);
+        exhausted.engines[0].state = EngineState::Off;
+        exhausted.engines[0].ignition_count = exhausted.engines[0].max_ignitions;
+        let dv = StagedDeltaVInput {
+            stages: std::slice::from_ref(&exhausted),
+            propellant_remaining_kg: &[9_000.0],
+            active_stage: 0,
+            attached_payload_kg: 0.0,
+            boosters: None,
+            booster_propellant_remaining_kg: &[],
+            active_engine_count: None,
+        }
+        .calculate();
+        assert_eq!(dv, 0.0);
+        exhausted.engines[0].state = EngineState::Running;
+        let running_dv = StagedDeltaVInput {
+            stages: std::slice::from_ref(&exhausted),
+            propellant_remaining_kg: &[9_000.0],
+            active_stage: 0,
+            attached_payload_kg: 0.0,
+            boosters: None,
+            booster_propellant_remaining_kg: &[],
+            active_engine_count: None,
+        }
+        .calculate();
+        assert!(running_dv > 0.0);
+    }
+
+    #[test]
     fn two_stage_budget_matches_per_stage_closed_form() {
         let rocket = Rocket::falcon9_test_fixture();
         let propellant: Vec<f64> = rocket

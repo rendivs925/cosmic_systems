@@ -112,3 +112,10 @@ The system SHALL model engine plume interaction with the supersonic freestream (
 
 - **WHEN** main engines ignite above Mach 1
 - **THEN** the system computes effective thrust and base pressure modification from plume-freestream interaction
+
+#### Scenario: Main canopy requires descent and optional Mach gate
+
+- **WHEN** the drogue is fully inflated and altitude is below the main gate
+- **THEN** the main canopy deploys only in a descending airstream and, when its
+  `deploy_mach` is positive, only at or below that Mach; an ascending vehicle
+  never opens the main canopy

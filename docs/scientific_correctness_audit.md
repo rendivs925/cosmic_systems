@@ -3138,6 +3138,29 @@ path, so committed flight baselines are unchanged.
   coordinates, out-of-range DEM patch geometry, and extreme UTC years/LSK
   dates. Committed flight baselines are unchanged.
 
+## SC-75 — Ignition-budget planning, retro gimbal scaling, and main-canopy gate
+
+- `stage_available_thrust_body` skipped only `Depleted` engines, so an `Off`
+  engine with `ignition_count >= max_ignitions` (or a zero ignition budget)
+  still counted as available thrust and mass flow in guidance budgeting and
+  staged delta-v, although `command_lifecycle` cannot start it. Available-thrust
+  planning now requires `Running` or an `Off` engine with remaining ignition
+  budget; a `Running` final-budget engine still contributes until shutdown.
+  Regression tests cover the helper and `StagedDeltaVInput`.
+- Retro-propulsion scaled translational thrust but not gimbal torque in
+  `propulsion_gimbal`, nor the control allocator's gimbal torque and RCS
+  residual, so supersonic retro/landing phases overstated torque authority by
+  the inverse multiplier. Force, gimbal torque, allocation, and residual now use
+  the same validated `effective_multiplier`; corrupt multipliers fail closed to
+  zero. Adapter tests pin half-multiplier torque and doubled allocation with a
+  near-zero residual.
+- `ParachuteDeploymentState::advance` required descent for the drogue but not
+  for the main canopy, allowing the main to open into an ascending airstream;
+  it also ignored a positive `main.deploy_mach`. The main gate now requires
+  descending motion and enforces positive Mach limits (zero keeps the existing
+  runtime main configuration ungated by Mach). Regression test covers ascent
+  rejection, descent deployment, and the positive Mach gate.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

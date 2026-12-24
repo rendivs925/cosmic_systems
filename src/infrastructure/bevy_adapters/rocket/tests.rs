@@ -3275,6 +3275,108 @@ mod stage_coordinate_pipeline_tests {
             "{torque} vs {expected}"
         );
     }
+
+    #[test]
+    fn retro_propulsion_scales_gimbal_torque_with_effective_thrust() {
+        let engine = RocketEngine {
+            position_m: bevy::math::Vec3::new(0.0, -5.0, 0.0),
+            thrust_axis: bevy::math::Vec3::Y,
+            isp_sea_level: 250.0,
+            isp_vacuum: 300.0,
+            gimbal_range_deg: 10.0,
+            rated_thrust_kn: 100.0,
+            thrust_reference: ThrustReference::SeaLevel,
+            throttle_min: 0.0,
+            throttle_max: 1.0,
+            max_ignitions: 2,
+            ignition_count: 1,
+            state: EngineState::Running,
+        };
+        let vehicle = Rocket {
+            name: "Detached stage".into(),
+            diameter_m: 2.0,
+            height_m: 10.0,
+            stages: vec![RocketStage {
+                name: "Booster".into(),
+                diameter_m: 2.0,
+                height_m: 10.0,
+                dry_mass_kg: 100.0,
+                propellant_mass_kg: 900.0,
+                recovery_propellant_reserve_kg: None,
+                landing_gear: None,
+                grid_fins: None,
+                fairing_dry_mass_kg: None,
+                engines: vec![engine.clone()],
+            }],
+            parallel_boosters: None,
+        };
+        let center_of_mass_m = DVec3::new(0.0, -2.5, 0.0);
+        let mut app = App::new();
+        app.insert_resource(SimulationTime::new(1.0 / 64.0));
+        app.add_systems(FixedUpdate, propulsion_gimbal);
+        app.world_mut().spawn((
+            SpentStage {
+                parent_rocket: Entity::PLACEHOLDER,
+                kind: SpentStageKind::Booster,
+            },
+            RocketPhysicsState {
+                dynamics: RocketDynamicsState::new(
+                    DVec3::ZERO,
+                    DVec3::ZERO,
+                    DQuat::IDENTITY,
+                    1_000.0,
+                    DMat3::IDENTITY,
+                    center_of_mass_m,
+                ),
+            },
+            RocketGeometry {
+                radius_m: 1.0,
+                height_m: 10.0,
+                lower_extent_y_m: -5.0,
+            },
+            RocketFlightConditions::default(),
+            RocketPropulsion {
+                vehicle,
+                active_stage: 0,
+                propellant_remaining_kg: vec![900.0],
+                booster_attachment: BoosterAttachmentState::Detached,
+                throttle: 1.0,
+                gimbal_pitch_rad: 0.1,
+                gimbal_yaw_rad: 0.0,
+                time_since_separation_s: 10.0,
+                ullage_settle_time_s: 0.0,
+                separations_count: 1,
+                attached_payload_kg: 0.0,
+            },
+            RetroPropulsionEffect {
+                thrust_multiplier: 0.5,
+            },
+            TorqueAccumulator::default(),
+        ));
+
+        app.world_mut().run_schedule(FixedUpdate);
+
+        let torque = app
+            .world_mut()
+            .query::<&TorqueAccumulator>()
+            .single(app.world())
+            .unwrap()
+            .torque_nm();
+        let full = gimbal_torque_body(
+            engine.position_m.as_dvec3(),
+            center_of_mass_m,
+            engine.thrust_axis.as_dvec3(),
+            engine_thrust_n(&engine, 1.0, 0.0),
+            clamp_gimbal(0.1, engine.gimbal_range_deg) as f64,
+            0.0,
+        );
+        let expected = full * 0.5;
+        assert!(full.length() > 1.0, "fixture must produce real torque");
+        assert!(
+            (torque - expected).length() < 1e-9,
+            "retro torque {torque:?} must be half of {full:?}"
+        );
+    }
 }
 
 #[cfg(test)]

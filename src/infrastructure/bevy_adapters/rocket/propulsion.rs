@@ -409,6 +409,7 @@ pub fn propulsion_thrust(
         let mut thrust_n = 0.0;
         let mut total_mass_flow_kg_s = 0.0;
         let mut active_engine_count = 0_u32;
+        let retro_multiplier = retro.effective_multiplier();
         let throttle = propulsion.throttle.clamp(0.0, 1.0);
         if let Some((active_core_stage, core_throttle)) = propulsion.running_core_stage() {
             let (thrust_body, mass_flow_kg_s) = stage_gimbaled_thrust_body(
@@ -423,7 +424,7 @@ pub fn propulsion_thrust(
                 mass_flow_kg_s,
                 sim_time.fixed_timestep(),
             ) / sim_time.fixed_timestep();
-            thrust_n += thrust_body.length() * retro.thrust_multiplier * burn_fraction;
+            thrust_n += thrust_body.length() * retro_multiplier * burn_fraction;
             total_mass_flow_kg_s += mass_flow_kg_s * burn_fraction;
             active_engine_count += active_core_stage
                 .stage()
@@ -432,7 +433,7 @@ pub fn propulsion_thrust(
                 .filter(|engine| engine.state == EngineState::Running)
                 .count() as u32;
             force_accum.add_force_n(
-                rocket.dynamics.orientation * thrust_body * retro.thrust_multiplier * burn_fraction,
+                rocket.dynamics.orientation * thrust_body * retro_multiplier * burn_fraction,
             );
         }
         if let Some((boosters, _)) = propulsion.attached_boosters() {
@@ -456,10 +457,10 @@ pub fn propulsion_thrust(
                 force_accum.add_force_n(
                     rocket.dynamics.orientation
                         * booster_thrust_body
-                        * retro.thrust_multiplier
+                        * retro_multiplier
                         * burn_fraction,
                 );
-                thrust_n += booster_thrust_body.length() * retro.thrust_multiplier * burn_fraction;
+                thrust_n += booster_thrust_body.length() * retro_multiplier * burn_fraction;
                 total_mass_flow_kg_s += booster_mass_flow_kg_s * burn_fraction;
                 active_engine_count += boosters
                     .stage
@@ -544,6 +545,10 @@ pub fn propulsion_consumption(
 }
 
 /// Add pressure-corrected gimbal torque from each running active-stage engine.
+#[expect(
+    clippy::type_complexity,
+    reason = "The gimbal adapter joins the cohesive propulsion state, conditions, retro scale, and torque accumulator."
+)]
 pub fn propulsion_gimbal(
     sim_time: Res<SimulationTime>,
     mut rocket_query: Query<(
@@ -551,10 +556,14 @@ pub fn propulsion_gimbal(
         &RocketGeometry,
         &RocketFlightConditions,
         &RocketPropulsion,
+        Option<&RetroPropulsionEffect>,
         &mut TorqueAccumulator,
     )>,
 ) {
-    for (rocket, geometry, conditions, propulsion, mut torque_accum) in rocket_query.iter_mut() {
+    for (rocket, geometry, conditions, propulsion, retro, mut torque_accum) in
+        rocket_query.iter_mut()
+    {
+        let retro_multiplier = retro.map_or(1.0, RetroPropulsionEffect::effective_multiplier);
         let throttle = propulsion.throttle.clamp(0.0, 1.0);
         if let Some((active_core_stage, core_throttle)) = propulsion.running_core_stage() {
             let (_, stage_mass_flow_kg_s) = stage_thrust_body(
@@ -581,7 +590,8 @@ pub fn propulsion_gimbal(
                     conditions.ambient_pressure_pa,
                     propulsion.gimbal_pitch_rad as f64,
                     propulsion.gimbal_yaw_rad as f64,
-                ) * burn_fraction,
+                ) * burn_fraction
+                    * retro_multiplier,
             );
         }
         if let Some((boosters, _)) = propulsion.attached_boosters() {
@@ -614,7 +624,8 @@ pub fn propulsion_gimbal(
                         conditions.ambient_pressure_pa,
                         propulsion.gimbal_pitch_rad as f64,
                         propulsion.gimbal_yaw_rad as f64,
-                    ) * burn_fraction,
+                    ) * burn_fraction
+                        * retro_multiplier,
                 );
             }
         }

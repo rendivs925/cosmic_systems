@@ -936,6 +936,17 @@ impl Default for RetroPropulsionEffect {
     }
 }
 
+impl RetroPropulsionEffect {
+    /// Finite thrust scale in `[0, 1]`; corrupt values fail closed to zero.
+    pub(crate) fn effective_multiplier(&self) -> f64 {
+        if self.thrust_multiplier.is_finite() {
+            self.thrust_multiplier.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+}
+
 /// What kind of jettisoned hardware a debris entity is.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpentStageKind {

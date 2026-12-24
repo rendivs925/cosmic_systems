@@ -272,6 +272,8 @@ pub fn retro_propulsion_plume_faces_freestream(
 /// Deployment parameters for one canopy (mortar gate + reefing + drag area).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CanopyConfig {
+    /// Mach gate. The drogue always requires `mach <= deploy_mach`; the main
+    /// canopy treats zero as no Mach gate and applies a positive value.
     pub deploy_mach: f64,
     pub deploy_altitude_m: f64,
     pub reef_time_s: f64,
@@ -443,9 +445,13 @@ impl ParachuteDeploymentState {
             return transitions;
         }
 
-        // Main deploys only after the drogue has fully inflated.
+        // Main deploys only after the drogue has fully inflated, and only into
+        // a descending airstream; an optional positive main Mach gate is also
+        // enforced.
         if !self.main_deployed
             && canopy_is_deployable(&config.main)
+            && vertical_speed_mps < 0.0
+            && (config.main.deploy_mach <= 0.0 || mach <= config.main.deploy_mach)
             && altitude_m <= config.main.deploy_altitude_m
         {
             self.main_deployed = true;
@@ -818,6 +824,36 @@ mod tests {
         assert!(!state.advance(&disabled, 0.0, 0.0, -10.0, 0.016).any());
         assert!(!state.drogue_deployed);
         assert_eq!(state.current_drag_area_m2, 0.0);
+    }
+
+    #[test]
+    fn main_requires_descent_and_respects_a_positive_mach_gate() {
+        let mut config = earth_config();
+        let mut state = ParachuteDeploymentState::default();
+        state.advance(&config, 14_000.0, 2.0, -200.0, 0.016);
+        state.advance(&config, 12_000.0, 1.5, -80.0, 6.0);
+        assert!(state.drogue_deployed && state.drogue_fully_inflated);
+        assert!(!state.main_deployed);
+
+        // Below the main altitude but ascending: no deployment.
+        let t = state.advance(&config, 2_000.0, 0.5, 50.0, 0.016);
+        assert!(!t.main_deployed);
+        assert!(!state.main_deployed);
+
+        // Descending inside the altitude gate: deploys.
+        let t = state.advance(&config, 2_000.0, 0.5, -50.0, 0.016);
+        assert!(t.main_deployed);
+        assert!(state.main_deployed);
+
+        // A positive main Mach gate must also be met.
+        config.main.deploy_mach = 0.8;
+        let mut gated = ParachuteDeploymentState::default();
+        gated.advance(&config, 14_000.0, 2.0, -200.0, 0.016);
+        gated.advance(&config, 12_000.0, 1.5, -80.0, 6.0);
+        let t = gated.advance(&config, 2_000.0, 0.9, -50.0, 0.016);
+        assert!(!t.main_deployed && !gated.main_deployed);
+        let t = gated.advance(&config, 2_000.0, 0.7, -50.0, 0.016);
+        assert!(t.main_deployed && gated.main_deployed);
     }
 
     #[test]

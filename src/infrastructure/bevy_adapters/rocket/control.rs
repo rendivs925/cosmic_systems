@@ -1,9 +1,10 @@
 //! Guidance-command control and actuator-limit adapters.
 
 use super::components::{
-    EngineSelection, FlightCommandInput, GridFins, ResolvedFlightCommands, RocketAutopilot,
-    RocketCommandAuthority, RocketCommands, RocketFlightConditions, RocketGeometry,
-    RocketMissionState, RocketPhysicsState, RocketPropulsion, RocketRcs, TorqueAccumulator,
+    EngineSelection, FlightCommandInput, GridFins, ResolvedFlightCommands, RetroPropulsionEffect,
+    RocketAutopilot, RocketCommandAuthority, RocketCommands, RocketFlightConditions,
+    RocketGeometry, RocketMissionState, RocketPhysicsState, RocketPropulsion, RocketRcs,
+    TorqueAccumulator,
 };
 use super::events::{EngineCutoffEvent, EngineIgnitionEvent};
 use crate::domain::entities::rocket::EngineState;
@@ -113,6 +114,7 @@ pub fn control_system(
         &RocketMissionState,
         Option<&mut GridFins>,
         Option<&EngineSelection>,
+        Option<&RetroPropulsionEffect>,
     )>,
 ) {
     let dt = sim_time.fixed_timestep();
@@ -126,8 +128,10 @@ pub fn control_system(
         mission,
         grid_fins,
         engine_selection,
+        retro,
     ) in rocket_query.iter_mut()
     {
+        let retro_multiplier = retro.map_or(1.0, RetroPropulsionEffect::effective_multiplier);
         let gains = autopilot.gains;
         let inertia_diag = DVec3::new(
             rocket.dynamics.inertia_body.x_axis.x,
@@ -174,12 +178,15 @@ pub fn control_system(
         else {
             continue;
         };
+        // The allocation and the delivered-torque estimate both see the same
+        // effective thrust the propulsion force path uses.
+        let effective_gimbal_throttle = (f64::from(gimbal_throttle) * retro_multiplier) as f32;
         let (gimbal_pitch, gimbal_yaw) = allocate_gimbal_deflections_at_stage_origin(
             selected_engines,
             stage_origin_in_stack_m,
             rocket.dynamics.center_of_mass_m,
             torque,
-            gimbal_throttle,
+            effective_gimbal_throttle,
             conditions.ambient_pressure_pa,
             trim_static_torque,
         );
@@ -199,7 +206,7 @@ pub fn control_system(
             conditions.ambient_pressure_pa,
             commands.gimbal_pitch_cmd_rad as f64,
             commands.gimbal_yaw_cmd_rad as f64,
-        );
+        ) * retro_multiplier;
         let residual_torque = torque - gimbal_torque;
         // In the atmosphere the grid fins are the primary attitude actuator.
         // They take as much of the gimbal residual as their hinges and the
@@ -596,6 +603,74 @@ mod tests {
             assert!((actual - expected).length() / expected.length() < 1e-4,
                 "physical gimbal torque must match allocation during slew: {actual:?} vs {expected:?}");
         }
+    }
+
+    #[test]
+    fn retro_propulsion_scales_gimbal_allocation_and_residual() {
+        fn run(retro_multiplier: Option<f64>) -> (f32, DVec3) {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins);
+            app.insert_resource(SimulationTime::new(1.0 / 64.0));
+            let mut propulsion = recoverable_propulsion();
+            propulsion.throttle = 0.8;
+            for engine in &mut propulsion.vehicle.stages[0].engines {
+                engine.state = EngineState::Running;
+                engine.ignition_count = 1;
+            }
+            let entity = app
+                .world_mut()
+                .spawn((
+                    RocketCommands {
+                        target_attitude: DQuat::from_rotation_x(1.0e-5),
+                        throttle_cmd: 0.8,
+                        ..Default::default()
+                    },
+                    RocketPhysicsState {
+                        dynamics: RocketDynamicsState::new(
+                            DVec3::X * 6_371_100.0,
+                            DVec3::ZERO,
+                            DQuat::IDENTITY,
+                            30_000.0,
+                            DMat3::from_diagonal(DVec3::splat(1.0e6)),
+                            DVec3::ZERO,
+                        ),
+                    },
+                    propulsion,
+                    RocketGeometry {
+                        radius_m: 1.85,
+                        height_m: 70.0,
+                        lower_extent_y_m: -35.0,
+                    },
+                    RocketFlightConditions::default(),
+                    RocketAutopilot::default(),
+                    RocketMissionState::Orbit,
+                    EngineSelection::new(1),
+                ))
+                .id();
+            if let Some(multiplier) = retro_multiplier {
+                app.world_mut()
+                    .entity_mut(entity)
+                    .insert(RetroPropulsionEffect {
+                        thrust_multiplier: multiplier,
+                    });
+            }
+            app.add_systems(Update, control_system);
+            app.update();
+            let commands = app.world().get::<RocketCommands>(entity).unwrap();
+            (commands.gimbal_pitch_cmd_rad, commands.rcs_torque_cmd_body)
+        }
+
+        let (full_pitch, full_residual) = run(None);
+        let (half_pitch, half_residual) = run(Some(0.5));
+        assert!(full_pitch.abs() > 0.0, "fixture must command a gimbal");
+        assert!(
+            (half_pitch / full_pitch - 2.0).abs() < 1.0e-3,
+            "half effective thrust must double the commanded deflection: {half_pitch} vs {full_pitch}"
+        );
+        assert!(
+            full_residual.length() < 1.0e-3 && half_residual.length() < 1.0e-3,
+            "residual must account for the same effective gimbal torque: {full_residual:?}, {half_residual:?}"
+        );
     }
 
     #[test]

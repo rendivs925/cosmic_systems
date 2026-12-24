@@ -120,3 +120,16 @@ Thrust forces and gimbal torques SHALL be delivered to the 6-DOF force/torque ac
 - **WHEN** engines are active
 - **THEN** thrust is added to the translational accumulator and gimbal torque to the rotational accumulator for integration
 
+#### Scenario: Available thrust respects ignition budget
+
+- **WHEN** guidance or staged delta-v asks for available thrust from an `Off`
+  engine whose `ignition_count` has reached `max_ignitions`
+- **THEN** that engine contributes zero thrust and mass flow; a `Running`
+  engine at its final budget still contributes until shutdown
+
+#### Scenario: Retro-propulsion scales force and gimbal torque equally
+
+- **WHEN** retro-propulsion reduces effective thrust by its multiplier
+- **THEN** translational force, gimbal torque, gimbal allocation, and the
+  control gimbal-torque residual all use that same multiplier, and a corrupt
+  multiplier fails closed to zero

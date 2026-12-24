@@ -730,6 +730,37 @@ mod tests {
     }
 
     #[test]
+    fn available_thrust_respects_remaining_ignition_budget() {
+        let mut engine = engine_with_throttle(0.0, 1.0);
+        engine.state = EngineState::Off;
+        engine.max_ignitions = 2;
+        engine.ignition_count = 2;
+        assert_eq!(
+            stage_available_thrust_body(std::slice::from_ref(&engine), 1.0, 0.0),
+            (DVec3::ZERO, 0.0),
+            "Off engine with no remaining starts must not count as available"
+        );
+        engine.max_ignitions = 0;
+        engine.ignition_count = 0;
+        assert_eq!(
+            stage_available_thrust_body(std::slice::from_ref(&engine), 1.0, 0.0),
+            (DVec3::ZERO, 0.0),
+            "an engine with a zero ignition budget is never startable"
+        );
+        engine.max_ignitions = 2;
+        engine.ignition_count = 1;
+        let (thrust, flow) = stage_available_thrust_body(std::slice::from_ref(&engine), 1.0, 0.0);
+        assert!(thrust.length() > 0.0 && flow > 0.0);
+        engine.state = EngineState::Running;
+        engine.ignition_count = 2;
+        let (thrust, flow) = stage_available_thrust_body(std::slice::from_ref(&engine), 1.0, 0.0);
+        assert!(
+            thrust.length() > 0.0 && flow > 0.0,
+            "a running final-budget engine contributes until shutdown"
+        );
+    }
+
+    #[test]
     fn stage_throttle_envelope_is_the_intersection() {
         let engines = [
             engine_with_throttle(0.3, 0.9),

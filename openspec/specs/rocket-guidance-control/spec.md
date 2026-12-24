@@ -148,3 +148,9 @@ the flown ascent plane matches the site the vehicle launches from.
 - **THEN** the reported value is the inclination derived from the launch site,
   not a hardcoded reference latitude
 
+#### Scenario: Control allocation shares the retro-propulsion thrust scale
+
+- **WHEN** retro-propulsion reduces effective thrust during a powered or
+  landing phase
+- **THEN** control gimbal allocation and its delivered-torque residual use the
+  same effective thrust multiplier as the propulsion force path

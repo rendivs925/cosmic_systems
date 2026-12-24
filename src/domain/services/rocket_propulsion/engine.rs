@@ -230,7 +230,12 @@ pub fn stage_available_thrust_body(
     let mut force = DVec3::ZERO;
     let mut mass_flow = 0.0;
     for engine in engines {
-        if engine.state == EngineState::Depleted {
+        let startable = match engine.state {
+            EngineState::Running => true,
+            EngineState::Off => engine.ignition_count < engine.max_ignitions,
+            EngineState::Depleted => false,
+        };
+        if !startable {
             continue;
         }
         let axis = engine.thrust_axis.as_dvec3();
