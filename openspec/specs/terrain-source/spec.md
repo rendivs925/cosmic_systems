@@ -318,3 +318,22 @@ same polar sample.
 - **WHEN** the pole is sampled at different longitudes
 - **THEN** every longitude returns the same height
 
+### Requirement: Raster, geoid, and appearance sampling fail closed on invalid inputs
+
+The system SHALL not emit non-finite values from global raster/geoid sampling
+or presentation texture/climate utility helpers.
+
+#### Scenario: Non-finite or truncated raster inputs
+
+- **WHEN** global raster/geoid sampling receives non-finite coordinates, an
+  invalid layout, or a truncated raster
+- **THEN** it returns a zero metre sample instead of `NaN` or an out-of-bounds
+  read
+
+#### Scenario: Non-finite appearance utility inputs
+
+- **WHEN** soil texture normalization, climate wind projection, or planet
+  visual-rotation/radius helpers receive non-finite values
+- **THEN** soil falls back to neutral loam, wind returns the calm eastward
+  fallback, and rotation/visual radius return zero rather than `NaN`
+

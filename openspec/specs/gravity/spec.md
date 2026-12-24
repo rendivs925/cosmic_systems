@@ -117,3 +117,9 @@ Gravity calculations SHALL be pure functions testable without launching the appl
 - **WHEN** a point-mass, Earth J2, spherical-harmonic, or differential acceleration
   helper receives a non-finite position, pole axis, or gravitational parameter
 - **THEN** the helper returns zero acceleration instead of propagating `NaN` or infinity
+
+#### Scenario: Non-finite scalar gravity inputs fail closed
+
+- **WHEN** the gravitational-parameter or circular-orbit-speed helper receives
+  a non-finite or non-positive mass, or a non-finite or non-positive radius
+- **THEN** the helper returns zero instead of `NaN`, infinity, or negative μ

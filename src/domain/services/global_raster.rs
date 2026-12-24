@@ -110,6 +110,13 @@ impl GlobalRasterSpec {
     /// clamping latitude at the poles. The caller must have validated the
     /// layout and the raster byte length.
     pub fn sample_m(self, raw: &[u8], latitude_deg: f64, longitude_deg: f64) -> f64 {
+        if !latitude_deg.is_finite()
+            || !longitude_deg.is_finite()
+            || self.validate().is_err()
+            || raw.len() < self.expected_bytes().unwrap_or(usize::MAX)
+        {
+            return 0.0;
+        }
         let latitude = latitude_deg.clamp(-90.0, 90.0);
         let x = ((longitude_deg - self.longitude_origin_deg) / self.longitude_step_deg)
             .rem_euclid(self.longitude_period_columns as f64);
@@ -124,7 +131,12 @@ impl GlobalRasterSpec {
         let height = |column: usize, row: usize| self.height_m(raw, column, row);
         let north = height(x0, y0) + (height(x1, y0) - height(x0, y0)) * tx;
         let south = height(x0, y1) + (height(x1, y1) - height(x0, y1)) * tx;
-        north + (south - north) * ty
+        let value = north + (south - north) * ty;
+        if value.is_finite() {
+            value
+        } else {
+            0.0
+        }
     }
 
     fn height_m(self, raw: &[u8], column: usize, row: usize) -> f64 {
@@ -203,5 +215,19 @@ mod tests {
         let mut spec = pixel_spec();
         spec.latitude_step_deg = 0.0;
         assert!(spec.validate().is_err());
+    }
+    #[test]
+    fn non_finite_or_truncated_raster_inputs_fail_closed() {
+        let raw = raster(&[[1, 2, 3, 4], [10, 20, 30, 40]]);
+        let spec = pixel_spec();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(spec.sample_m(&raw, bad, -135.0), 0.0);
+            assert_eq!(spec.sample_m(&raw, 45.0, bad), 0.0);
+        }
+        assert_eq!(spec.sample_m(&raw[..8], 45.0, -135.0), 0.0);
+        let mut invalid = spec;
+        invalid.longitude_step_deg = 0.0;
+        assert_eq!(invalid.sample_m(&raw, 45.0, -135.0), 0.0);
+        assert_eq!(spec.sample_m(&raw, 45.0, -135.0), 1.0);
     }
 }

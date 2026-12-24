@@ -3032,6 +3032,39 @@ barycentric states return `RelativeStateError::NonFiniteState`. Regression test
 `non_finite_reference_frame_inputs_fail_closed` covers the domain paths. Finite
 valid conversions are unchanged; committed baselines are unchanged.
 
+## SC-70 — Raster/geoid sampling and appearance helpers propagated NaN or read truncated rasters
+
+`GlobalRasterSpec::sample_m` clamped `NaN` latitude (which preserves `NaN`),
+computed `NaN` longitude coordinates/interpolation, and indexed a caller-supplied
+raster without checking its length; `GeoidModel::undulation_m` therefore
+propagated `NaN`. `SoilTexture::from_percentages` ignored a single non-finite
+channel via `.max(0.0)` and normalized the remaining channels instead of
+falling back to neutral loam. `ClimateSample::wind_direction_xz` propagated
+non-finite coordinates/wind values, and `calculate_planet_rotation_f64` /
+`calculate_visual_radius` propagated non-finite or zero-period inputs into
+`NaN`/infinite rotation or display radius.
+
+Raster/geoid sampling now validates finite coordinates, layout, and raster
+length, returning zero metres for invalid/truncated input. Soil texture rejects
+non-finite percentages to neutral loam; climate wind returns the calm eastward
+fallback for non-finite coordinates/wind; planet rotation and visual radius
+return zero for invalid inputs/time/period. Regression tests
+`non_finite_or_truncated_raster_inputs_fail_closed`,
+`non_finite_coordinates_return_zero_undulation`,
+`non_finite_texture_percentages_fall_back_to_loam`,
+`wind_direction_projects_into_the_body_fixed_xz_plane` (extended), and
+`non_finite_rotation_and_visual_inputs_fail_closed` cover the paths. Finite
+valid values are unchanged; committed baselines are unchanged.
+
+## SC-71 — Scalar gravity helpers propagated invalid mass/radius into NaN
+
+`gravitational_parameter` propagated non-finite or negative mass into `NaN` or
+negative μ, and `circular_orbit_speed_mps` divided by zero/negative/non-finite
+radius into `inf`/`NaN`. Both helpers now fail closed to zero for invalid mass
+or radius (and overflow), preserving finite positive results. Regression test
+`non_finite_scalar_gravity_inputs_fail_closed` covers the paths. Committed
+flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

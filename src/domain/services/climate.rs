@@ -75,6 +75,13 @@ impl ClimateSample {
     /// y/north, z/east, so local east and north are projected into that plane.
     /// Calm wind returns an eastward fallback direction.
     pub fn wind_direction_xz(&self, latitude_deg: f64, longitude_deg: f64) -> (f32, f32) {
+        if !latitude_deg.is_finite()
+            || !longitude_deg.is_finite()
+            || !self.wind_east_mps.is_finite()
+            || !self.wind_north_mps.is_finite()
+        {
+            return (1.0, 0.0);
+        }
         let latitude = latitude_deg.to_radians();
         let longitude = longitude_deg.to_radians();
         let (sin_lat, _cos_lat) = latitude.sin_cos();
@@ -86,10 +93,15 @@ impl ClimateSample {
         let x = self.wind_east_mps * east_x + self.wind_north_mps * north_x;
         let z = self.wind_east_mps * east_z + self.wind_north_mps * north_z;
         let length = x.hypot(z);
-        if length < 1.0e-6 {
+        if !length.is_finite() || length < 1.0e-6 {
             (1.0, 0.0)
         } else {
-            ((x / length) as f32, (z / length) as f32)
+            let direction = ((x / length) as f32, (z / length) as f32);
+            if direction.0.is_finite() && direction.1.is_finite() {
+                direction
+            } else {
+                (1.0, 0.0)
+            }
         }
     }
 }
@@ -721,5 +733,19 @@ mod tests {
             ..eastward
         };
         assert_eq!(calm.wind_direction_xz(45.0, 12.0), (1.0, 0.0));
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(eastward.wind_direction_xz(bad, 0.0), (1.0, 0.0));
+            assert_eq!(eastward.wind_direction_xz(0.0, bad), (1.0, 0.0));
+        }
+        let corrupt_wind = ClimateSample {
+            wind_east_mps: f64::NAN,
+            ..eastward
+        };
+        assert_eq!(corrupt_wind.wind_direction_xz(0.0, 0.0), (1.0, 0.0));
+        let infinite_wind = ClimateSample {
+            wind_north_mps: f64::INFINITY,
+            ..eastward
+        };
+        assert_eq!(infinite_wind.wind_direction_xz(0.0, 0.0), (1.0, 0.0));
     }
 }

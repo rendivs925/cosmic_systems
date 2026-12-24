@@ -48,6 +48,9 @@ impl SoilTexture {
     /// Normalize non-negative percentages. A degenerate zero total falls back
     /// to a neutral loam so a nodata placeholder never turns ground black.
     pub fn from_percentages(clay: f32, sand: f32, silt: f32) -> Self {
+        if !clay.is_finite() || !sand.is_finite() || !silt.is_finite() {
+            return Self::loam();
+        }
         let total = clay.max(0.0) + sand.max(0.0) + silt.max(0.0);
         if !total.is_finite() || total <= f32::EPSILON {
             return Self::loam();
@@ -479,6 +482,20 @@ mod tests {
             SoilTexture::loam()
         );
         assert_eq!(SoilTexture::loam().dominant(), 0);
+    }
+
+    #[test]
+    fn non_finite_texture_percentages_fall_back_to_loam() {
+        for (clay, sand, silt) in [
+            (f32::NAN, 50.0, 50.0),
+            (50.0, f32::INFINITY, 50.0),
+            (50.0, 50.0, f32::NEG_INFINITY),
+        ] {
+            assert_eq!(
+                SoilTexture::from_percentages(clay, sand, silt),
+                SoilTexture::loam()
+            );
+        }
     }
     #[test]
     fn later_packages_override_overlapping_coverage() {

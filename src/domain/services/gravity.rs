@@ -166,13 +166,32 @@ impl Default for ForceModelReport {
 pub const GRAVITATIONAL_CONSTANT: f64 = 6.67430e-11;
 
 /// Standard gravitational parameter μ = G·M for a body, in m³·s⁻².
+/// Non-finite or non-positive mass fails closed to zero.
 pub fn gravitational_parameter(body_mass_kg: f64) -> f64 {
-    GRAVITATIONAL_CONSTANT * body_mass_kg
+    if !body_mass_kg.is_finite() || body_mass_kg <= 0.0 {
+        return 0.0;
+    }
+    let mu_m3_s2 = GRAVITATIONAL_CONSTANT * body_mass_kg;
+    if mu_m3_s2.is_finite() {
+        mu_m3_s2
+    } else {
+        0.0
+    }
 }
 
 /// Circular orbital speed at radius `radius_m` around a body, m/s.
+/// Invalid mass or radius fails closed to zero.
 pub fn circular_orbit_speed_mps(body_mass_kg: f64, radius_m: f64) -> f64 {
-    (gravitational_parameter(body_mass_kg) / radius_m).sqrt()
+    if !body_mass_kg.is_finite() || body_mass_kg <= 0.0 || !radius_m.is_finite() || radius_m <= 0.0
+    {
+        return 0.0;
+    }
+    let speed = (gravitational_parameter(body_mass_kg) / radius_m).sqrt();
+    if speed.is_finite() {
+        speed
+    } else {
+        0.0
+    }
 }
 
 /// Gravitational acceleration (m/s²) at `position_m` due to a body of mass
@@ -723,5 +742,16 @@ mod tests {
             pos.length(),
             min_r
         );
+    }
+    #[test]
+    fn non_finite_scalar_gravity_inputs_fail_closed() {
+        let mu = gravitational_parameter(EARTH_MASS_KG);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -1.0] {
+            assert_eq!(gravitational_parameter(bad), 0.0);
+            assert_eq!(circular_orbit_speed_mps(bad, EARTH_RADIUS_M), 0.0);
+            assert_eq!(circular_orbit_speed_mps(EARTH_MASS_KG, bad), 0.0);
+        }
+        assert!(mu.is_finite() && mu > 0.0);
+        assert!(circular_orbit_speed_mps(EARTH_MASS_KG, EARTH_RADIUS_M) > 0.0);
     }
 }

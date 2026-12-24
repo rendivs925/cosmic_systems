@@ -125,4 +125,13 @@ mod tests {
         spec.height_scale_m = 0.0;
         assert!(GeoidModel::from_raw(raw(), spec).is_err());
     }
+    #[test]
+    fn non_finite_coordinates_return_zero_undulation() {
+        let model = GeoidModel::from_raw(raw(), spec()).unwrap();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(model.undulation_m(bad, 0.0), 0.0);
+            assert_eq!(model.undulation_m(0.0, bad), 0.0);
+        }
+        assert_eq!(model.undulation_m(45.0, -135.0), -1.0);
+    }
 }
