@@ -186,6 +186,35 @@ inferred from the request's other fields.
 - **THEN** it receives the request's frame and interprets those vectors in it
   rather than assuming ICRF axes
 
+### Requirement: External ecliptic-of-date conversions use sourced IAU models
+
+The system SHALL provide ICRF-to-ecliptic-of-date and inverse conversions based
+on the sourced IAU 2006 frame bias, precession, and mean obliquity model and the
+IAU 2006/2000A nutation model, for external validation comparisons. These
+converters SHALL return standard right-handed ecliptic-of-date axes and SHALL
+NOT change the project's fixed J2000 solar-inertial flight convention.
+
+#### Scenario: Mean ecliptic of date reference
+
+- **WHEN** an ICRF direction is converted with the mean-ecliptic-of-date
+  converter at a recorded TT Julian date
+- **THEN** the result matches the SOFA `iauEcm06` reference matrix within the
+  published reference tolerance, and the inverse recovers the ICRF direction
+
+#### Scenario: True ecliptic of date reference
+
+- **WHEN** an ICRF direction is converted with the true-ecliptic-of-date
+  converter at a recorded TT Julian date
+- **THEN** the result matches SOFA `iauPn06a` composed with true obliquity
+  within the published reference tolerance, and the inverse recovers the ICRF
+  direction
+
+#### Scenario: Invalid date-frame inputs
+
+- **WHEN** either date-frame converter receives a non-finite direction, date, or
+  overflows to a non-finite result
+- **THEN** it returns a zero vector rather than propagating NaN or infinity
+
 ### Requirement: Invalid conversion inputs fail closed
 
 The system SHALL not propagate non-finite, out-of-range, or zero-geometry

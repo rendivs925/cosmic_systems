@@ -3161,6 +3161,33 @@ path, so committed flight baselines are unchanged.
   runtime main configuration ungated by Mach). Regression test covers ascent
   rejection, descent deployment, and the positive Mach gate.
 
+## SC-76 — ICRF ecliptic-of-date conversion omitted sourced frame bias, precession, and nutation
+
+The project's fixed J2000 solar-inertial mapping
+(`icrf_j2000_to_solar_inertial`) rotates ICRF equatorial axes by the fixed IAU
+1976 mean obliquity and omits IAU 2006 frame bias (~0.02 arcsec), precession,
+and nutation. That mapping is the internal flight convention and remains
+unchanged: applying a date frame to it would rotate every flight vector and move
+committed baselines. External validation had no shared converter to apply the
+missing IAU 2006/2000A model before comparing states.
+
+`reference_frames` now provides `icrf_to_mean_ecliptic_of_date` and
+`mean_ecliptic_of_date_to_icrf` (SOFA `iauEcm06`: frame bias, IAU 2006
+precession, mean obliquity) and `icrf_to_true_ecliptic_of_date` and
+`true_ecliptic_of_date_to_icrf` (SOFA `iauPn06a` bias-precession-nutation matrix
+composed with mean obliquity plus nutation in obliquity), in standard
+right-handed ecliptic axes of date. Non-finite directions or dates and
+non-finite results fail closed to zero. The direct `sofars` dependency (already
+present transitively through `anise`) supplies the canonical SOFA IAU
+algorithms.
+
+Regression tests `ecliptic_of_date_conversions_match_sofars_iau2006_reference_values`
+pin all three basis columns to SOFA `iauEcm06` and `iauPn06a` reference values
+and check AU-scale round trips;
+`ecliptic_of_date_conversions_fail_closed_on_invalid_inputs` covers non-finite
+dates, non-finite directions, and polynomial overflow. The fixed flight mapping
+is untouched, so committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

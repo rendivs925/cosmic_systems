@@ -33,8 +33,11 @@
 //! mean-ecliptic convention, not the true ecliptic of date (which additionally
 //! precesses by roughly 50 arcsec per year). Every project frame and ephemeris
 //! consumer uses this same fixed mapping, so flight and presentation are
-//! internally consistent; comparisons against external true-of-date ecliptic
-//! coordinates must apply the missing frame-bias or precession model first.
+//! internally consistent. External mean-of-date or true-of-date ecliptic
+//! comparisons use the sourced IAU 2006/2000A converters
+//! [`icrf_to_mean_ecliptic_of_date`] and [`icrf_to_true_ecliptic_of_date`]
+//! (or their inverses) before mapping into the project's reflected axes; the
+//! fixed flight convention is deliberately unchanged.
 //!
 //! # Terrain radial height versus ellipsoidal geodetic height
 //!
@@ -65,10 +68,12 @@ use crate::domain::math::{DMat3, DQuat, DVec3};
 use crate::domain::services::body_orientation::BodyOrientation;
 #[cfg(test)]
 use crate::domain::services::ephemeris::TdbEpoch;
-use crate::domain::services::ephemeris::{BodyState, NaifBodyId};
+use crate::domain::services::ephemeris::{BodyState, NaifBodyId, J2000_JULIAN_DATE_TDB};
 use crate::domain::units::AU_IN_METERS;
 use crate::domain::value_objects::celestial_body_id::CelestialBodyId;
 use crate::domain::value_objects::launch_site_coordinates::LaunchSiteCoordinates;
+use sofars::coords::ecm06;
+use sofars::pnp::pn06a;
 
 /// Reasons two scientific body states cannot form a physical relative state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +170,142 @@ pub fn barycentric_to_solar_inertial_state(
         velocity_mps,
         ..relative
     })
+}
+
+/// Apply a SOFA row-major rotation matrix to a vector.
+fn apply_sofars_rotation(matrix: &[[f64; 3]; 3], vector: DVec3) -> DVec3 {
+    DVec3::new(
+        matrix[0][0] * vector.x + matrix[0][1] * vector.y + matrix[0][2] * vector.z,
+        matrix[1][0] * vector.x + matrix[1][1] * vector.y + matrix[1][2] * vector.z,
+        matrix[2][0] * vector.x + matrix[2][1] * vector.y + matrix[2][2] * vector.z,
+    )
+}
+
+/// Apply the transpose (inverse) of a SOFA row-major rotation matrix.
+fn apply_sofars_rotation_transpose(matrix: &[[f64; 3]; 3], vector: DVec3) -> DVec3 {
+    DVec3::new(
+        matrix[0][0] * vector.x + matrix[1][0] * vector.y + matrix[2][0] * vector.z,
+        matrix[0][1] * vector.x + matrix[1][1] * vector.y + matrix[2][1] * vector.z,
+        matrix[0][2] * vector.x + matrix[1][2] * vector.y + matrix[2][2] * vector.z,
+    )
+}
+
+/// Split a TT Julian date around J2000 for SOFA's two-part date inputs.
+fn split_tt_julian_date(julian_date_tt: f64) -> (f64, f64) {
+    (
+        J2000_JULIAN_DATE_TDB,
+        julian_date_tt - J2000_JULIAN_DATE_TDB,
+    )
+}
+
+/// Rotate an equatorial-of-date vector to ecliptic-of-date axes by the
+/// obliquity of date.
+fn equatorial_to_ecliptic(vector_equatorial: DVec3, obliquity_rad: f64) -> DVec3 {
+    let sin_obliquity = obliquity_rad.sin();
+    let cos_obliquity = obliquity_rad.cos();
+    DVec3::new(
+        vector_equatorial.x,
+        cos_obliquity * vector_equatorial.y + sin_obliquity * vector_equatorial.z,
+        -sin_obliquity * vector_equatorial.y + cos_obliquity * vector_equatorial.z,
+    )
+}
+
+/// Inverse of [`equatorial_to_ecliptic`].
+fn ecliptic_to_equatorial(vector_ecliptic: DVec3, obliquity_rad: f64) -> DVec3 {
+    let sin_obliquity = obliquity_rad.sin();
+    let cos_obliquity = obliquity_rad.cos();
+    DVec3::new(
+        vector_ecliptic.x,
+        cos_obliquity * vector_ecliptic.y - sin_obliquity * vector_ecliptic.z,
+        sin_obliquity * vector_ecliptic.y + cos_obliquity * vector_ecliptic.z,
+    )
+}
+
+/// Convert an ICRF vector to IAU 2006 mean ecliptic coordinates of date
+/// (frame bias, precession, and mean obliquity; no nutation), in standard
+/// right-handed axes (`+X` mean equinox of date, `+Y` completes the triad,
+/// `+Z` mean ecliptic north).
+///
+/// This uses SOFA's `iauEcm06` for external comparisons against mean-of-date
+/// ecliptic products. It is not the project's fixed J2000 solar-inertial map
+/// ([`icrf_j2000_to_solar_inertial`]), whose convention and flight axes are
+/// unchanged. Non-finite inputs or outputs fail closed to zero.
+pub fn icrf_to_mean_ecliptic_of_date(vector_icrf: DVec3, julian_date_tt: f64) -> DVec3 {
+    if !vector_icrf.is_finite() || !julian_date_tt.is_finite() {
+        return DVec3::ZERO;
+    }
+    let (date1, date2) = split_tt_julian_date(julian_date_tt);
+    let rotation = ecm06(date1, date2);
+    let converted = apply_sofars_rotation(&rotation, vector_icrf);
+    if converted.is_finite() {
+        converted
+    } else {
+        DVec3::ZERO
+    }
+}
+
+/// Convert IAU 2006 mean ecliptic coordinates of date back to ICRF. This is the
+/// inverse of [`icrf_to_mean_ecliptic_of_date`]; non-finite inputs or outputs
+/// fail closed to zero.
+pub fn mean_ecliptic_of_date_to_icrf(vector_ecliptic: DVec3, julian_date_tt: f64) -> DVec3 {
+    if !vector_ecliptic.is_finite() || !julian_date_tt.is_finite() {
+        return DVec3::ZERO;
+    }
+    let (date1, date2) = split_tt_julian_date(julian_date_tt);
+    let rotation = ecm06(date1, date2);
+    let converted = apply_sofars_rotation_transpose(&rotation, vector_ecliptic);
+    if converted.is_finite() {
+        converted
+    } else {
+        DVec3::ZERO
+    }
+}
+
+/// Convert an ICRF vector to IAU 2006/2000A true ecliptic coordinates of date
+/// (frame bias, precession, nutation, and true obliquity), in standard
+/// right-handed axes (`+X` true equinox of date, `+Y` completes the triad,
+/// `+Z` true ecliptic north).
+///
+/// This composes SOFA's `iauPn06a` bias-precession-nutation matrix with the
+/// returned mean obliquity and nutation in obliquity. Use it for external
+/// true-of-date comparisons, then map the resulting ICRF vector through
+/// [`icrf_j2000_to_solar_inertial`] if project solar-inertial axes are needed.
+/// Non-finite inputs or outputs fail closed to zero.
+pub fn icrf_to_true_ecliptic_of_date(vector_icrf: DVec3, julian_date_tt: f64) -> DVec3 {
+    if !vector_icrf.is_finite() || !julian_date_tt.is_finite() {
+        return DVec3::ZERO;
+    }
+    let (date1, date2) = split_tt_julian_date(julian_date_tt);
+    let (_, nutation_obliquity_rad, mean_obliquity_rad, _, _, _, _, bias_precession_nutation) =
+        pn06a(date1, date2);
+    let true_equatorial = apply_sofars_rotation(&bias_precession_nutation, vector_icrf);
+    let true_ecliptic =
+        equatorial_to_ecliptic(true_equatorial, mean_obliquity_rad + nutation_obliquity_rad);
+    if true_ecliptic.is_finite() {
+        true_ecliptic
+    } else {
+        DVec3::ZERO
+    }
+}
+
+/// Convert IAU 2006/2000A true ecliptic coordinates of date back to ICRF. This
+/// is the inverse of [`icrf_to_true_ecliptic_of_date`]; non-finite inputs or
+/// outputs fail closed to zero.
+pub fn true_ecliptic_of_date_to_icrf(vector_ecliptic: DVec3, julian_date_tt: f64) -> DVec3 {
+    if !vector_ecliptic.is_finite() || !julian_date_tt.is_finite() {
+        return DVec3::ZERO;
+    }
+    let (date1, date2) = split_tt_julian_date(julian_date_tt);
+    let (_, nutation_obliquity_rad, mean_obliquity_rad, _, _, _, _, bias_precession_nutation) =
+        pn06a(date1, date2);
+    let true_equatorial =
+        ecliptic_to_equatorial(vector_ecliptic, mean_obliquity_rad + nutation_obliquity_rad);
+    let converted = apply_sofars_rotation_transpose(&bias_precession_nutation, true_equatorial);
+    if converted.is_finite() {
+        converted
+    } else {
+        DVec3::ZERO
+    }
 }
 
 /// Planet radius in meters for a [`Planet`].
@@ -2132,6 +2273,145 @@ mod tests {
         assert_eq!(
             barycentric_to_relative_state(valid_state, bad_velocity),
             Err(RelativeStateError::NonFiniteState)
+        );
+    }
+    #[test]
+    fn ecliptic_of_date_conversions_match_sofars_iau2006_reference_values() {
+        // SOFA iauEcm06 reference case (coord_test::test_ecm06), columns of
+        // the ICRS-to-mean-ecliptic-of-date matrix.
+        let mean_date = 2_456_165.5 + 0.401_182_685;
+        let expected_mean_columns = [
+            DVec3::new(
+                0.999_995_242_770_870_1,
+                0.308_454_687_690_865_36e-2,
+                0.248_851_295_152_740_6e-5,
+            ),
+            DVec3::new(
+                -0.282_906_205_766_304_2e-2,
+                0.917_489_187_155_039_3,
+                -0.397_750_660_416_119_55,
+            ),
+            DVec3::new(
+                -0.122_916_374_110_001_76e-2,
+                0.397_748_761_184_933_8,
+                0.917_493_548_823_286_3,
+            ),
+        ];
+        for (input, expected) in [DVec3::X, DVec3::Y, DVec3::Z]
+            .into_iter()
+            .zip(expected_mean_columns)
+        {
+            let actual = icrf_to_mean_ecliptic_of_date(input, mean_date);
+            assert!(
+                (actual - expected).length() < 1.0e-12,
+                "mean ecliptic column mismatch: actual {actual:?}, expected {expected:?}"
+            );
+            let round_trip = mean_ecliptic_of_date_to_icrf(actual, mean_date);
+            assert!(
+                (round_trip - input).length() < 1.0e-12,
+                "mean ecliptic round trip mismatch: {round_trip:?}"
+            );
+        }
+
+        // SOFA iauPn06a reference case (pnp_test::test_pn06a) composed with its
+        // true obliquity (epsa + deps), columns of the ICRS-to-true-ecliptic
+        // matrix of date.
+        let true_date = 2_400_000.5 + 53_736.0;
+        let expected_true_columns = [
+            DVec3::new(
+                0.999_998_944_048_066_9,
+                0.001_453_238_277_220_119_2,
+                1.122_782_369_767_381e-6,
+            ),
+            DVec3::new(
+                -0.001_332_881_418_091_916,
+                0.917_486_577_741_110_2,
+                -0.397_764_507_079_290_73,
+            ),
+            DVec3::new(
+                -0.000_579_076_744_761_204_3,
+                0.397_764_085_562_554_8,
+                0.917_487_545_913_680_8,
+            ),
+        ];
+        for (input, expected) in [DVec3::X, DVec3::Y, DVec3::Z]
+            .into_iter()
+            .zip(expected_true_columns)
+        {
+            let actual = icrf_to_true_ecliptic_of_date(input, true_date);
+            assert!(
+                (actual - expected).length() < 1.0e-12,
+                "true ecliptic column mismatch: actual {actual:?}, expected {expected:?}"
+            );
+            let round_trip = true_ecliptic_of_date_to_icrf(actual, true_date);
+            assert!(
+                (round_trip - input).length() < 1.0e-12,
+                "true ecliptic round trip mismatch: {round_trip:?}"
+            );
+        }
+
+        let position_icrf = DVec3::new(1.4e11, -3.2e10, 6.7e9);
+        let mean = icrf_to_mean_ecliptic_of_date(position_icrf, mean_date);
+        assert!(
+            (mean_ecliptic_of_date_to_icrf(mean, mean_date) - position_icrf).length() < 1.0e-2,
+            "mean ecliptic AU-scale round trip exceeded 1 cm"
+        );
+        let true_ecliptic = icrf_to_true_ecliptic_of_date(position_icrf, true_date);
+        assert!(
+            (true_ecliptic_of_date_to_icrf(true_ecliptic, true_date) - position_icrf).length()
+                < 1.0e-2,
+            "true ecliptic AU-scale round trip exceeded 1 cm"
+        );
+    }
+
+    #[test]
+    fn ecliptic_of_date_conversions_fail_closed_on_invalid_inputs() {
+        for julian_date_tt in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                icrf_to_mean_ecliptic_of_date(DVec3::X, julian_date_tt),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                mean_ecliptic_of_date_to_icrf(DVec3::X, julian_date_tt),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                icrf_to_true_ecliptic_of_date(DVec3::X, julian_date_tt),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                true_ecliptic_of_date_to_icrf(DVec3::X, julian_date_tt),
+                DVec3::ZERO
+            );
+        }
+
+        let invalid_vector = DVec3::new(f64::NAN, 1.0, 0.0);
+        assert_eq!(
+            icrf_to_mean_ecliptic_of_date(invalid_vector, 2_451_545.0),
+            DVec3::ZERO
+        );
+        assert_eq!(
+            mean_ecliptic_of_date_to_icrf(invalid_vector, 2_451_545.0),
+            DVec3::ZERO
+        );
+        assert_eq!(
+            icrf_to_true_ecliptic_of_date(invalid_vector, 2_451_545.0),
+            DVec3::ZERO
+        );
+        assert_eq!(
+            true_ecliptic_of_date_to_icrf(invalid_vector, 2_451_545.0),
+            DVec3::ZERO
+        );
+
+        // Extreme finite dates overflow the polynomial model; the conversion
+        // must return zero rather than a non-finite vector.
+        assert_eq!(
+            icrf_to_mean_ecliptic_of_date(DVec3::X, f64::MAX),
+            DVec3::ZERO
+        );
+        assert_eq!(
+            icrf_to_true_ecliptic_of_date(DVec3::X, f64::MAX),
+            DVec3::ZERO
         );
     }
 }

@@ -78,8 +78,11 @@ render:                     camera-relative Bevy Vec3/Transform only
   at 10 km on WGS-84 near 45° geodetic latitude).
 - `icrf_j2000_to_solar_inertial` uses the fixed IAU 1976 J2000 mean obliquity
   (84381.448 arcsec) and no frame bias, precession or nutation. Treat it as a
-  fixed J2000 mean-ecliptic convention, not the true ecliptic of date; external
-  true-of-date comparisons must apply the missing model first.
+  fixed J2000 mean-ecliptic convention, not the true ecliptic of date.
+  External mean-of-date or true-of-date comparisons use
+  `icrf_to_mean_ecliptic_of_date` / `icrf_to_true_ecliptic_of_date` (or their
+  inverses), which wrap SOFA IAU 2006/2000A `ecm06` / `pn06a` models; do not
+  change the flight mapping to apply date-frame terms.
 - The solar-inertial frame is an improper reflection of ICRF. A standard
   right-handed Bevy camera renders a mirrored image, so presentation corrects
   it once at the render boundary: `rendering::display_flip` reflects every

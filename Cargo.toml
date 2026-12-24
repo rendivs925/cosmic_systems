@@ -73,6 +73,7 @@ ron = "0.10"            # Rocket vehicle configuration files (assets/configs/roc
 async-trait = "0.1"     # Async trait definitions
 anise = { version = "=0.10.6", default-features = false } # Offline SPICE/DE ephemeris evaluation
 sha2 = "0.10"           # Kernel manifest checksum validation
+sofars = "0.6.3"        # IAU SOFA reference algorithms for source-pinned date-frame conversions
 tokio = { version = "1.0", features = ["rt", "macros", "io-util", "time"] }  # Async runtime (wasm-compatible features)
 bevy_mesh = "0.17.3"
 bevy_asset = "0.17.3"
