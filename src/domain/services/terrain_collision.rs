@@ -26,24 +26,43 @@ pub fn sample_surface(
     longitude_deg: f64,
     planet_radius_m: f64,
 ) -> SurfaceSample {
+    if !latitude_deg.is_finite()
+        || !longitude_deg.is_finite()
+        || !planet_radius_m.is_finite()
+        || planet_radius_m <= 0.0
+    {
+        return SurfaceSample {
+            height_m: 0.0,
+            normal: DVec3::ZERO,
+            slope_deg: 0.0,
+        };
+    }
     let (latitude_deg, longitude_deg) = canonical_terrain_lat_lon(latitude_deg, longitude_deg);
     let height_m = source.height_m(latitude_deg, longitude_deg);
     let normal = surface_normal(source, latitude_deg, longitude_deg, planet_radius_m);
     let radial = radial_direction(latitude_deg, longitude_deg);
     let slope = normal.dot(radial).clamp(-1.0, 1.0).acos().to_degrees();
     SurfaceSample {
-        height_m,
+        height_m: if height_m.is_finite() { height_m } else { 0.0 },
         normal,
-        slope_deg: slope,
+        slope_deg: if slope.is_finite() { slope } else { 0.0 },
     }
 }
 
 /// The radial (up) unit vector at lat/lon (degrees).
 pub fn radial_direction(latitude_deg: f64, longitude_deg: f64) -> DVec3 {
+    if !latitude_deg.is_finite() || !longitude_deg.is_finite() {
+        return DVec3::ZERO;
+    }
     let (latitude_deg, longitude_deg) = canonical_terrain_lat_lon(latitude_deg, longitude_deg);
     let lat = latitude_deg.to_radians();
     let lon = longitude_deg.to_radians();
-    DVec3::new(lat.cos() * lon.cos(), lat.sin(), lat.cos() * lon.sin())
+    let direction = DVec3::new(lat.cos() * lon.cos(), lat.sin(), lat.cos() * lon.sin());
+    if direction.is_finite() {
+        direction
+    } else {
+        DVec3::ZERO
+    }
 }
 
 /// Surface normal from central differences of the authoritative height field,
@@ -57,6 +76,9 @@ pub fn surface_normal(
     // A fixed physical footprint keeps the normal precision consistent across
     // bodies while resolving pad-scale relief from the shared source.
     const SAMPLE_DISTANCE_M: f64 = 5.0;
+    if !latitude_deg.is_finite() || !longitude_deg.is_finite() {
+        return DVec3::ZERO;
+    }
     let (latitude_deg, longitude_deg) = canonical_terrain_lat_lon(latitude_deg, longitude_deg);
     let radial = radial_direction(latitude_deg, longitude_deg);
     if !planet_radius_m.is_finite() || planet_radius_m <= 0.0 {
@@ -66,14 +88,18 @@ pub fn surface_normal(
 
     let at = |la_deg: f64, lo_deg: f64| -> DVec3 {
         let (la_deg, lo_deg) = canonical_terrain_lat_lon(la_deg, lo_deg);
-        radial_direction(la_deg, lo_deg) * (planet_radius_m + source.height_m(la_deg, lo_deg))
+        let height_m = source.height_m(la_deg, lo_deg);
+        if !height_m.is_finite() {
+            return DVec3::ZERO;
+        }
+        radial_direction(la_deg, lo_deg) * (planet_radius_m + height_m)
     };
     let dlat =
         at(latitude_deg + step_deg, longitude_deg) - at(latitude_deg - step_deg, longitude_deg);
     let dlon =
         at(latitude_deg, longitude_deg + step_deg) - at(latitude_deg, longitude_deg - step_deg);
     let normal = dlat.cross(dlon).normalize_or_zero();
-    if normal.length_squared() < 1e-12 {
+    if !normal.is_finite() || normal.length_squared() < 1e-12 {
         return radial;
     }
     // Orient outward (away from the planet center).
@@ -108,15 +134,27 @@ pub fn radar_altitude_m(
     position_body_fixed_m: DVec3,
     planet_radius_m: f64,
 ) -> f64 {
+    if !position_body_fixed_m.is_finite() || !planet_radius_m.is_finite() || planet_radius_m <= 0.0
+    {
+        return 0.0;
+    }
     let r = position_body_fixed_m.length();
-    if r < 1e-6 {
+    if r < 1e-6 || !r.is_finite() {
         return 0.0;
     }
     let dir = position_body_fixed_m / r;
     let (lat, lon) = body_fixed_to_terrain_lat_lon(dir);
     let surface_height_m = source.height_m(lat, lon);
+    if !surface_height_m.is_finite() {
+        return 0.0;
+    }
     let surface_radius = planet_radius_m + surface_height_m;
-    (r - surface_radius).max(0.0)
+    let altitude_m = r - surface_radius;
+    if altitude_m.is_finite() {
+        altitude_m.max(0.0)
+    } else {
+        0.0
+    }
 }
 
 /// The surface a vehicle can actually strike.
@@ -138,10 +176,15 @@ pub fn contact_surface_height_m(
     sea_level_height_m: f64,
     open_water: bool,
 ) -> f64 {
-    if open_water {
+    let height_m = if open_water {
         sea_level_height_m
     } else {
         terrain_height_m
+    };
+    if height_m.is_finite() {
+        height_m
+    } else {
+        0.0
     }
 }
 
@@ -155,8 +198,12 @@ pub fn contact_altitude_m(
     planet_radius_m: f64,
     has_ocean: bool,
 ) -> f64 {
+    if !position_body_fixed_m.is_finite() || !planet_radius_m.is_finite() || planet_radius_m <= 0.0
+    {
+        return 0.0;
+    }
     let r = position_body_fixed_m.length();
-    if r < 1e-6 {
+    if r < 1e-6 || !r.is_finite() {
         return 0.0;
     }
     let dir = position_body_fixed_m / r;
@@ -164,10 +211,23 @@ pub fn contact_altitude_m(
     let terrain_height_m = source.height_m(lat, lon);
     let sea_level_height_m = source.sea_level_height_m(lat, lon);
     let open_water = has_ocean && source.surface_class(lat, lon) == SurfaceClass::Ocean;
+    let selected_height_m = if open_water {
+        sea_level_height_m
+    } else {
+        terrain_height_m
+    };
+    if !selected_height_m.is_finite() {
+        return 0.0;
+    }
     let surface_height_m =
         contact_surface_height_m(terrain_height_m, sea_level_height_m, open_water);
     let surface_radius = planet_radius_m + surface_height_m;
-    (r - surface_radius).max(0.0)
+    let altitude_m = r - surface_radius;
+    if altitude_m.is_finite() {
+        altitude_m.max(0.0)
+    } else {
+        0.0
+    }
 }
 
 /// Largest spacing used when sweeping a fast segment against the terrain.
@@ -284,12 +344,29 @@ pub struct VelocityComponents {
 
 /// Decompose a velocity into surface-normal and tangent-plane parts.
 pub fn decompose_velocity(velocity_mps: DVec3, surface_normal: DVec3) -> VelocityComponents {
+    if !velocity_mps.is_finite()
+        || !surface_normal.is_finite()
+        || surface_normal.length_squared() <= 1e-12
+    {
+        return VelocityComponents {
+            normal_mps: 0.0,
+            lateral_mps: 0.0,
+        };
+    }
     let n = surface_normal.normalize_or_zero();
     let normal_mps = velocity_mps.dot(n);
     let lateral = velocity_mps - n * normal_mps;
-    VelocityComponents {
-        normal_mps,
-        lateral_mps: lateral.length(),
+    let lateral_mps = lateral.length();
+    if normal_mps.is_finite() && lateral_mps.is_finite() {
+        VelocityComponents {
+            normal_mps,
+            lateral_mps,
+        }
+    } else {
+        VelocityComponents {
+            normal_mps: 0.0,
+            lateral_mps: 0.0,
+        }
     }
 }
 
@@ -360,6 +437,30 @@ pub fn resolve_resting_contact(
     surface_normal: DVec3,
     dt_s: f64,
 ) -> ContactResolution {
+    let unchanged = ContactResolution {
+        position_m: if position_m.is_finite() {
+            position_m
+        } else {
+            DVec3::ZERO
+        },
+        velocity_mps: if velocity_mps.is_finite() {
+            velocity_mps
+        } else {
+            DVec3::ZERO
+        },
+    };
+    if !position_m.is_finite()
+        || !velocity_mps.is_finite()
+        || position_m.length_squared() <= 1e-12
+        || !surface_radius_m.is_finite()
+        || surface_radius_m <= 0.0
+        || !surface_normal.is_finite()
+        || surface_normal.length_squared() <= 1e-12
+        || !dt_s.is_finite()
+        || dt_s < 0.0
+    {
+        return unchanged;
+    }
     let radial_dir = position_m.normalize_or_zero();
     let position_m = if position_m.length() < surface_radius_m {
         radial_dir * surface_radius_m
@@ -370,6 +471,9 @@ pub fn resolve_resting_contact(
     let normal_mps = velocity_mps.dot(n);
     let mut tangential = velocity_mps - n * normal_mps;
     tangential *= (-REST_TANGENTIAL_DAMPING_PER_S * dt_s).exp();
+    if !position_m.is_finite() || !tangential.is_finite() {
+        return unchanged;
+    }
     ContactResolution {
         position_m,
         velocity_mps: tangential,
@@ -379,6 +483,9 @@ pub fn resolve_resting_contact(
 /// A grounded vehicle breaks rest only when available thrust exceeds its
 /// weight (strict TWR > 1); anything less cannot overcome the contact.
 pub fn liftoff_from_rest(thrust_n: f64, weight_n: f64) -> bool {
+    if !thrust_n.is_finite() || !weight_n.is_finite() || thrust_n < 0.0 || weight_n < 0.0 {
+        return false;
+    }
     thrust_n > weight_n
 }
 
@@ -705,5 +812,111 @@ mod tests {
 
         assert!((sample.normal.length() - 1.0).abs() < 1e-12);
         assert!(sample.normal.dot(radial) > 1.0 - 1e-12);
+    }
+    #[derive(Debug)]
+    struct NonFiniteTerrain;
+
+    impl TerrainSource for NonFiniteTerrain {
+        fn height_m(&self, _latitude_deg: f64, _longitude_deg: f64) -> f64 {
+            f64::NAN
+        }
+
+        fn elevation_bounds_m(&self) -> crate::domain::services::terrain_source::ElevationBounds {
+            crate::domain::services::terrain_source::ElevationBounds::new(0.0, 0.0)
+        }
+    }
+
+    #[test]
+    fn non_finite_terrain_contact_inputs_fail_closed() {
+        let source = source();
+        let radius_m = EARTH_RADIUS_M;
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(radial_direction(bad, 0.0), DVec3::ZERO);
+            assert_eq!(radial_direction(0.0, bad), DVec3::ZERO);
+            let sample = sample_surface(&source, bad, 0.0, radius_m);
+            assert_eq!(sample.height_m, 0.0);
+            assert_eq!(sample.normal, DVec3::ZERO);
+            assert_eq!(sample.slope_deg, 0.0);
+            assert_eq!(surface_normal(&source, bad, 0.0, radius_m), DVec3::ZERO);
+            assert_eq!(sample_surface(&source, 0.0, 0.0, bad).normal, DVec3::ZERO);
+            assert_eq!(contact_surface_height_m(bad, 10.0, false), 0.0);
+            assert_eq!(contact_surface_height_m(10.0, bad, true), 0.0);
+            assert_eq!(
+                radar_altitude_m(&source, DVec3::new(bad, 0.0, 0.0), radius_m),
+                0.0
+            );
+            assert_eq!(
+                contact_altitude_m(&source, DVec3::new(bad, 0.0, 0.0), radius_m, true),
+                0.0
+            );
+            let altitude_position = radial_direction(0.0, 0.0) * (radius_m + 5_000.0);
+            assert_eq!(radar_altitude_m(&source, altitude_position, bad), 0.0);
+            assert_eq!(
+                contact_altitude_m(&source, altitude_position, bad, false),
+                0.0
+            );
+        }
+        // A terrain source returning non-finite height fails closed to surface
+        // contact rather than inventing an altitude.
+        let position = radial_direction(0.0, 0.0) * (radius_m + 5_000.0);
+        assert_eq!(radar_altitude_m(&NonFiniteTerrain, position, radius_m), 0.0);
+        assert_eq!(
+            contact_altitude_m(&NonFiniteTerrain, position, radius_m, false),
+            0.0
+        );
+
+        // Velocity decomposition rejects corrupt vectors/zero normals.
+        for (velocity, normal) in [
+            (DVec3::NAN, DVec3::Y),
+            (DVec3::new(0.0, -1.0, 0.0), DVec3::NAN),
+            (DVec3::new(0.0, -1.0, 0.0), DVec3::ZERO),
+        ] {
+            let components = decompose_velocity(velocity, normal);
+            assert_eq!(components.normal_mps, 0.0);
+            assert_eq!(components.lateral_mps, 0.0);
+        }
+
+        // Resting-contact resolution leaves valid inputs unchanged when the
+        // radius, normal, or dt is invalid, and replaces non-finite vectors
+        // with zero without emitting NaN.
+        let valid_position = DVec3::new(0.0, 100.05, 0.0);
+        let valid_velocity = DVec3::new(2.0, -1.0, 0.0);
+        let unchanged = ContactResolution {
+            position_m: valid_position,
+            velocity_mps: valid_velocity,
+        };
+        for (surface_radius, normal, dt) in [
+            (f64::NAN, DVec3::Y, 1.0 / 64.0),
+            (0.0, DVec3::Y, 1.0 / 64.0),
+            (-1.0, DVec3::Y, 1.0 / 64.0),
+            (100.0, DVec3::NAN, 1.0 / 64.0),
+            (100.0, DVec3::ZERO, 1.0 / 64.0),
+            (100.0, DVec3::Y, f64::NAN),
+            (100.0, DVec3::Y, -1.0),
+        ] {
+            let resolved =
+                resolve_resting_contact(valid_position, valid_velocity, surface_radius, normal, dt);
+            assert!(resolved.position_m.is_finite());
+            assert!(resolved.velocity_mps.is_finite());
+            assert_eq!(resolved.position_m, unchanged.position_m);
+            assert_eq!(resolved.velocity_mps, unchanged.velocity_mps);
+        }
+        for bad_position in [DVec3::NAN, DVec3::ZERO] {
+            let resolved =
+                resolve_resting_contact(bad_position, valid_velocity, 100.0, DVec3::Y, 1.0 / 64.0);
+            assert_eq!(resolved.position_m, DVec3::ZERO);
+            assert_eq!(resolved.velocity_mps, valid_velocity);
+        }
+        let bad_velocity =
+            resolve_resting_contact(valid_position, DVec3::NAN, 100.0, DVec3::Y, 1.0 / 64.0);
+        assert_eq!(bad_velocity.position_m, valid_position);
+        assert_eq!(bad_velocity.velocity_mps, DVec3::ZERO);
+
+        // Liftoff comparison rejects non-finite/negative thrust or weight.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            assert!(!liftoff_from_rest(bad, 100_000.0));
+            assert!(!liftoff_from_rest(100_000.0, bad));
+        }
+        assert!(liftoff_from_rest(120_000.0, 100_000.0));
     }
 }

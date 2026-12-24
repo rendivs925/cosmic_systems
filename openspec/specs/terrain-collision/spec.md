@@ -59,3 +59,15 @@ Collision SHALL sample height from the same composed `TerrainSource` surface use
 - **WHEN** the rocket approaches a landing region
 - **THEN** collision resolution increases for that region without creating a discontinuity with the coarser terrain surface
 
+#### Scenario: Non-finite terrain-contact inputs fail closed
+
+- **WHEN** surface sampling, radial/normal directions, radar/contact altitude,
+  velocity decomposition, resting-contact resolution, or liftoff comparison
+  receives a non-finite/non-positive geometry value, zero normal/direction, or
+  non-finite state or timestep
+- **THEN** directions return zero vectors, invalid samples return neutral zero
+  height/normal/slope, altitudes fail closed to surface contact (zero) when
+  geometry or source heights are invalid, decomposition returns zero components,
+  resting contact leaves finite state unchanged (replacing non-finite vectors
+  with zero), and liftoff is false
+

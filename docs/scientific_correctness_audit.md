@@ -2982,6 +2982,31 @@ disabled. Regression test `invalid_staging_inputs_fail_closed` covers the
 domain paths. Finite valid behavior is unchanged; committed baselines are
 unchanged.
 
+## SC-68 — Terrain contact and resting resolution propagated NaN or reported airborne corrupt state
+
+Radial/surface sampling had no finite-coordinate guard: `radial_direction`
+returned a `NaN` vector for non-finite lat/lon and `surface_normal` propagated
+it through finite differences; `sample_surface` propagated non-finite source
+height/slope and accepted non-positive planet radii. `radar_altitude_m` and
+`contact_altitude_m` evaluated terrain queries at `NaN` coordinates and then
+clamped the `NaN` altitude with `.max(0.0)` (which returns 0), hiding corrupt
+state; `contact_surface_height_m` passed non-finite heights through.
+`decompose_velocity` propagated non-finite velocity/normal into contact
+verdicts, `resolve_resting_contact` returned `NaN`/infinite positions and
+velocities for non-finite state, zero normals, non-positive radii, or
+non-finite/negative timesteps, and `liftoff_from_rest` treated a negative
+weight as breakable by non-negative thrust.
+
+Terrain contact helpers now validate coordinates, geometry, source heights,
+normals, and timesteps. Directions return zero vectors, samples return neutral
+zero height/normal/slope, radar/contact altitude fails closed to zero (surface)
+for invalid geometry/source values, velocity decomposition returns zero
+components for corrupt vectors/normals, resting contact returns finite unchanged
+state (zeroing only non-finite vectors) on invalid inputs, and liftoff requires
+finite non-negative thrust and weight. Regression test
+`non_finite_terrain_contact_inputs_fail_closed` covers the domain paths. Finite
+valid behavior is unchanged; committed baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
