@@ -2900,6 +2900,62 @@ remain unchanged. Regression test
 `non_finite_atmosphere_inputs_fail_closed` covers the domain paths. Committed
 flight baselines are unchanged.
 
+## SC-66 — Landing gear, topple, vehicle inventory, and engine-direction helpers propagated NaN or fabricated values
+
+`LandingGear::new` clamped invalid design mass/stroke with `.max(1e-6)`;
+because `f64::max` ignores `NaN`, a corrupt mass/stroke became a fabricated
+micro-mass/micro-stroke gear or an infinite spring instead of failing closed.
+`com_height_on_gear_m` and `touchdown_criteria` propagated non-finite hull
+height or gear radius into `NaN`/bogus lateral limits; `axial_force_n` returned
+`NaN`/infinite force for non-finite compression or rate; `resolve_contact_step`
+stored `NaN` compression for a `NaN` penetration and injected `NaN` velocity
+for non-finite/negative `dt` or velocity; `LegDeploymentState::update` deployed
+on `-∞` altitude/speed or an infinite gate; an infinite `max_landing_mass_kg`
+accepted every mass. `ToppleFall::from_tilt(NaN)` stored `NaN`, and `advance`
+propagated non-finite gravity, CoM height, timestep, or state into tilt and
+angular velocity. The contact topple monitor also armed a fall on a non-finite
+tilt.
+
+Landing gear now validates its sizing inputs (non-finite/non-positive mass or
+stroke returns zero stiffness/damping), returns a zero CoM height for invalid
+geometry and leaves touchdown criteria unwidened, returns zero axial force for
+invalid compression/rate/spring values, returns a finite zero-force contact
+outcome on invalid contact inputs, refuses to latch deployment for non-finite
+inputs, and rejects non-finite/non-positive mass ratings. `ToppleFall` clamps
+only finite tilts (non-finite starts upright) and leaves state unchanged for
+non-finite/invalid gravity, CoM height, timestep, or state; degenerate zero CoM
+height still completes immediately. The contact topple arm/monitor ignore
+non-finite tilt and reset the sustained-lean timer.
+
+Vehicle inventory and propulsion helpers had the same fail-open pattern:
+`active_vehicle_mass*` and `active_vehicle_inertia` summed non-finite/negative
+stage dry mass, propellant, payload, or booster inventory into `NaN` or
+fabricated mass, while `ActiveVehicleMassPropertiesInput::calculate` clamped
+invalid totals to a fabricated 1 kg. `stage_mass_properties` silently clamped
+`NaN` values with `.max(0.0)` and could return infinite mass with zero inertia.
+`StagedDeltaVInput::calculate` ignored `NaN`/negative payload or fuel and could
+return a nonzero budget from corrupt inventory, and `stage_thrust_body` /
+`stage_available_thrust_body` / `stage_gimbaled_thrust_body` consumed mass flow
+for engines with a non-finite or zero thrust axis while adding zero force (and
+`stage_gimbaled_thrust_body` did so even when the direction helper failed
+closed).
+
+Mass/inertia/stage-property helpers now validate active-stage index, stage dry
+mass, propellant, payload, ablation, geometry, and booster inventory (including
+supplied booster-entry count): invalid inputs return zero mass, zero inertia,
+zero center of mass, and zero stage height as appropriate. `ActiveVehicleMassPropertiesInput`
+validates serial and booster inventories and returns all-zero properties on
+invalid inputs instead of a fabricated 1 kg vehicle. Staged ideal delta-v
+validates the active stage, payload, every attached stage's dry/propellant
+inventory, and booster inventory before computing, and returns zero for invalid
+inputs or non-finite results. Stage thrust paths skip engines whose thrust axis
+is non-finite or zero so they contribute neither thrust nor mass flow.
+Regression tests `non_finite_landing_gear_inputs_fail_closed`,
+`non_finite_tilt_does_not_arm_or_sustain_a_topple`,
+`invalid_inventory_mass_and_delta_v_inputs_fail_closed`, and
+`stage_thrust_skips_invalid_engine_directions` cover the domain and adapter
+paths. Finite valid behavior is unchanged; committed baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

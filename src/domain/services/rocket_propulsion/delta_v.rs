@@ -36,7 +36,44 @@ impl StagedDeltaVInput<'_> {
         if self.stages.get(self.active_stage).is_none() {
             return 0.0;
         }
+        let payload_kg = f64::from(self.attached_payload_kg);
+        if !payload_kg.is_finite() || payload_kg < 0.0 {
+            return 0.0;
+        }
+        for (index, stage) in self.stages.iter().enumerate().skip(self.active_stage) {
+            let dry_mass_kg = f64::from(stage.dry_mass_kg);
+            let propellant_kg = self
+                .propellant_remaining_kg
+                .get(index)
+                .copied()
+                .unwrap_or(0.0);
+            if !dry_mass_kg.is_finite()
+                || dry_mass_kg < 0.0
+                || !propellant_kg.is_finite()
+                || propellant_kg < 0.0
+            {
+                return 0.0;
+            }
+        }
+        if let Some(boosters) = self.boosters {
+            let dry_mass_kg = f64::from(boosters.stage.dry_mass_kg);
+            let count = boosters.count();
+            if !dry_mass_kg.is_finite()
+                || dry_mass_kg < 0.0
+                || self.booster_propellant_remaining_kg.len() < count
+                || self
+                    .booster_propellant_remaining_kg
+                    .iter()
+                    .take(count)
+                    .any(|value| !value.is_finite() || *value < 0.0)
+            {
+                return 0.0;
+            }
+        }
         let mut mass_kg = self.attached_mass_kg();
+        if !mass_kg.is_finite() || mass_kg <= 0.0 {
+            return 0.0;
+        }
         let mut dv_mps = 0.0;
 
         let mut stage_index = self.active_stage;
@@ -136,11 +173,18 @@ impl StagedDeltaVInput<'_> {
             }
 
             let burned_kg = total_mdot_kg_s * burn_s;
+            if !burned_kg.is_finite() {
+                break;
+            }
             let mass_after_kg = (mass_kg - burned_kg).max(f64::MIN_POSITIVE);
             // Effective Isp of the concurrent phase: T_total / (mdot_total g0).
             let effective_isp_s =
                 (core_thrust_n + booster_thrust_n) / (total_mdot_kg_s * STANDARD_GRAVITY_MPS2);
-            if effective_isp_s > 0.0 && mass_after_kg > 0.0 && mass_kg > mass_after_kg {
+            if effective_isp_s.is_finite()
+                && effective_isp_s > 0.0
+                && mass_after_kg > 0.0
+                && mass_kg > mass_after_kg
+            {
                 dv_mps += effective_isp_s * STANDARD_GRAVITY_MPS2 * (mass_kg / mass_after_kg).ln();
             }
             mass_kg = mass_after_kg;
@@ -174,7 +218,11 @@ impl StagedDeltaVInput<'_> {
             }
         }
 
-        dv_mps.max(0.0)
+        if dv_mps.is_finite() && dv_mps > 0.0 {
+            dv_mps
+        } else {
+            0.0
+        }
     }
 
     /// Total mass still attached: active and future stages, payload, and

@@ -225,9 +225,13 @@ pub fn stage_gimbaled_thrust_body(
         if engine.state != EngineState::Running {
             continue;
         }
+        let axis = engine.thrust_axis.as_dvec3();
+        if !axis.is_finite() || axis.length_squared() <= 1e-12 {
+            continue;
+        }
         let point = EngineOperatingPoint::from_engine(engine, throttle, ambient_pressure_pa);
         force += gimbaled_thrust_direction_body(
-            engine.thrust_axis.as_dvec3(),
+            axis,
             clamp_gimbal(gimbal_pitch_rad as f32, engine.gimbal_range_deg) as f64,
             clamp_gimbal(gimbal_yaw_rad as f32, engine.gimbal_range_deg) as f64,
         ) * point.thrust_n;

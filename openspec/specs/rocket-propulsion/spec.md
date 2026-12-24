@@ -37,6 +37,22 @@ The system SHALL deplete propellant at `m_dot` per second and update the vehicle
 - **WHEN** propellant reaches zero
 - **THEN** the engine shuts down and thrust drops to zero
 
+#### Scenario: Non-finite vehicle inventory and delta-v fail closed
+
+- **WHEN** active-vehicle mass, inertia, stage mass properties, or staged ideal
+  delta-v receives non-finite, negative, out-of-range, or missing booster
+  inventory values
+- **THEN** mass and delta-v return zero, inertia and center of mass return
+  zero, and stage properties return zero mass/inertia/center of mass/height
+  instead of `NaN` or fabricated inventory
+
+#### Scenario: Invalid engine thrust directions contribute no thrust or flow
+
+- **WHEN** a running or startable engine has a non-finite or zero thrust-axis
+  vector
+- **THEN** that engine contributes zero thrust and zero mass flow in both
+  direct and gimbaled stage thrust paths
+
 ### Requirement: Throttle control is explicit
 
 The system SHALL accept a throttle command in a bounded range and apply it to engine thrust.

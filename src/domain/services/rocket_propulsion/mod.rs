@@ -962,4 +962,362 @@ mod tests {
         assert!((point.thrust_n - 1_000_000.0).abs() < 1e-6);
         assert!(point.mass_flow_kg_s > 0.0);
     }
+    #[test]
+    fn invalid_inventory_mass_and_delta_v_inputs_fail_closed() {
+        use crate::domain::math::DMat3;
+
+        let zero_inertia = DMat3::from_diagonal(DVec3::ZERO);
+        let rocket = Rocket::falcon9_test_fixture();
+        let payload = rocket.stages[1].fairing_dry_mass_kg.unwrap_or(0.0);
+        let valid_propellant = vec![411_000.0_f64, 107_000.0];
+        let valid_mass = active_vehicle_mass(&rocket.stages, &valid_propellant, 0);
+        assert!(valid_mass > 0.0);
+        let valid_properties = ActiveVehicleMassPropertiesInput {
+            stages: &rocket.stages,
+            propellant_remaining_kg: &valid_propellant,
+            active_stage: 0,
+            attached_payload_kg: payload,
+            ablation_mass_loss_kg: 0.0,
+            radius_m: 1.85,
+            height_m: 70.0,
+            boosters: None,
+            booster_propellant_remaining_kg: &[],
+        }
+        .calculate();
+        assert!(valid_properties.mass_kg > 0.0);
+        let valid_delta_v = StagedDeltaVInput {
+            stages: &rocket.stages,
+            propellant_remaining_kg: &valid_propellant,
+            active_stage: 0,
+            attached_payload_kg: payload,
+            boosters: None,
+            booster_propellant_remaining_kg: &[],
+            active_engine_count: None,
+        }
+        .calculate();
+        assert!(valid_delta_v > 0.0);
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            let mut propellant = valid_propellant.clone();
+            propellant[0] = bad;
+            assert_eq!(active_vehicle_mass(&rocket.stages, &propellant, 0), 0.0);
+            assert_eq!(
+                active_vehicle_mass_with_payload(&rocket.stages, &propellant, 0, payload),
+                0.0
+            );
+            assert_eq!(
+                active_vehicle_mass_with_payload_and_boosters(
+                    &rocket.stages,
+                    &propellant,
+                    0,
+                    payload,
+                    None,
+                    &[],
+                ),
+                0.0
+            );
+            let (inertia, com) =
+                active_vehicle_inertia(&rocket.stages, &propellant, 0, payload, 0.0, 1.85, 70.0);
+            assert_eq!(inertia, zero_inertia);
+            assert_eq!(com, DVec3::ZERO);
+            let properties = ActiveVehicleMassPropertiesInput {
+                stages: &rocket.stages,
+                propellant_remaining_kg: &propellant,
+                active_stage: 0,
+                attached_payload_kg: payload,
+                ablation_mass_loss_kg: 0.0,
+                radius_m: 1.85,
+                height_m: 70.0,
+                boosters: None,
+                booster_propellant_remaining_kg: &[],
+            }
+            .calculate();
+            assert_eq!(properties.mass_kg, 0.0);
+            assert_eq!(properties.inertia_body, zero_inertia);
+            assert_eq!(properties.center_of_mass_m, DVec3::ZERO);
+            let delta_v = StagedDeltaVInput {
+                stages: &rocket.stages,
+                propellant_remaining_kg: &propellant,
+                active_stage: 0,
+                attached_payload_kg: payload,
+                boosters: None,
+                booster_propellant_remaining_kg: &[],
+                active_engine_count: None,
+            }
+            .calculate();
+            assert_eq!(delta_v, 0.0);
+        }
+
+        for bad_payload in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
+            assert_eq!(
+                active_vehicle_mass_with_payload(&rocket.stages, &valid_propellant, 0, bad_payload,),
+                0.0
+            );
+            let properties = ActiveVehicleMassPropertiesInput {
+                stages: &rocket.stages,
+                propellant_remaining_kg: &valid_propellant,
+                active_stage: 0,
+                attached_payload_kg: bad_payload,
+                ablation_mass_loss_kg: 0.0,
+                radius_m: 1.85,
+                height_m: 70.0,
+                boosters: None,
+                booster_propellant_remaining_kg: &[],
+            }
+            .calculate();
+            assert_eq!(properties.mass_kg, 0.0);
+            assert_eq!(properties.inertia_body, zero_inertia);
+            let delta_v = StagedDeltaVInput {
+                stages: &rocket.stages,
+                propellant_remaining_kg: &valid_propellant,
+                active_stage: 0,
+                attached_payload_kg: bad_payload,
+                boosters: None,
+                booster_propellant_remaining_kg: &[],
+                active_engine_count: None,
+            }
+            .calculate();
+            assert_eq!(delta_v, 0.0);
+        }
+
+        // Corrupt stage dry mass, ablation, geometry, and active-stage index.
+        let mut bad_rocket = rocket.clone();
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
+            bad_rocket.stages[0].dry_mass_kg = bad;
+            assert_eq!(
+                active_vehicle_mass(&bad_rocket.stages, &valid_propellant, 0),
+                0.0
+            );
+            assert_eq!(
+                active_vehicle_mass_with_payload(&bad_rocket.stages, &valid_propellant, 0, payload),
+                0.0
+            );
+            let (inertia, com) = active_vehicle_inertia(
+                &bad_rocket.stages,
+                &valid_propellant,
+                0,
+                payload,
+                0.0,
+                1.85,
+                70.0,
+            );
+            assert_eq!(inertia, zero_inertia);
+            assert_eq!(com, DVec3::ZERO);
+            let properties = ActiveVehicleMassPropertiesInput {
+                stages: &bad_rocket.stages,
+                propellant_remaining_kg: &valid_propellant,
+                active_stage: 0,
+                attached_payload_kg: payload,
+                ablation_mass_loss_kg: 0.0,
+                radius_m: 1.85,
+                height_m: 70.0,
+                boosters: None,
+                booster_propellant_remaining_kg: &[],
+            }
+            .calculate();
+            assert_eq!(properties.mass_kg, 0.0);
+            assert_eq!(properties.inertia_body, zero_inertia);
+            let delta_v = StagedDeltaVInput {
+                stages: &bad_rocket.stages,
+                propellant_remaining_kg: &valid_propellant,
+                active_stage: 0,
+                attached_payload_kg: payload,
+                boosters: None,
+                booster_propellant_remaining_kg: &[],
+                active_engine_count: None,
+            }
+            .calculate();
+            assert_eq!(delta_v, 0.0);
+        }
+        let mut bad_geometry = rocket.clone();
+        bad_geometry.stages[1].height_m = f32::NAN;
+        let zero_stage_properties = stage_mass_properties(&bad_geometry.stages[1], 100.0, 0.0, 0.0);
+        assert_eq!(zero_stage_properties.mass_kg, 0.0);
+        assert_eq!(zero_stage_properties.inertia_body, zero_inertia);
+        assert_eq!(zero_stage_properties.center_of_mass_m, DVec3::ZERO);
+        assert_eq!(zero_stage_properties.height_m, 0.0);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            let properties = stage_mass_properties(&rocket.stages[0], bad, 0.0, 0.0);
+            assert_eq!(properties.mass_kg, 0.0);
+            assert_eq!(properties.inertia_body, zero_inertia);
+            assert_eq!(properties.center_of_mass_m, DVec3::ZERO);
+        }
+        assert_eq!(
+            stage_mass_properties(&rocket.stages[0], 100.0, f32::NAN, 0.0).mass_kg,
+            0.0
+        );
+        assert_eq!(
+            stage_mass_properties(&rocket.stages[0], 100.0, 0.0, f64::NAN).mass_kg,
+            0.0
+        );
+        assert_eq!(
+            stage_mass_properties(&rocket.stages[0], 100.0, 0.0, -1.0).mass_kg,
+            0.0
+        );
+
+        assert_eq!(
+            active_vehicle_mass(&rocket.stages, &valid_propellant, 99),
+            0.0
+        );
+        assert_eq!(
+            active_vehicle_mass_with_payload(&rocket.stages, &valid_propellant, 99, 100.0),
+            0.0
+        );
+        assert_eq!(
+            active_vehicle_mass_with_payload_and_boosters(
+                &rocket.stages,
+                &valid_propellant,
+                99,
+                100.0,
+                None,
+                &[],
+            ),
+            0.0
+        );
+        let (inertia, com) = active_vehicle_inertia(
+            &rocket.stages,
+            &valid_propellant,
+            99,
+            100.0,
+            0.0,
+            1.85,
+            70.0,
+        );
+        assert_eq!(inertia, zero_inertia);
+        assert_eq!(com, DVec3::ZERO);
+        assert_eq!(
+            active_vehicle_inertia(
+                &rocket.stages,
+                &valid_propellant,
+                0,
+                payload,
+                0.0,
+                f64::NAN,
+                70.0,
+            )
+            .0,
+            zero_inertia
+        );
+
+        // Parallel-booster inventory validation.
+        let boosters = ParallelBoosters::new(
+            rocket.stages[0].clone(),
+            vec![Vec3::new(-2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)],
+        );
+        let valid_booster_propellant = vec![100.0, 200.0];
+        let serial_mass =
+            active_vehicle_mass_with_payload(&rocket.stages, &valid_propellant, 0, payload);
+        let with_boosters = active_vehicle_mass_with_payload_and_boosters(
+            &rocket.stages,
+            &valid_propellant,
+            0,
+            payload,
+            Some(&boosters),
+            &valid_booster_propellant,
+        );
+        assert!(with_boosters > serial_mass);
+        assert_eq!(
+            active_vehicle_mass_with_payload_and_boosters(
+                &rocket.stages,
+                &valid_propellant,
+                0,
+                payload,
+                Some(&boosters),
+                &[100.0],
+            ),
+            0.0
+        );
+        assert_eq!(
+            active_vehicle_mass_with_payload_and_boosters(
+                &rocket.stages,
+                &valid_propellant,
+                0,
+                payload,
+                Some(&boosters),
+                &[100.0, f64::NAN],
+            ),
+            0.0
+        );
+        let boosted_properties = ActiveVehicleMassPropertiesInput {
+            stages: &rocket.stages,
+            propellant_remaining_kg: &valid_propellant,
+            active_stage: 0,
+            attached_payload_kg: payload,
+            ablation_mass_loss_kg: 0.0,
+            radius_m: 1.85,
+            height_m: 70.0,
+            boosters: Some(&boosters),
+            booster_propellant_remaining_kg: &valid_booster_propellant,
+        }
+        .calculate();
+        assert_eq!(boosted_properties.mass_kg, with_boosters);
+        let bad_boosted_properties = ActiveVehicleMassPropertiesInput {
+            stages: &rocket.stages,
+            propellant_remaining_kg: &valid_propellant,
+            active_stage: 0,
+            attached_payload_kg: payload,
+            ablation_mass_loss_kg: 0.0,
+            radius_m: 1.85,
+            height_m: 70.0,
+            boosters: Some(&boosters),
+            booster_propellant_remaining_kg: &[100.0, f64::INFINITY],
+        }
+        .calculate();
+        assert_eq!(bad_boosted_properties.mass_kg, 0.0);
+        assert_eq!(bad_boosted_properties.inertia_body, zero_inertia);
+        let valid_boosted_delta_v = StagedDeltaVInput {
+            stages: &rocket.stages,
+            propellant_remaining_kg: &valid_propellant,
+            active_stage: 0,
+            attached_payload_kg: payload,
+            boosters: Some(&boosters),
+            booster_propellant_remaining_kg: &valid_booster_propellant,
+            active_engine_count: None,
+        }
+        .calculate();
+        assert!(valid_boosted_delta_v.is_finite() && valid_boosted_delta_v > 0.0);
+        let bad_boosted_delta_v = StagedDeltaVInput {
+            stages: &rocket.stages,
+            propellant_remaining_kg: &valid_propellant,
+            active_stage: 0,
+            attached_payload_kg: payload,
+            boosters: Some(&boosters),
+            booster_propellant_remaining_kg: &[100.0, f64::INFINITY],
+            active_engine_count: None,
+        }
+        .calculate();
+        assert_eq!(bad_boosted_delta_v, 0.0);
+    }
+
+    #[test]
+    fn stage_thrust_skips_invalid_engine_directions() {
+        for bad_axis in [
+            Vec3::new(f32::NAN, 0.0, 0.0),
+            Vec3::new(0.0, f32::INFINITY, 0.0),
+            Vec3::ZERO,
+        ] {
+            let mut engine = engine_with_throttle(0.0, 1.0);
+            engine.thrust_axis = bad_axis;
+            let (force, flow) = stage_thrust_body(std::slice::from_ref(&engine), 1.0, 0.0);
+            assert_eq!(force, DVec3::ZERO);
+            assert_eq!(flow, 0.0);
+            let (force, flow) =
+                stage_gimbaled_thrust_body(std::slice::from_ref(&engine), 1.0, 0.0, 0.0, 0.0);
+            assert_eq!(force, DVec3::ZERO);
+            assert_eq!(flow, 0.0);
+            engine.state = EngineState::Off;
+            let (force, flow) =
+                stage_available_thrust_body(std::slice::from_ref(&engine), 1.0, 0.0);
+            assert_eq!(force, DVec3::ZERO);
+            assert_eq!(flow, 0.0);
+        }
+        // Valid engine still produces thrust and mass flow.
+        let valid = engine_with_throttle(0.0, 1.0);
+        let (force, flow) = stage_thrust_body(std::slice::from_ref(&valid), 1.0, 0.0);
+        assert!(force.length() > 0.0);
+        assert!(flow > 0.0);
+        let (force, flow) = stage_gimbaled_thrust_body(&[valid], 1.0, 0.0, 0.0, 0.0);
+        assert!(force.length() > 0.0);
+        assert!(flow > 0.0);
+    }
 }

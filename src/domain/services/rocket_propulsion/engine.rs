@@ -191,8 +191,12 @@ pub fn stage_thrust_body(
         if engine.state != EngineState::Running {
             continue;
         }
+        let axis = engine.thrust_axis.as_dvec3();
+        if !axis.is_finite() || axis.length_squared() <= 1e-12 {
+            continue;
+        }
         let point = EngineOperatingPoint::from_engine(engine, throttle, ambient_pressure_pa);
-        force += engine.thrust_axis.as_dvec3() * point.thrust_n;
+        force += axis * point.thrust_n;
         mass_flow += point.mass_flow_kg_s;
     }
     (force, mass_flow)
@@ -229,8 +233,12 @@ pub fn stage_available_thrust_body(
         if engine.state == EngineState::Depleted {
             continue;
         }
+        let axis = engine.thrust_axis.as_dvec3();
+        if !axis.is_finite() || axis.length_squared() <= 1e-12 {
+            continue;
+        }
         let point = EngineOperatingPoint::from_engine(engine, throttle, ambient_pressure_pa);
-        force += engine.thrust_axis.as_dvec3() * point.thrust_n;
+        force += axis * point.thrust_n;
         mass_flow += point.mass_flow_kg_s;
     }
     (force, mass_flow)

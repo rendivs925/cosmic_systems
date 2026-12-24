@@ -136,27 +136,51 @@ pub struct ToppleFall {
 }
 
 impl ToppleFall {
-    /// Start a fall from the current (beyond-critical) tilt.
+    /// Start a fall from the current (beyond-critical) tilt. A non-finite
+    /// tilt is invalid and fails closed to upright instead of storing `NaN`.
     pub fn from_tilt(tilt_rad: f64) -> Self {
         Self {
-            tilt_rad: tilt_rad.clamp(0.0, std::f64::consts::FRAC_PI_2),
+            tilt_rad: if tilt_rad.is_finite() {
+                tilt_rad.clamp(0.0, std::f64::consts::FRAC_PI_2)
+            } else {
+                0.0
+            },
             angular_velocity_radps: 0.0,
         }
     }
 
     /// Advance the fall by one fixed step. Returns true when the vehicle has
     /// reached the horizontal (the fall is complete and the model is
-    /// terminal). Degenerate CoM height completes immediately.
+    /// terminal). Degenerate CoM height completes immediately. Non-finite
+    /// state or inputs leave the fall unchanged instead of propagating `NaN`.
     pub fn advance(&mut self, gravity_mps2: f64, com_height_m: f64, dt_s: f64) -> bool {
-        if self.tilt_rad >= std::f64::consts::FRAC_PI_2 || com_height_m <= 0.0 {
+        if self.tilt_rad >= std::f64::consts::FRAC_PI_2 {
+            self.tilt_rad = std::f64::consts::FRAC_PI_2;
+            return true;
+        }
+        if !self.tilt_rad.is_finite()
+            || !self.angular_velocity_radps.is_finite()
+            || !gravity_mps2.is_finite()
+            || gravity_mps2 < 0.0
+            || !com_height_m.is_finite()
+            || !dt_s.is_finite()
+            || dt_s <= 0.0
+        {
+            return false;
+        }
+        if com_height_m <= 0.0 {
             self.tilt_rad = std::f64::consts::FRAC_PI_2;
             return true;
         }
         // Gravity torque about the pivot drives the lean further over.
         let alpha = gravity_mps2 * self.tilt_rad.sin() / com_height_m.max(1e-6);
-        self.angular_velocity_radps += alpha * dt_s;
-        self.tilt_rad =
-            (self.tilt_rad + self.angular_velocity_radps * dt_s).min(std::f64::consts::FRAC_PI_2);
+        let next_rate = self.angular_velocity_radps + alpha * dt_s;
+        let next_tilt = (self.tilt_rad + next_rate * dt_s).min(std::f64::consts::FRAC_PI_2);
+        if !next_rate.is_finite() || !next_tilt.is_finite() {
+            return false;
+        }
+        self.angular_velocity_radps = next_rate;
+        self.tilt_rad = next_tilt;
         self.tilt_rad >= std::f64::consts::FRAC_PI_2
     }
 }
@@ -192,7 +216,21 @@ impl LandingGear {
     /// Damping is critically-scaled additional margin (`c = 2ζ√(k·m)` with
     /// ζ = [`LEG_DAMPING_RATIO`]) and is not counted toward spring capacity.
     pub fn new(spec: LandingGearSpec, gross_vehicle_mass_kg: f64) -> Self {
-        let m = spec.design_mass_kg(gross_vehicle_mass_kg).max(1e-6);
+        let design_mass_kg = spec.design_mass_kg(gross_vehicle_mass_kg);
+        if !design_mass_kg.is_finite()
+            || design_mass_kg <= 0.0
+            || !spec.stroke_m.is_finite()
+            || spec.stroke_m <= 0.0
+        {
+            return Self {
+                spec,
+                spring: LegSpringConfig {
+                    stiffness_n_per_m: 0.0,
+                    damping_n_s_per_m: 0.0,
+                },
+            };
+        }
+        let m = design_mass_kg.max(1e-6);
         let x = spec.stroke_m.max(1e-6);
         let k_static = m * STANDARD_GRAVITY_MPS2 / (STATIC_RIDE_HEIGHT_FRACTION * x);
         let k_dynamic_with_gravity = m * DESIGN_TOUCHDOWN_SPEED_MPS * DESIGN_TOUCHDOWN_SPEED_MPS
@@ -200,6 +238,15 @@ impl LandingGear {
             + 2.0 * m * STANDARD_GRAVITY_MPS2 / x;
         let k = k_static.max(k_dynamic_with_gravity);
         let c = 2.0 * LEG_DAMPING_RATIO * (k * m).sqrt();
+        if !k.is_finite() || !c.is_finite() || k < 0.0 || c < 0.0 {
+            return Self {
+                spec,
+                spring: LegSpringConfig {
+                    stiffness_n_per_m: 0.0,
+                    damping_n_s_per_m: 0.0,
+                },
+            };
+        }
         Self {
             spec,
             spring: LegSpringConfig {
@@ -213,7 +260,19 @@ impl LandingGear {
     /// deployed struts: hull half-height (CoM ≈ geometric center) plus the
     /// full stroke as ride height (documented approximation).
     pub fn com_height_on_gear_m(&self, hull_height_m: f64) -> f64 {
-        hull_height_m / 2.0 + self.spec.stroke_m
+        if !hull_height_m.is_finite()
+            || hull_height_m < 0.0
+            || !self.spec.stroke_m.is_finite()
+            || self.spec.stroke_m < 0.0
+        {
+            return 0.0;
+        }
+        let height_m = hull_height_m / 2.0 + self.spec.stroke_m;
+        if height_m.is_finite() && height_m >= 0.0 {
+            height_m
+        } else {
+            0.0
+        }
     }
 
     /// Touchdown criteria adjusted for deployed gear: a stance wider than
@@ -226,10 +285,21 @@ impl LandingGear {
         base: TouchdownCriteria,
         hull_height_m: f64,
     ) -> TouchdownCriteria {
-        let stance_aspect =
-            self.spec.base_radius_m / self.com_height_on_gear_m(hull_height_m).max(1e-6);
+        let com_height_m = self.com_height_on_gear_m(hull_height_m);
+        if !self.spec.base_radius_m.is_finite()
+            || self.spec.base_radius_m <= 0.0
+            || !com_height_m.is_finite()
+            || com_height_m <= 0.0
+        {
+            return base;
+        }
+        let stance_aspect = self.spec.base_radius_m / com_height_m.max(1e-6);
+        let lateral_limit_mps = base.max_lateral_speed_mps * (1.0 + stance_aspect);
+        if !stance_aspect.is_finite() || !lateral_limit_mps.is_finite() {
+            return base;
+        }
         TouchdownCriteria {
-            max_lateral_speed_mps: base.max_lateral_speed_mps * (1.0 + stance_aspect),
+            max_lateral_speed_mps: lateral_limit_mps,
             ..base
         }
     }
@@ -238,9 +308,23 @@ impl LandingGear {
     /// tension returns zero. `compression_rate_mps > 0` means the strut is
     /// being compressed (damper adds resistance).
     pub fn axial_force_n(&self, compression_m: f64, compression_rate_mps: f64) -> f64 {
+        if !compression_m.is_finite()
+            || !compression_rate_mps.is_finite()
+            || !self.spring.stiffness_n_per_m.is_finite()
+            || !self.spring.damping_n_s_per_m.is_finite()
+            || self.spring.stiffness_n_per_m < 0.0
+            || self.spring.damping_n_s_per_m < 0.0
+        {
+            return 0.0;
+        }
         let x = compression_m.clamp(0.0, f64::MAX);
-        (self.spring.stiffness_n_per_m * x + self.spring.damping_n_s_per_m * compression_rate_mps)
-            .max(0.0)
+        let force = self.spring.stiffness_n_per_m * x
+            + self.spring.damping_n_s_per_m * compression_rate_mps;
+        if force.is_finite() {
+            force.max(0.0)
+        } else {
+            0.0
+        }
     }
 
     /// Spring work stored at full stroke, J.
@@ -274,12 +358,15 @@ impl LandingGear {
     /// True when the actual touchdown mass is within the configured gear
     /// rating. An omitted rating adds no explicit mass cap.
     pub fn supports_landing_mass(&self, mass_kg: f64) -> bool {
-        mass_kg.is_finite()
-            && mass_kg > 0.0
-            && self
-                .spec
-                .max_landing_mass_kg
-                .is_none_or(|maximum_mass_kg| mass_kg <= maximum_mass_kg)
+        if !mass_kg.is_finite() || mass_kg <= 0.0 {
+            return false;
+        }
+        match self.spec.max_landing_mass_kg {
+            Some(maximum_mass_kg) => {
+                maximum_mass_kg.is_finite() && maximum_mass_kg > 0.0 && mass_kg <= maximum_mass_kg
+            }
+            None => true,
+        }
     }
 
     /// True when the configured mass rating and spring-work capacity can both
@@ -311,6 +398,27 @@ impl LandingGear {
         dt_s: f64,
     ) -> GearContactOutcome {
         let n = surface_normal.normalize_or_zero();
+        let valid_normal = n.is_finite() && n.length_squared() > 0.5;
+        if !velocity_mps.is_finite()
+            || !surface_normal.is_finite()
+            || !valid_normal
+            || !hull_penetration_m.is_finite()
+            || !mass_kg.is_finite()
+            || mass_kg <= 0.0
+            || !dt_s.is_finite()
+            || dt_s <= 0.0
+        {
+            return GearContactOutcome {
+                velocity_mps: if velocity_mps.is_finite() {
+                    velocity_mps
+                } else {
+                    DVec3::ZERO
+                },
+                compression_m: 0.0,
+                bottomed_out: false,
+                normal_force_n: 0.0,
+            };
+        }
         let normal_speed = velocity_mps.dot(n); // negative = into the ground
                                                 // Signed strut rate: positive while compressing, negative while
                                                 // extending. The axial-force model clamps at zero, so the damper
@@ -356,6 +464,12 @@ impl LegDeploymentState {
         vertical_speed_mps: f64,
     ) -> bool {
         if self.deployed {
+            return false;
+        }
+        if !deploy_gate_altitude_m.is_finite()
+            || !radar_altitude_m.is_finite()
+            || !vertical_speed_mps.is_finite()
+        {
             return false;
         }
         if radar_altitude_m <= deploy_gate_altitude_m && vertical_speed_mps < 0.0 {
@@ -737,5 +851,116 @@ mod tests {
         let mut fall = ToppleFall::from_tilt(1.0_f64.to_radians());
         assert!(fall.advance(STANDARD_GRAVITY_MPS2, 0.0, DT));
         assert_eq!(fall.tilt_rad, std::f64::consts::FRAC_PI_2);
+    }
+    #[test]
+    fn non_finite_landing_gear_inputs_fail_closed() {
+        let mut g = gear();
+        let valid_spring = g.spring;
+        // Invalid design mass or stroke produces a zero-capacity gear rather
+        // than NaN or a fabricated tiny design mass.
+        for bad_spec in [
+            LandingGearSpec {
+                stroke_m: f64::NAN,
+                ..g.spec
+            },
+            LandingGearSpec {
+                stroke_m: 0.0,
+                ..g.spec
+            },
+            LandingGearSpec {
+                max_landing_mass_kg: Some(f64::INFINITY),
+                ..g.spec
+            },
+        ] {
+            let invalid = LandingGear::new(bad_spec, DESIGN_MASS);
+            assert_eq!(invalid.spring.stiffness_n_per_m, 0.0);
+            assert_eq!(invalid.spring.damping_n_s_per_m, 0.0);
+            assert!(!invalid.absorbs_touchdown_energy(DESIGN_MASS, 1.0));
+        }
+        assert_eq!(g.spring, valid_spring);
+
+        // Non-finite hull height or invalid gear geometry cannot fabricate a
+        // lateral-limit widening.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+            assert_eq!(g.com_height_on_gear_m(bad), 0.0);
+        }
+        let base = TouchdownCriteria::default();
+        assert_eq!(g.touchdown_criteria(base, f64::NAN), base);
+        let bad_radius = LandingGear {
+            spec: LandingGearSpec {
+                base_radius_m: f64::NAN,
+                ..g.spec
+            },
+            ..g
+        };
+        assert_eq!(bad_radius.touchdown_criteria(base, 70.0), base);
+
+        // Non-finite axial-force inputs are zero force.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(g.axial_force_n(bad, 1.0), 0.0);
+            assert_eq!(g.axial_force_n(1.0, bad), 0.0);
+        }
+        g.spring.stiffness_n_per_m = f64::INFINITY;
+        assert_eq!(g.axial_force_n(1.0, 1.0), 0.0);
+        g.spring = valid_spring;
+
+        // Invalid contact inputs return a finite zero-force outcome and do not
+        // inject NaN into velocity or compression.
+        let finite_velocity = DVec3::new(0.0, -2.0, 0.0);
+        for outcome in [
+            g.resolve_contact_step(finite_velocity, DVec3::Y, f64::NAN, DESIGN_MASS, DT),
+            g.resolve_contact_step(finite_velocity, DVec3::Y, 1.0, DESIGN_MASS, f64::NAN),
+            g.resolve_contact_step(finite_velocity, DVec3::Y, 1.0, DESIGN_MASS, 0.0),
+            g.resolve_contact_step(finite_velocity, DVec3::Y, 1.0, f64::NAN, DT),
+            g.resolve_contact_step(finite_velocity, DVec3::Y, 1.0, DESIGN_MASS, -DT),
+            g.resolve_contact_step(DVec3::NAN, DVec3::Y, 1.0, DESIGN_MASS, DT),
+            g.resolve_contact_step(finite_velocity, DVec3::NAN, 1.0, DESIGN_MASS, DT),
+            g.resolve_contact_step(finite_velocity, DVec3::ZERO, 1.0, DESIGN_MASS, DT),
+        ] {
+            assert!(outcome.velocity_mps.is_finite());
+            assert_eq!(outcome.compression_m, 0.0);
+            assert_eq!(outcome.normal_force_n, 0.0);
+            assert!(!outcome.bottomed_out);
+        }
+        assert_eq!(
+            g.resolve_contact_step(finite_velocity, DVec3::Y, f64::NAN, DESIGN_MASS, DT)
+                .velocity_mps,
+            finite_velocity
+        );
+
+        // Non-finite deployment state cannot trip the one-way latch.
+        let mut deployment = LegDeploymentState::default();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(!deployment.update(bad, 50.0, -20.0));
+            assert!(!deployment.update(100.0, bad, -20.0));
+            assert!(!deployment.update(100.0, 50.0, bad));
+            assert!(!deployment.deployed);
+        }
+
+        // A fall with invalid geometry/inputs stays finite and unchanged.
+        let mut fall = ToppleFall::from_tilt(f64::NAN);
+        assert_eq!(fall.tilt_rad, 0.0);
+        assert_eq!(fall.angular_velocity_radps, 0.0);
+        let before = fall;
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(!fall.advance(bad, 35.0, DT));
+            assert!(!fall.advance(STANDARD_GRAVITY_MPS2, bad, DT));
+            assert!(!fall.advance(STANDARD_GRAVITY_MPS2, 35.0, bad));
+            assert_eq!(fall, before);
+        }
+        assert!(!fall.advance(STANDARD_GRAVITY_MPS2, 35.0, -DT));
+        assert!(!fall.advance(STANDARD_GRAVITY_MPS2, 35.0, 0.0));
+        assert!(!fall.advance(-STANDARD_GRAVITY_MPS2, 35.0, DT));
+        assert_eq!(fall, before);
+
+        // Infinite mass ratings fail closed rather than accepting every load.
+        let infinite_rating = LandingGear {
+            spec: LandingGearSpec {
+                max_landing_mass_kg: Some(f64::INFINITY),
+                ..g.spec
+            },
+            ..g
+        };
+        assert!(!infinite_rating.supports_landing_mass(DESIGN_MASS));
     }
 }

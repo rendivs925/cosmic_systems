@@ -87,6 +87,16 @@ The system SHALL deploy landing legs at a configured altitude/velocity gate and 
 - **THEN** the body axes rotate about the horizontal pivot edge by the shortest
   arc to the new tilt, remain a unit orthonormal frame, and preserve roll
 
+#### Scenario: Non-finite landing-gear inputs fail closed
+
+- **WHEN** gear sizing, strut force/contact, lateral criteria, landing-mass
+  rating, leg deployment, or topple-fall advance receives non-finite or
+  negative invalid values
+- **THEN** invalid sizing yields zero spring/damper capacity, invalid contact
+  returns a finite zero-force outcome without injecting `NaN` into velocity or
+  compression, criteria are not widened, deployment does not latch, and the
+  topple fall stays finite and unchanged (non-finite initial tilt is upright)
+
 ### Requirement: Drone ship station-keeping
 
 The system SHALL simulate a drone ship that holds position within a tolerance using its own thrusters, and the landing guidance targets the ship's predicted position.

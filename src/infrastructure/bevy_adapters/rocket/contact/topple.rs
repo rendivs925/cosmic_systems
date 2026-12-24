@@ -133,7 +133,7 @@ pub(crate) fn arm_topple_if_leaning(
     geometry: &RocketGeometry,
     tilt_deg: f64,
 ) -> bool {
-    if tip_over.is_toppling() {
+    if tip_over.is_toppling() || !tilt_deg.is_finite() {
         return false;
     }
     let (critical_rad, com_height_m) = ground_critical_angle(legs, geometry);
@@ -157,6 +157,10 @@ pub(crate) fn monitor_grounded_topple(
     const SUSTAINED_LEAN_DURATION_S: f64 = 0.5;
 
     if tip_over.is_toppling() {
+        return;
+    }
+    if !tilt_deg.is_finite() {
+        tip_over.exceeded_for_s = 0.0;
         return;
     }
     let (critical_rad, com_height_m) = ground_critical_angle(legs, geometry);
@@ -290,5 +294,35 @@ mod tests {
             relative_axis.dot(old_body_y).abs() < 1e-9,
             "topple rotation must not add roll about the longitudinal axis"
         );
+    }
+    #[test]
+    fn non_finite_tilt_does_not_arm_or_sustain_a_topple() {
+        use crate::infrastructure::bevy_adapters::rocket::components::RocketGeometry;
+
+        let geometry = RocketGeometry {
+            radius_m: 1.85,
+            height_m: 70.0,
+            lower_extent_y_m: -35.0,
+        };
+        for bad_tilt in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut tip_over = TipOverState::default();
+            assert!(!arm_topple_if_leaning(
+                &mut tip_over,
+                None,
+                &geometry,
+                bad_tilt
+            ));
+            assert!(!tip_over.is_toppling());
+
+            monitor_grounded_topple(
+                &mut tip_over,
+                None,
+                &geometry,
+                bad_tilt,
+                DEFAULT_FIXED_TIMESTEP_S,
+            );
+            assert!(!tip_over.is_toppling());
+            assert_eq!(tip_over.exceeded_for_s, 0.0);
+        }
     }
 }
