@@ -577,10 +577,9 @@ pub(super) fn sample_channel(
 /// and latitude is reflected across either pole, with the corresponding
 /// half-turn in longitude.
 pub(super) fn canonical_lat_lon(latitude_deg: f64, longitude_deg: f64) -> (f64, f64) {
-    assert!(
-        latitude_deg.is_finite() && longitude_deg.is_finite(),
-        "terrain latitude and longitude must be finite"
-    );
+    if !latitude_deg.is_finite() || !longitude_deg.is_finite() {
+        return (0.0, 0.0);
+    }
     let latitude_phase = (latitude_deg + 90.0).rem_euclid(360.0);
     let (latitude_deg, longitude_deg) = if latitude_phase <= 180.0 {
         (latitude_phase - 90.0, longitude_deg)

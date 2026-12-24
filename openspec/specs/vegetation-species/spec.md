@@ -59,3 +59,8 @@ The system SHALL embed each plant base into the local slope and align the plant'
 - **WHEN** a plant is placed
 - **THEN** its up axis matches the terrain surface normal at that location
 
+#### Scenario: Non-finite site inputs fail closed
+
+- **WHEN** species selection receives a non-finite latitude, moisture, slope,
+  density, or elevation
+- **THEN** it returns `None` instead of selecting a default shrub or tree

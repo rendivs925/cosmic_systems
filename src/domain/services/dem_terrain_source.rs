@@ -140,12 +140,18 @@ impl DemMetadataPyramid {
     }
 
     fn metadata_for(&self, patch: &TerrainPatch) -> DemPatchMetadata {
+        let face_index = cube_face_index(patch.face);
+        let tile_limit = 1u64.checked_shl(patch.level).unwrap_or(u64::MAX);
+        if u64::from(patch.tile_x) >= tile_limit || u64::from(patch.tile_y) >= tile_limit {
+            // An out-of-range tile sheet has no local metadata; the whole cube
+            // face is the conservative enclosing bound.
+            return self.levels[0][face_index];
+        }
         let level = patch.level.min(self.levels.len() as u32 - 1);
         let shift = patch.level - level;
         let width = 1usize << level;
-        let face_index = cube_face_index(patch.face);
-        let tile_x = (patch.tile_x >> shift) as usize;
-        let tile_y = (patch.tile_y >> shift) as usize;
+        let tile_x = patch.tile_x.checked_shr(shift).unwrap_or(0) as usize;
+        let tile_y = patch.tile_y.checked_shr(shift).unwrap_or(0) as usize;
         self.levels[level as usize][face_index * width * width + tile_y * width + tile_x]
     }
 
@@ -1213,6 +1219,43 @@ mod tests {
         );
         assert_eq!(source.patch_geometric_error(&west).elevation_range_m, 0.0);
         assert_eq!(source.patch_geometric_error(&east).elevation_range_m, 0.0);
+    }
+
+    #[test]
+    fn out_of_range_patch_geometry_falls_back_to_the_face_bound() {
+        let source = DemTerrainSource::from_dem(CubeSphereDem::new(2, face_heights(2)).unwrap());
+        let root = TerrainPatch::root(CubeFace::NegZ);
+        for invalid in [
+            TerrainPatch {
+                face: CubeFace::NegZ,
+                level: 0,
+                tile_x: 1,
+                tile_y: 0,
+            },
+            TerrainPatch {
+                face: CubeFace::NegZ,
+                level: 0,
+                tile_x: 0,
+                tile_y: 1,
+            },
+            TerrainPatch {
+                face: CubeFace::NegZ,
+                level: 1,
+                tile_x: 2,
+                tile_y: 0,
+            },
+            TerrainPatch {
+                face: CubeFace::NegZ,
+                level: u32::MAX,
+                tile_x: u32::MAX,
+                tile_y: u32::MAX,
+            },
+        ] {
+            assert_eq!(
+                source.patch_geometric_error(&invalid),
+                source.patch_geometric_error(&root)
+            );
+        }
     }
 
     #[test]

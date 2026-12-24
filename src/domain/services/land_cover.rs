@@ -166,6 +166,10 @@ impl LandCoverPackage {
             })?;
         if width < 2
             || height < 2
+            || !west_deg.is_finite()
+            || !south_deg.is_finite()
+            || !east_deg.is_finite()
+            || !north_deg.is_finite()
             || !(west_deg < east_deg && south_deg < north_deg)
             || classes.len() != expected
             || !metadata.source_resolution_m.is_finite()
@@ -299,6 +303,9 @@ impl LandCoverPackage {
     /// Nearest is intentional: the classes are categorical and bilinear
     /// interpolation of class ids is meaningless.
     pub fn sample_class(&self, latitude_deg: f64, longitude_deg: f64) -> Option<LandCoverClass> {
+        if !latitude_deg.is_finite() || !longitude_deg.is_finite() {
+            return None;
+        }
         if !(self.west_deg..=self.east_deg).contains(&longitude_deg)
             || !(self.south_deg..=self.north_deg).contains(&latitude_deg)
         {
@@ -427,6 +434,34 @@ mod tests {
         let mut wrong_version = bytes;
         wrong_version[8..12].copy_from_slice(&999u32.to_le_bytes());
         assert!(LandCoverPackage::from_bytes(&wrong_version).is_err());
+    }
+
+    #[test]
+    fn non_finite_bounds_and_coordinates_fail_closed() {
+        for (west, south, east, north) in [
+            (f64::NEG_INFINITY, 0.0, f64::INFINITY, 1.0),
+            (0.0, f64::NEG_INFINITY, 1.0, f64::INFINITY),
+            (f64::NAN, 0.0, 1.0, 1.0),
+            (0.0, 0.0, 1.0, f64::NAN),
+        ] {
+            assert!(LandCoverPackage::from_samples(
+                2,
+                2,
+                west,
+                south,
+                east,
+                north,
+                metadata(),
+                vec![0u8; 4],
+            )
+            .is_err());
+        }
+        let package = package();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(package.sample_class(bad, 0.5), None);
+            assert_eq!(package.sample_class(0.5, bad), None);
+            assert_eq!(package.vegetation_density(bad, 0.5), None);
+        }
     }
 
     #[test]

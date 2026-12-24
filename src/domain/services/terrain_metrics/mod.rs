@@ -419,12 +419,21 @@ impl SampleGrid {
 
         let land_p50 = weighted_percentile(&mut land_samples, 0.50);
         let land_p95 = weighted_percentile(&mut land_samples, 0.95);
+        let land_fraction = if total_area > 0.0 {
+            land_area / total_area
+        } else {
+            0.0
+        };
         Hypsometry {
             min_m,
             max_m,
-            land_fraction: land_area / total_area,
-            ocean_fraction: 1.0 - land_area / total_area,
-            land_mean_m: land_weighted_elevation / land_area,
+            land_fraction,
+            ocean_fraction: 1.0 - land_fraction,
+            land_mean_m: if land_area > 0.0 {
+                land_weighted_elevation / land_area
+            } else {
+                0.0
+            },
             land_p50_m: land_p50,
             land_p95_m: land_p95,
         }

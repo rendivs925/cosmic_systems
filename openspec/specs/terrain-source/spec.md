@@ -337,3 +337,20 @@ or presentation texture/climate utility helpers.
 - **THEN** soil falls back to neutral loam, wind returns the calm eastward
   fallback, and rotation/visual radius return zero rather than `NaN`
 
+
+#### Scenario: Invalid terrain presentation package bounds and samples
+
+- **WHEN** a surface-fields or land-cover package is constructed with
+  non-finite coverage bounds, or sampled at a non-finite coordinate
+- **THEN** construction is rejected and sampling returns `None` instead of
+  fabricating a sample or `NaN`
+
+#### Scenario: Invalid terrain and shell sampling inputs
+
+- **WHEN** terrain metrics measure an all-ocean source, an eroded terrain
+  source is queried at non-finite coordinates, a DEM patch tile is outside its
+  level's grid, or a volumetric shell receives non-finite or non-positive
+  bounds/cell size
+- **THEN** metrics return a finite zero land mean, terrain queries return finite
+  values without panicking, invalid DEM patches conservatively inherit their
+  whole-face bound, and invalid shell requests return `None`

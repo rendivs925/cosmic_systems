@@ -297,7 +297,15 @@ pub fn select_species(
     density: f64,
     land_cover: Option<LandCoverClass>,
 ) -> Option<VegetationSpecies> {
-    if !elevation_m.is_finite() || elevation_m < 0.5 || slope_deg > 40.0 || density <= 0.0 {
+    if !latitude_deg.is_finite()
+        || !elevation_m.is_finite()
+        || !moisture.is_finite()
+        || !slope_deg.is_finite()
+        || !density.is_finite()
+        || elevation_m < 0.5
+        || slope_deg > 40.0
+        || density <= 0.0
+    {
         return None;
     }
     let abs_lat = latitude_deg.abs();
@@ -616,6 +624,17 @@ mod tests {
             let profile = species.profile();
             assert!(profile.canopy_layers >= 1 && profile.canopy_layers <= 3);
             assert!(profile.min_density >= 0.0 && profile.min_density <= 1.0);
+        }
+    }
+
+    #[test]
+    fn non_finite_species_inputs_fail_closed() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(select_species(bad, 300.0, 0.5, 5.0, 0.5, None), None);
+            assert_eq!(select_species(30.0, bad, 0.5, 5.0, 0.5, None), None);
+            assert_eq!(select_species(30.0, 300.0, bad, 5.0, 0.5, None), None);
+            assert_eq!(select_species(30.0, 300.0, 0.5, bad, 0.5, None), None);
+            assert_eq!(select_species(30.0, 300.0, 0.5, 5.0, bad, None), None);
         }
     }
 

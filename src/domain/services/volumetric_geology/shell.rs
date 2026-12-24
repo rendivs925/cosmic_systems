@@ -46,8 +46,14 @@ pub fn build_rock_shell(
     config: VolumetricGeologyConfig,
 ) -> Option<RockShell> {
     if config.validate().is_err()
+        || !center_direction.is_finite()
+        || !radius_m.is_finite()
+        || radius_m <= 0.0
+        || !half_extent_m.is_finite()
         || half_extent_m <= 0.0
+        || !vertical_range_m.is_finite()
         || vertical_range_m <= 0.0
+        || !cell_m.is_finite()
         || cell_m <= 0.0
     {
         return None;
@@ -75,8 +81,24 @@ pub fn build_rock_shell(
     }
 
     let center_height = field.height_m(0.0, 0.0);
-    let horizontal = ((half_extent_m * 2.0 / cell_m).round() as usize).max(1) + 1;
-    let vertical = ((vertical_range_m / cell_m).round() as usize).max(1) + 1;
+    let horizontal_f = (half_extent_m * 2.0 / cell_m).round();
+    let vertical_f = (vertical_range_m / cell_m).round();
+    let max_dimension_f = (usize::MAX - 1) as f64;
+    if !center_height.is_finite()
+        || !horizontal_f.is_finite()
+        || !vertical_f.is_finite()
+        || horizontal_f < 1.0
+        || vertical_f < 1.0
+        || horizontal_f > max_dimension_f
+        || vertical_f > max_dimension_f
+    {
+        return None;
+    }
+    let horizontal = (horizontal_f as usize).max(1) + 1;
+    let vertical = (vertical_f as usize).max(1) + 1;
+    horizontal
+        .checked_mul(horizontal)
+        .and_then(|count| count.checked_mul(vertical))?;
     let origin = DVec3::new(
         -half_extent_m,
         -half_extent_m,
@@ -141,6 +163,30 @@ mod tests {
         }
         fn elevation_bounds_m(&self) -> ElevationBounds {
             ElevationBounds::new(-1.0e7, 1.0e7)
+        }
+    }
+
+    #[test]
+    fn non_finite_shell_inputs_return_none_without_panicking() {
+        let source = Cliff {
+            radius_m: 6_371_000.0,
+        };
+        let direction = DVec3::new(0.2, 0.3, 0.93);
+        let config = VolumetricGeologyConfig::default();
+        for (center, radius, half, vertical, cell) in [
+            (direction, 6_371_000.0, f64::NAN, 200.0, 25.0),
+            (direction, 6_371_000.0, 400.0, f64::NAN, 25.0),
+            (direction, 6_371_000.0, 400.0, 200.0, f64::NAN),
+            (direction, 6_371_000.0, f64::INFINITY, 200.0, 25.0),
+            (direction, 6_371_000.0, 400.0, f64::INFINITY, 25.0),
+            (direction, 6_371_000.0, 400.0, 200.0, f64::INFINITY),
+            (direction, 6_371_000.0, 400.0, 200.0, 0.0),
+            (DVec3::NAN, 6_371_000.0, 400.0, 200.0, 25.0),
+            (direction, f64::NAN, 400.0, 200.0, 25.0),
+        ] {
+            assert!(
+                build_rock_shell(&source, center, radius, half, vertical, cell, config).is_none()
+            );
         }
     }
 

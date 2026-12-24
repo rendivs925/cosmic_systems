@@ -3102,6 +3102,42 @@ invariance, non-Earth gravity, invalid-gravity fail-closed behaviour, and an
 offset-target burn gate. These simplified helpers are not on the live recovery
 path, so committed flight baselines are unchanged.
 
+## SC-74 — Terrain/helper samplers, DEM patch lookup, shell bounds, and UTC years failed open
+
+- `SurfaceFieldsPackage::from_samples` and `LandCoverPackage::from_samples`
+  accepted infinite coverage bounds (`-inf < inf`), producing `NaN`
+  interpolation indices; `SurfaceFieldsSample::new` also preserved `NaN`
+  channels through `f32::clamp`. Both package constructors now require finite
+  bounds, sampling rejects non-finite coordinates with `None`, and non-finite
+  sample channels fail closed to zero.
+- `build_rock_shell` accepted non-finite `cell_m`/bounds through `<= 0`
+  guards, letting the grid collapse to two cells and reaching `VoxelGrid::new`'s
+  `cell_m > 0` assertion. It now returns `None` for non-finite/invalid center,
+  radius, bounds, cell size, or grid dimensions; `volumetric_bake_for` applies
+  the same finite/overflow guards before issuing a request.
+- `measure_terrain_metrics` computed `0/0` for `land_mean_m` on an all-ocean
+  source; empty land now reports a finite zero mean and land fraction.
+- `select_species` only validated elevation, so non-finite latitude/moisture/
+  slope/density fell through to `Some(Shrub)`; all site inputs now reject to
+  `None`.
+- `canonical_lat_lon` asserted finite coordinates, panicking on any invalid
+  eroded-terrain query; invalid coordinates now canonicalize to `(0, 0)` so
+  calls remain finite and panic-free.
+- `DemMetadataPyramid::metadata_for` indexed `face * width² + y * width + x`
+  without checking tile coordinates against the level width, so an out-of-range
+  patch panicked or read another face's metadata. Invalid tile sheets now fall
+  back to the enclosing whole-face root metadata, and oversized level shifts
+  use checked shifts.
+- `UtcDateTime::julian_date` did not validate year bounds and evaluated
+  `year + 4_716` in `i32`; extreme years overflowed/panicked. Years are now
+  bounded to `[-9999, 9999]`, returning `InvalidUtcDateTime` (and
+  `InvalidLskEntry` when parsed from an LSK date).
+- Regression tests cover non-finite surface-field/land-cover bounds and
+  coordinates, non-finite shell inputs and streaming requests, all-ocean
+  hypsometry, non-finite vegetation inputs, non-finite eroded-terrain query
+  coordinates, out-of-range DEM patch geometry, and extreme UTC years/LSK
+  dates. Committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

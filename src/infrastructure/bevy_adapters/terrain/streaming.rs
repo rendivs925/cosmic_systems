@@ -605,7 +605,21 @@ fn volumetric_bake_for(
     {
         return None;
     }
+    if !radius_m.is_finite()
+        || radius_m <= 0.0
+        || !settings.cell_m.is_finite()
+        || settings.cell_m <= 0.0
+        || !settings.footprint_m.is_finite()
+        || settings.footprint_m <= 0.0
+        || !settings.vertical_range_m.is_finite()
+        || settings.vertical_range_m <= 0.0
+    {
+        return None;
+    }
     let world_size = patch_world_size_m(patch.level, radius_m);
+    if !world_size.is_finite() || world_size <= 0.0 {
+        return None;
+    }
     // The shell is a bounded neighbourhood, not the whole patch: clamp the
     // configured footprint to the patch so it never crosses into a neighbour,
     // and never let the half-extent fall below one voxel.
@@ -613,12 +627,27 @@ fn volumetric_bake_for(
         .min(world_size * 0.5)
         .max(settings.cell_m);
     let cell_m = settings.cell_m;
-    if half_extent_m <= 0.0 || cell_m <= 0.0 || settings.vertical_range_m <= 0.0 {
+    if !half_extent_m.is_finite() || half_extent_m <= 0.0 {
         return None;
     }
-    let horizontal = ((half_extent_m * 2.0 / cell_m).round() as usize).max(1) + 1;
-    let vertical = ((settings.vertical_range_m / cell_m).round() as usize).max(1) + 1;
-    if horizontal * horizontal * vertical > settings.max_samples {
+    let horizontal_f = (half_extent_m * 2.0 / cell_m).round();
+    let vertical_f = (settings.vertical_range_m / cell_m).round();
+    let max_dimension_f = (usize::MAX - 1) as f64;
+    if !horizontal_f.is_finite()
+        || !vertical_f.is_finite()
+        || horizontal_f < 1.0
+        || vertical_f < 1.0
+        || horizontal_f > max_dimension_f
+        || vertical_f > max_dimension_f
+    {
+        return None;
+    }
+    let horizontal = (horizontal_f as usize).max(1) + 1;
+    let vertical = (vertical_f as usize).max(1) + 1;
+    let samples = horizontal
+        .checked_mul(horizontal)
+        .and_then(|count| count.checked_mul(vertical))?;
+    if samples > settings.max_samples {
         return None;
     }
     Some(VolumetricBakeRequest {
@@ -3023,5 +3052,19 @@ mod tests {
 
         enabled.max_samples = 1;
         assert!(volumetric_bake_for(patch, radius_m, &enabled).is_none());
+
+        enabled.max_samples = 262_144;
+        for mutate in [
+            (|s: &mut VolumetricGeologySettings| s.cell_m = f64::NAN)
+                as fn(&mut VolumetricGeologySettings),
+            |s: &mut VolumetricGeologySettings| s.footprint_m = f64::INFINITY,
+            |s: &mut VolumetricGeologySettings| s.vertical_range_m = f64::NAN,
+            |s: &mut VolumetricGeologySettings| s.cell_m = 0.0,
+        ] {
+            let mut invalid = enabled.clone();
+            mutate(&mut invalid);
+            assert!(volumetric_bake_for(patch, radius_m, &invalid).is_none());
+        }
+        assert!(volumetric_bake_for(patch, f64::NAN, &enabled).is_none());
     }
 }

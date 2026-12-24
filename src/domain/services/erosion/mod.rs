@@ -1221,6 +1221,30 @@ mod tests {
     }
 
     #[test]
+    fn non_finite_terrain_query_coordinates_do_not_panic() {
+        let source = ErodedTerrainSource::new(
+            Arc::new(ProceduralTerrainSource::new(0, 0.0, 0.0, 0)),
+            ErosionConfig {
+                resolution: 8,
+                droplets: 0,
+                thermal_iterations: 0,
+                ..cfg()
+            },
+        );
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(source.height_m(bad, 0.0).is_finite());
+            assert!(source.height_m(0.0, bad).is_finite());
+            assert!(source.mesh_height_m(bad, bad, 14).is_finite());
+            assert!(source.moisture(bad, 0.0).is_finite());
+            assert!(source.river_strength(0.0, bad).is_finite());
+            assert!(source.flow(bad, bad).is_finite());
+            assert!(source.lake_depth_m(bad, 0.0).is_finite());
+            assert!(source.overview_height_m(bad, 0.0).is_finite());
+            assert!(source.zone_lat(bad).is_finite());
+        }
+    }
+
+    #[test]
     fn hydrology_signals_are_normalized_and_channels_are_wetter() {
         let source = ErodedTerrainSource::new(
             Arc::new(ProceduralTerrainSource::new(0, 0.0, 0.0, 0)),

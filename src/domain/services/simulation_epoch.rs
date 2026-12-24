@@ -6,6 +6,10 @@ use crate::domain::services::ephemeris::{EphemerisError, TdbEpoch, J2000_JULIAN_
 
 const SECONDS_PER_DAY: f64 = 86_400.0;
 const TT_MINUS_TAI_SECONDS: f64 = 32.184;
+/// Proleptic-Gregorian year bounds used to keep calendar arithmetic precise
+/// and finite; malformed epochs outside them fail validation.
+const MIN_UTC_YEAR: i32 = -9_999;
+const MAX_UTC_YEAR: i32 = 9_999;
 
 /// A proleptic-Gregorian UTC calendar instant. Leap-second labels are deferred
 /// until the EOP/civil-time reference suite is added.
@@ -21,7 +25,8 @@ pub struct UtcDateTime {
 
 impl UtcDateTime {
     pub fn julian_date(self) -> Result<f64, SimulationEpochError> {
-        if !(1..=12).contains(&self.month)
+        if !(MIN_UTC_YEAR..=MAX_UTC_YEAR).contains(&self.year)
+            || !(1..=12).contains(&self.month)
             || self.day == 0
             || self.day > days_in_month(self.year, self.month)
             || self.hour > 23
@@ -107,8 +112,11 @@ impl LeapSecondTable {
                 .parse::<f64>()
                 .map_err(|_| SimulationEpochError::InvalidLskEntry(trimmed.to_string()))?;
             let date = date.trim().trim_end_matches([',', ')']);
+            let effective_utc_jd = parse_lsk_date(date)?
+                .julian_date()
+                .map_err(|_| SimulationEpochError::InvalidLskEntry(date.to_string()))?;
             entries.push(LeapSecondEntry {
-                effective_utc_jd: parse_lsk_date(date)?.julian_date()?,
+                effective_utc_jd,
                 tai_minus_utc_seconds: offset,
             });
         }
@@ -615,6 +623,33 @@ mod tests {
             ((after.tai_julian_date() - before.tai_julian_date()) * SECONDS_PER_DAY - 2.0).abs()
                 < 1.0e-4
         );
+    }
+
+    #[test]
+    fn out_of_range_utc_years_fail_as_errors_without_overflow() {
+        for year in [i32::MIN, -10_000, 10_000, i32::MAX] {
+            let utc = UtcDateTime {
+                year,
+                month: 1,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0.0,
+            };
+            assert!(matches!(
+                utc.julian_date(),
+                Err(SimulationEpochError::InvalidUtcDateTime(_))
+            ));
+        }
+
+        let malformed_lsk = "DELTET/K = 1.657D-3\n\
+DELTET/EB = 1.671D-2\n\
+DELTET/M = ( 6.239996D0 1.99096871D-7 )\n\
+DELTET/DELTA_AT = ( 10, @2147483647-JAN-1 )\n";
+        assert!(matches!(
+            LeapSecondTable::parse_lsk(malformed_lsk),
+            Err(SimulationEpochError::InvalidLskEntry(_))
+        ));
     }
 
     #[test]

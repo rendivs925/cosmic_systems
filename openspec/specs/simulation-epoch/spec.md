@@ -72,3 +72,10 @@ operator or replay pause.
   shared ephemeris snapshot is refreshed
 - **THEN** the clock pauses with an automatic reason, no evaluable epoch remains in
   the invalidated snapshot, and the reason is not reported as an operator pause
+
+#### Scenario: Out-of-range calendar years fail as errors
+
+- **WHEN** a UTC calendar year outside the supported proleptic-Gregorian range
+  is converted or parsed from an LSK date
+- **THEN** the conversion returns an invalid-date/entry error instead of
+  overflowing or panicking

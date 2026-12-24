@@ -49,10 +49,11 @@ pub struct SurfaceFieldsSample {
 
 impl SurfaceFieldsSample {
     pub fn new(water_occurrence_pct: f32, tree_cover_pct: f32, canopy_height_m: f32) -> Self {
+        let finite_or_zero = |value: f32| if value.is_finite() { value } else { 0.0 };
         Self {
-            water_occurrence_pct: water_occurrence_pct.clamp(0.0, 100.0),
-            tree_cover_pct: tree_cover_pct.clamp(0.0, 100.0),
-            canopy_height_m: canopy_height_m.clamp(0.0, 255.0),
+            water_occurrence_pct: finite_or_zero(water_occurrence_pct).clamp(0.0, 100.0),
+            tree_cover_pct: finite_or_zero(tree_cover_pct).clamp(0.0, 100.0),
+            canopy_height_m: finite_or_zero(canopy_height_m).clamp(0.0, 255.0),
         }
     }
 
@@ -145,6 +146,10 @@ impl SurfaceFieldsPackage {
             })?;
         if width < 2
             || height < 2
+            || !west_deg.is_finite()
+            || !south_deg.is_finite()
+            || !east_deg.is_finite()
+            || !north_deg.is_finite()
             || !(west_deg < east_deg && south_deg < north_deg)
             || values.len() != expected
             || !metadata.source_resolution_m.is_finite()
@@ -298,6 +303,9 @@ impl SurfaceFieldsPackage {
         latitude_deg: f64,
         longitude_deg: f64,
     ) -> Option<SurfaceFieldsSample> {
+        if !latitude_deg.is_finite() || !longitude_deg.is_finite() {
+            return None;
+        }
         if !(self.west_deg..=self.east_deg).contains(&longitude_deg)
             || !(self.south_deg..=self.north_deg).contains(&latitude_deg)
         {
@@ -477,6 +485,42 @@ mod tests {
             vec![0u8; 12]
         )
         .is_err());
+    }
+
+    #[test]
+    fn non_finite_bounds_and_coordinates_fail_closed() {
+        for (west, south, east, north) in [
+            (f64::NEG_INFINITY, 0.0, f64::INFINITY, 1.0),
+            (0.0, f64::NEG_INFINITY, 1.0, f64::INFINITY),
+            (f64::NAN, 0.0, 1.0, 1.0),
+            (0.0, 0.0, f64::NAN, 1.0),
+        ] {
+            assert!(SurfaceFieldsPackage::from_samples(
+                2,
+                2,
+                west,
+                south,
+                east,
+                north,
+                metadata(),
+                vec![0u8; 12],
+            )
+            .is_err());
+        }
+        let package = package();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(package.sample_fields(bad, 0.5), None);
+            assert_eq!(package.sample_fields(0.5, bad), None);
+        }
+        let sample = SurfaceFieldsSample::new(f32::NAN, f32::INFINITY, f32::NEG_INFINITY);
+        assert_eq!(
+            (
+                sample.water_occurrence_pct(),
+                sample.tree_cover_pct(),
+                sample.canopy_height_m()
+            ),
+            (0.0, 0.0, 0.0)
+        );
     }
 
     #[test]

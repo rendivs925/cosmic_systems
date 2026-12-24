@@ -56,6 +56,23 @@ fn flat_land_has_no_slope_drainage_or_coastline() {
 }
 
 #[test]
+fn all_ocean_hypsometry_is_finite() {
+    let report = measure_terrain_metrics(
+        &ConstantTerrain(-10.0),
+        &test_config(),
+        "ocean",
+        6_371_000.0,
+    )
+    .expect("ocean terrain must measure");
+    assert_eq!(report.hypsometry.land_fraction, 0.0);
+    assert_eq!(report.hypsometry.ocean_fraction, 1.0);
+    assert_eq!(report.hypsometry.land_mean_m, 0.0);
+    assert_eq!(report.hypsometry.land_p50_m, 0.0);
+    assert_eq!(report.hypsometry.land_p95_m, 0.0);
+    assert!(report.hypsometry.land_mean_m.is_finite());
+}
+
+#[test]
 fn slope_matches_an_analytic_ramp() {
     let mut config = test_config();
     config.width = 128;
