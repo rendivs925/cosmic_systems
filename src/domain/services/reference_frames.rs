@@ -75,6 +75,7 @@ use crate::domain::value_objects::launch_site_coordinates::LaunchSiteCoordinates
 pub enum RelativeStateError {
     NonBarycentricInput,
     EpochMismatch,
+    NonFiniteState,
 }
 
 /// Derive a target state relative to another body from two SSB-centered states.
@@ -92,13 +93,25 @@ pub fn barycentric_to_relative_state(
     if target_barycentric.epoch != center_barycentric.epoch {
         return Err(RelativeStateError::EpochMismatch);
     }
+    if !target_barycentric.position_m.is_finite()
+        || !target_barycentric.velocity_mps.is_finite()
+        || !center_barycentric.position_m.is_finite()
+        || !center_barycentric.velocity_mps.is_finite()
+    {
+        return Err(RelativeStateError::NonFiniteState);
+    }
+    let position_m = target_barycentric.position_m - center_barycentric.position_m;
+    let velocity_mps = target_barycentric.velocity_mps - center_barycentric.velocity_mps;
+    if !position_m.is_finite() || !velocity_mps.is_finite() {
+        return Err(RelativeStateError::NonFiniteState);
+    }
 
     Ok(BodyState {
         target: target_barycentric.target,
         center: center_barycentric.target,
         epoch: target_barycentric.epoch,
-        position_m: target_barycentric.position_m - center_barycentric.position_m,
-        velocity_mps: target_barycentric.velocity_mps - center_barycentric.velocity_mps,
+        position_m,
+        velocity_mps,
     })
 }
 
@@ -142,9 +155,14 @@ pub fn barycentric_to_solar_inertial_state(
     sun_barycentric: BodyState,
 ) -> Result<BodyState, RelativeStateError> {
     let relative = barycentric_to_relative_state(target_barycentric, sun_barycentric)?;
+    let position_m = icrf_j2000_to_solar_inertial(relative.position_m);
+    let velocity_mps = icrf_j2000_to_solar_inertial(relative.velocity_mps);
+    if !position_m.is_finite() || !velocity_mps.is_finite() {
+        return Err(RelativeStateError::NonFiniteState);
+    }
     Ok(BodyState {
-        position_m: icrf_j2000_to_solar_inertial(relative.position_m),
-        velocity_mps: icrf_j2000_to_solar_inertial(relative.velocity_mps),
+        position_m,
+        velocity_mps,
         ..relative
     })
 }
@@ -296,6 +314,21 @@ fn valid_ellipsoid(semi_major_axis_m: f64, inverse_flattening: f64) -> bool {
         && inverse_flattening > 1.0
 }
 
+fn valid_site_coordinates(site: &LaunchSiteCoordinates) -> bool {
+    site.latitude_deg.is_finite()
+        && (-90.0..=90.0).contains(&site.latitude_deg)
+        && site.longitude_deg.is_finite()
+        && site.altitude_m.is_finite()
+}
+
+fn valid_sphere_radius(radius_m: f64) -> f64 {
+    if radius_m.is_finite() && radius_m > 0.0 {
+        radius_m
+    } else {
+        1.0
+    }
+}
+
 /// Reasons a body-fixed position cannot be converted to a geodetic site.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GeodeticConversionError {
@@ -358,11 +391,14 @@ pub fn geodetic_to_body_fixed_in_datum(
     site: &LaunchSiteCoordinates,
     datum: GeodeticDatum,
 ) -> DVec3 {
+    if !valid_site_coordinates(site) {
+        return DVec3::ZERO;
+    }
     let lat_rad = site.latitude_deg.to_radians();
     let lon_rad = site.longitude_deg.to_radians();
     let height_m = site.altitude_m;
 
-    match datum {
+    let position = match datum {
         GeodeticDatum::Wgs84 => ellipsoid_to_body_fixed(
             lat_rad,
             lon_rad,
@@ -391,8 +427,13 @@ pub fn geodetic_to_body_fixed_in_datum(
             spherical_to_body_fixed(lat_rad, lon_rad, height_m, radius_m)
         }
         GeodeticDatum::Spherical { radius_m } => {
-            spherical_to_body_fixed(lat_rad, lon_rad, height_m, radius_m)
+            spherical_to_body_fixed(lat_rad, lon_rad, height_m, valid_sphere_radius(radius_m))
         }
+    };
+    if position.is_finite() {
+        position
+    } else {
+        DVec3::ZERO
     }
 }
 
@@ -410,17 +451,27 @@ pub fn geodetic_to_body_fixed_in_datum(
 /// body the radial and ellipsoid-normal placements separate horizontally (up
 /// to ~33 m at 10 km on WGS-84 near 45° geodetic latitude).
 pub fn terrain_site_to_body_fixed(site: &LaunchSiteCoordinates, planet: &Planet) -> DVec3 {
-    let surface_site = LaunchSiteCoordinates::new(
-        site.planet_id.clone(),
-        site.latitude_deg,
-        site.longitude_deg,
-        0.0,
-    );
+    let radius_m = planet_radius_m(planet);
+    if !valid_site_coordinates(site) || !radius_m.is_finite() || radius_m <= 0.0 {
+        return DVec3::ZERO;
+    }
+    let longitude_deg = (site.longitude_deg + 180.0).rem_euclid(360.0) - 180.0;
+    let surface_site = LaunchSiteCoordinates {
+        planet_id: site.planet_id.clone(),
+        latitude_deg: site.latitude_deg,
+        longitude_deg,
+        altitude_m: 0.0,
+    };
     let direction = geodetic_to_body_fixed(&surface_site, planet).normalize_or_zero();
     if direction.length_squared() < 0.5 {
         return DVec3::ZERO;
     }
-    direction * (planet_radius_m(planet) + site.altitude_m)
+    let position = direction * (radius_m + site.altitude_m);
+    if position.is_finite() {
+        position
+    } else {
+        DVec3::ZERO
+    }
 }
 
 fn ellipsoid_to_body_fixed(
@@ -458,36 +509,57 @@ fn spherical_to_body_fixed(lat_rad: f64, lon_rad: f64, height_m: f64, radius_m: 
 /// The geodetic altitude is intentionally ignored: a terrain coordinate names
 /// a point on the body's reference surface, not a point above it.
 pub fn geodetic_to_terrain_lat_lon(site: &LaunchSiteCoordinates, planet: &Planet) -> (f64, f64) {
-    let surface_site = LaunchSiteCoordinates::new(
-        site.planet_id.clone(),
-        site.latitude_deg,
-        site.longitude_deg,
-        0.0,
-    );
+    if !valid_site_coordinates(site) {
+        return (0.0, 0.0);
+    }
+    let longitude_deg = (site.longitude_deg + 180.0).rem_euclid(360.0) - 180.0;
+    let surface_site = LaunchSiteCoordinates {
+        planet_id: site.planet_id.clone(),
+        latitude_deg: site.latitude_deg,
+        longitude_deg,
+        altitude_m: 0.0,
+    };
     body_fixed_to_terrain_lat_lon(geodetic_to_body_fixed(&surface_site, planet))
 }
 
 /// Convert a terrain body-fixed direction or position to the radial
 /// latitude/longitude consumed by the cube-sphere terrain source.
 pub fn body_fixed_to_terrain_lat_lon(body_fixed: DVec3) -> (f64, f64) {
+    if !body_fixed.is_finite() || body_fixed.length_squared() <= 1.0e-24 {
+        return (0.0, 0.0);
+    }
     let direction = body_fixed.normalize_or_zero();
-    (
-        direction.y.clamp(-1.0, 1.0).asin().to_degrees(),
-        direction.z.atan2(direction.x).to_degrees(),
-    )
+    if !direction.is_finite() || direction.length_squared() < 1.0e-12 {
+        return (0.0, 0.0);
+    }
+    let latitude_deg = direction.y.clamp(-1.0, 1.0).asin().to_degrees();
+    let longitude_deg = direction.z.atan2(direction.x).to_degrees();
+    if latitude_deg.is_finite() && longitude_deg.is_finite() {
+        (latitude_deg, longitude_deg)
+    } else {
+        (0.0, 0.0)
+    }
 }
 
 /// Inverse of [`body_fixed_to_terrain_lat_lon`]: the unit body-fixed direction
 /// at a terrain latitude/longitude in degrees. This is the single authority for
 /// lat/lon-to-direction terrain mapping used by terrain sampling and imagery.
 pub fn terrain_lat_lon_to_body_fixed(latitude_deg: f64, longitude_deg: f64) -> DVec3 {
+    if !latitude_deg.is_finite() || !longitude_deg.is_finite() {
+        return DVec3::ZERO;
+    }
     let latitude = latitude_deg.to_radians();
     let longitude = longitude_deg.to_radians();
-    DVec3::new(
+    let direction = DVec3::new(
         latitude.cos() * longitude.cos(),
         latitude.sin(),
         latitude.cos() * longitude.sin(),
-    )
+    );
+    if direction.is_finite() {
+        direction
+    } else {
+        DVec3::ZERO
+    }
 }
 
 /// Map a terrain body-fixed position (meters) back to its body's documented
@@ -538,8 +610,13 @@ pub fn body_fixed_to_geodetic_in_datum(
             };
             body_fixed_to_geodetic_sphere(pos_bf, radius_m)
         }
-        GeodeticDatum::Spherical { radius_m } => body_fixed_to_geodetic_sphere(pos_bf, radius_m),
+        GeodeticDatum::Spherical { radius_m } => {
+            body_fixed_to_geodetic_sphere(pos_bf, valid_sphere_radius(radius_m))
+        }
     };
+    if !lat_rad.is_finite() || !lon_rad.is_finite() || !height_m.is_finite() {
+        return Err(GeodeticConversionError::InvalidBodyFixedPosition);
+    }
     Ok(LaunchSiteCoordinates::new(
         planet_id.clone(),
         lat_rad.to_degrees(),
@@ -617,26 +694,50 @@ pub fn body_fixed_to_planet_inertial(
     pos_terrain_bf: DVec3,
     orientation: &BodyOrientation,
 ) -> DVec3 {
+    if !pos_terrain_bf.is_finite() || !orientation.body_fixed_to_inertial.is_finite() {
+        return DVec3::ZERO;
+    }
     let pos_icrf =
         orientation.body_fixed_to_inertial * terrain_body_fixed_to_iau_body_fixed(pos_terrain_bf);
-    icrf_j2000_to_solar_inertial(pos_icrf)
+    let pos_solar = icrf_j2000_to_solar_inertial(pos_icrf);
+    if pos_solar.is_finite() {
+        pos_solar
+    } else {
+        DVec3::ZERO
+    }
 }
 
 /// Convert a project planet-centered inertial position to the terrain
 /// body-fixed convention through the shared IAU orientation snapshot.
 pub fn planet_inertial_to_body_fixed(pos_pci: DVec3, orientation: &BodyOrientation) -> DVec3 {
+    if !pos_pci.is_finite() || !orientation.inertial_to_body_fixed.is_finite() {
+        return DVec3::ZERO;
+    }
     let pos_iau_bf = orientation.inertial_to_body_fixed * solar_inertial_to_icrf_j2000(pos_pci);
-    iau_body_fixed_to_terrain_body_fixed(pos_iau_bf)
+    let pos_terrain_bf = iau_body_fixed_to_terrain_body_fixed(pos_iau_bf);
+    if pos_terrain_bf.is_finite() {
+        pos_terrain_bf
+    } else {
+        DVec3::ZERO
+    }
 }
 
 /// Rotation from terrain body-fixed axes into project planet-centered
 /// inertial axes. IAU and solar mappings both reflect handedness, so their
 /// composition is a proper rotation suitable for `DQuat` presentation use.
 pub fn body_fixed_to_planet_inertial_rotation(orientation: &BodyOrientation) -> DQuat {
+    if !orientation.body_fixed_to_inertial.is_finite() {
+        return DQuat::IDENTITY;
+    }
     let x_axis = body_fixed_to_planet_inertial(DVec3::X, orientation);
     let y_axis = body_fixed_to_planet_inertial(DVec3::Y, orientation);
     let z_axis = body_fixed_to_planet_inertial(DVec3::Z, orientation);
-    DQuat::from_mat3(&DMat3::from_cols(x_axis, y_axis, z_axis))
+    let rotation = DQuat::from_mat3(&DMat3::from_cols(x_axis, y_axis, z_axis));
+    if rotation.is_finite() && rotation.length_squared() > 1.0e-12 {
+        rotation
+    } else {
+        DQuat::IDENTITY
+    }
 }
 
 /// Planetary angular velocity in project planet-centered inertial axes, rad/s.
@@ -644,7 +745,15 @@ pub fn body_fixed_to_planet_inertial_rotation(orientation: &BodyOrientation) -> 
 /// The reflected solar mapping turns the IAU angular-velocity pseudovector into
 /// its negative, the same mapping [`surface_velocity_in_planet_inertial`] uses.
 pub fn planet_inertial_angular_velocity(orientation: &BodyOrientation) -> DVec3 {
-    -icrf_j2000_to_solar_inertial(orientation.angular_velocity_inertial_rad_s)
+    if !orientation.angular_velocity_inertial_rad_s.is_finite() {
+        return DVec3::ZERO;
+    }
+    let omega = -icrf_j2000_to_solar_inertial(orientation.angular_velocity_inertial_rad_s);
+    if omega.is_finite() {
+        omega
+    } else {
+        DVec3::ZERO
+    }
 }
 
 /// Body-fixed to planet-inertial rotation at a presentation time `offset_s`
@@ -676,9 +785,17 @@ pub fn body_fixed_to_planet_inertial_rotation_at(
 /// project planet-centered inertial axes. The reflected solar mapping requires
 /// negating the transformed ICRF angular-velocity pseudovector.
 pub fn surface_velocity_in_planet_inertial(pos_pci: DVec3, orientation: &BodyOrientation) -> DVec3 {
+    if !pos_pci.is_finite() || !orientation.angular_velocity_inertial_rad_s.is_finite() {
+        return DVec3::ZERO;
+    }
     let angular_velocity_solar =
         -icrf_j2000_to_solar_inertial(orientation.angular_velocity_inertial_rad_s);
-    angular_velocity_solar.cross(pos_pci)
+    let velocity = angular_velocity_solar.cross(pos_pci);
+    if velocity.is_finite() {
+        velocity
+    } else {
+        DVec3::ZERO
+    }
 }
 
 /// Geometric north pole in project planet-centered inertial coordinates: the
@@ -815,12 +932,27 @@ pub fn catalog_body_fixed_to_inertial_rotation_from_parameters(
         && rotation_period_hours != 0.0
         && time_days.is_finite()
     {
-        std::f64::consts::TAU * time_days * 24.0 / f64::from(rotation_period_hours)
+        let spin = std::f64::consts::TAU * time_days * 24.0 / f64::from(rotation_period_hours);
+        if spin.is_finite() {
+            spin
+        } else {
+            0.0
+        }
     } else {
         0.0
     };
-    let tilt_rad = f64::from(axial_tilt_deg).to_radians();
-    DQuat::from_rotation_z(tilt_rad) * DQuat::from_rotation_y(spin_rad)
+    let tilt_rad = if axial_tilt_deg.is_finite() {
+        f64::from(axial_tilt_deg).to_radians()
+    } else {
+        0.0
+    };
+    let tilt_rad = if tilt_rad.is_finite() { tilt_rad } else { 0.0 };
+    let rotation = DQuat::from_rotation_z(tilt_rad) * DQuat::from_rotation_y(spin_rad);
+    if rotation.is_finite() {
+        rotation
+    } else {
+        DQuat::IDENTITY
+    }
 }
 
 /// Convert a heliocentric J2000 ecliptic position from astronomical units to
@@ -849,6 +981,9 @@ pub fn heliocentric_au_per_day_to_solar_inertial_mps(velocity_au_per_day: DVec3)
 /// through [`geodetic_to_terrain_lat_lon`] first, or use
 /// [`PlanetInertialEnuBasis`] in the inertial frame.
 pub fn enu_basis(latitude_deg: f64, longitude_deg: f64) -> (DVec3, DVec3, DVec3) {
+    if !latitude_deg.is_finite() || !longitude_deg.is_finite() {
+        return (DVec3::ZERO, DVec3::ZERO, DVec3::ZERO);
+    }
     let lat_rad = latitude_deg.to_radians();
     let lon_rad = longitude_deg.to_radians();
     let east = DVec3::new(-lon_rad.sin(), 0.0, lon_rad.cos());
@@ -862,7 +997,11 @@ pub fn enu_basis(latitude_deg: f64, longitude_deg: f64) -> (DVec3, DVec3, DVec3)
         lat_rad.sin(),
         lat_rad.cos() * lon_rad.sin(),
     );
-    (east, north, up)
+    if east.is_finite() && north.is_finite() && up.is_finite() {
+        (east, north, up)
+    } else {
+        (DVec3::ZERO, DVec3::ZERO, DVec3::ZERO)
+    }
 }
 
 /// Convert a body-fixed position to local tangent meters relative to a
@@ -876,10 +1015,27 @@ pub fn body_fixed_to_local_tangent(
     origin: &LaunchSiteCoordinates,
     planet: &Planet,
 ) -> DVec3 {
+    if !pos_bf.is_finite() || !valid_site_coordinates(origin) {
+        return DVec3::ZERO;
+    }
     let origin_bf = geodetic_to_body_fixed(origin, planet);
     let delta = pos_bf - origin_bf;
     let (east, north, up) = enu_basis(origin.latitude_deg, origin.longitude_deg);
-    DVec3::new(east.dot(delta), north.dot(delta), up.dot(delta))
+    if !delta.is_finite() || enu_basis_is_zero(east, north, up) {
+        return DVec3::ZERO;
+    }
+    let tangent = DVec3::new(east.dot(delta), north.dot(delta), up.dot(delta));
+    if tangent.is_finite() {
+        tangent
+    } else {
+        DVec3::ZERO
+    }
+}
+
+fn enu_basis_is_zero(east: DVec3, north: DVec3, up: DVec3) -> bool {
+    east.length_squared() <= 1.0e-24
+        || north.length_squared() <= 1.0e-24
+        || up.length_squared() <= 1.0e-24
 }
 
 /// Convert local tangent meters relative to a geodetic origin back to a
@@ -889,9 +1045,20 @@ pub fn local_tangent_to_body_fixed(
     origin: &LaunchSiteCoordinates,
     planet: &Planet,
 ) -> DVec3 {
+    if !enu.is_finite() || !valid_site_coordinates(origin) {
+        return DVec3::ZERO;
+    }
     let origin_bf = geodetic_to_body_fixed(origin, planet);
     let (east, north, up) = enu_basis(origin.latitude_deg, origin.longitude_deg);
-    origin_bf + east * enu.x + north * enu.y + up * enu.z
+    if enu_basis_is_zero(east, north, up) {
+        return DVec3::ZERO;
+    }
+    let position = origin_bf + east * enu.x + north * enu.y + up * enu.z;
+    if position.is_finite() {
+        position
+    } else {
+        DVec3::ZERO
+    }
 }
 
 #[cfg(test)]
@@ -1810,5 +1977,161 @@ mod tests {
         assert!((maximum_m - 7_137.0).abs() < 1.0e-6);
         assert!((minimum_m + 14_247.685_754_8).abs() < 1.0e-3);
         assert!(minimum_m <= ksc_offset_m && ksc_offset_m <= maximum_m);
+    }
+    #[test]
+    fn non_finite_reference_frame_inputs_fail_closed() {
+        let planet = earth();
+        let valid_site = ksc();
+        let invalid_sites = [
+            LaunchSiteCoordinates {
+                latitude_deg: f64::NAN,
+                ..valid_site.clone()
+            },
+            LaunchSiteCoordinates {
+                longitude_deg: f64::INFINITY,
+                ..valid_site.clone()
+            },
+            LaunchSiteCoordinates {
+                altitude_m: f64::NEG_INFINITY,
+                ..valid_site.clone()
+            },
+            LaunchSiteCoordinates {
+                latitude_deg: 91.0,
+                ..valid_site.clone()
+            },
+        ];
+        for site in invalid_sites {
+            assert_eq!(geodetic_to_body_fixed(&site, &planet), DVec3::ZERO);
+            assert_eq!(
+                geodetic_to_body_fixed_in_datum(&site, GeodeticDatum::Wgs84),
+                DVec3::ZERO
+            );
+            assert_eq!(terrain_site_to_body_fixed(&site, &planet), DVec3::ZERO);
+            assert_eq!(geodetic_to_terrain_lat_lon(&site, &planet), (0.0, 0.0));
+            assert_eq!(
+                body_fixed_to_local_tangent(DVec3::X * 7.0e6, &site, &planet),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                local_tangent_to_body_fixed(DVec3::X, &site, &planet),
+                DVec3::ZERO
+            );
+        }
+
+        // Invalid explicit spherical parameters fall back to a finite unit
+        // sphere instead of producing NaN coordinates.
+        let bad_sphere = GeodeticDatum::Spherical { radius_m: f64::NAN };
+        let position = geodetic_to_body_fixed_in_datum(&valid_site, bad_sphere);
+        assert!(position.is_finite());
+        let back = body_fixed_to_geodetic_in_datum(
+            DVec3::new(2.0, 0.0, 0.0),
+            &CelestialBodyId::earth(),
+            bad_sphere,
+        )
+        .unwrap();
+        assert!(back.latitude_deg.is_finite());
+        assert!(back.longitude_deg.is_finite());
+        assert!(back.altitude_m.is_finite());
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(terrain_lat_lon_to_body_fixed(bad, 0.0), DVec3::ZERO);
+            assert_eq!(terrain_lat_lon_to_body_fixed(0.0, bad), DVec3::ZERO);
+            assert_eq!(
+                body_fixed_to_terrain_lat_lon(DVec3::new(bad, 0.0, 0.0)),
+                (0.0, 0.0)
+            );
+            assert_eq!(enu_basis(bad, 0.0), (DVec3::ZERO, DVec3::ZERO, DVec3::ZERO));
+            assert_eq!(
+                body_fixed_to_local_tangent(DVec3::new(bad, 0.0, 0.0), &valid_site, &planet),
+                DVec3::ZERO
+            );
+            assert_eq!(
+                local_tangent_to_body_fixed(DVec3::new(bad, 0.0, 0.0), &valid_site, &planet),
+                DVec3::ZERO
+            );
+        }
+
+        // Catalog spin parameters must always produce a finite unit quaternion.
+        for rotation in [
+            catalog_body_fixed_to_inertial_rotation_from_parameters(f32::NAN, 24.0, 0.25),
+            catalog_body_fixed_to_inertial_rotation_from_parameters(f32::INFINITY, 24.0, 0.25),
+            catalog_body_fixed_to_inertial_rotation_from_parameters(0.0, 24.0, f64::NAN),
+            catalog_body_fixed_to_inertial_rotation_from_parameters(
+                0.0,
+                f32::MIN_POSITIVE,
+                f64::MAX,
+            ),
+        ] {
+            assert!(rotation.is_finite());
+            assert!((rotation.length() - 1.0).abs() < 1e-9);
+        }
+        assert_eq!(
+            catalog_body_fixed_to_inertial_rotation_from_parameters(f32::NAN, 24.0, 0.0),
+            DQuat::IDENTITY
+        );
+
+        // Corrupt orientation/position cannot inject NaN into frame mapping.
+        let mut bad_orientation = test_orientation();
+        bad_orientation.body_fixed_to_inertial = DQuat::from_xyzw(f64::NAN, 0.0, 0.0, 1.0);
+        bad_orientation.inertial_to_body_fixed = DQuat::from_xyzw(f64::NAN, 0.0, 0.0, 1.0);
+        bad_orientation.angular_velocity_inertial_rad_s = DVec3::NAN;
+        assert_eq!(
+            body_fixed_to_planet_inertial(DVec3::X, &bad_orientation),
+            DVec3::ZERO
+        );
+        assert_eq!(
+            planet_inertial_to_body_fixed(DVec3::X, &bad_orientation),
+            DVec3::ZERO
+        );
+        assert_eq!(
+            body_fixed_to_planet_inertial_rotation(&bad_orientation),
+            DQuat::IDENTITY
+        );
+        assert_eq!(
+            planet_inertial_angular_velocity(&bad_orientation),
+            DVec3::ZERO
+        );
+        assert_eq!(
+            surface_velocity_in_planet_inertial(DVec3::X, &bad_orientation),
+            DVec3::ZERO
+        );
+        assert!(planet_inertial_spin_axis(&bad_orientation).is_finite());
+        assert!(inertial_equatorial_reference_x_axis(&bad_orientation).is_finite());
+        assert!(body_fixed_to_planet_inertial_rotation_at(&bad_orientation, 0.5).is_finite());
+        let valid_orientation = test_orientation();
+        assert_eq!(
+            body_fixed_to_planet_inertial(DVec3::NAN, &valid_orientation),
+            DVec3::ZERO
+        );
+        assert_eq!(
+            planet_inertial_to_body_fixed(DVec3::NAN, &valid_orientation),
+            DVec3::ZERO
+        );
+        assert_eq!(
+            surface_velocity_in_planet_inertial(DVec3::NAN, &valid_orientation),
+            DVec3::ZERO
+        );
+
+        // Non-finite barycentric states are rejected instead of subtract.
+        let epoch = TdbEpoch::j2000();
+        let valid_state = BodyState {
+            target: NaifBodyId::EARTH,
+            center: NaifBodyId::SOLAR_SYSTEM_BARYCENTER,
+            epoch,
+            position_m: DVec3::ZERO,
+            velocity_mps: DVec3::ZERO,
+        };
+        let mut bad_state = valid_state;
+        bad_state.position_m = DVec3::NAN;
+        assert_eq!(
+            barycentric_to_relative_state(bad_state, valid_state),
+            Err(RelativeStateError::NonFiniteState)
+        );
+        let mut bad_velocity = valid_state;
+        bad_velocity.velocity_mps = DVec3::INFINITY;
+        assert_eq!(
+            barycentric_to_relative_state(valid_state, bad_velocity),
+            Err(RelativeStateError::NonFiniteState)
+        );
     }
 }

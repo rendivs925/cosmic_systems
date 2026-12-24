@@ -185,3 +185,18 @@ inferred from the request's other fields.
   position
 - **THEN** it receives the request's frame and interprets those vectors in it
   rather than assuming ICRF axes
+
+### Requirement: Invalid conversion inputs fail closed
+
+The system SHALL not propagate non-finite, out-of-range, or zero-geometry
+coordinates and orientations through frame conversions.
+
+#### Scenario: Non-finite coordinate and orientation inputs
+
+- **WHEN** geodetic/terrain/inertial/local-tangent conversions, ENU axes, catalog
+  spin fallback, or barycentric state subtraction receive non-finite or
+  out-of-range coordinates, invalid datum geometry, or corrupt orientations
+- **THEN** vector conversions return zero vectors (neutral sample coordinates
+  for lat/lon), catalog spin returns a finite unit quaternion, relative-state
+  derivation returns `NonFiniteState`, and valid finite conversions are
+  unchanged

@@ -3007,6 +3007,31 @@ finite non-negative thrust and weight. Regression test
 `non_finite_terrain_contact_inputs_fail_closed` covers the domain paths. Finite
 valid behavior is unchanged; committed baselines are unchanged.
 
+## SC-69 — Reference-frame conversions propagated NaN coordinates, orientations, and spin parameters
+
+`geodetic_to_body_fixed_in_datum` accepted non-finite/out-of-range site
+coordinates and invalid spherical radii into NaN positions; `terrain_site_to_body_fixed`
+and `geodetic_to_terrain_lat_lon` constructed `LaunchSiteCoordinates::new`,
+which panics on corrupt site fields. `terrain_lat_lon_to_body_fixed` had no
+finite guard and `body_fixed_to_terrain_lat_lon` could hide non-finite input as
+`(0, 0)`. `catalog_body_fixed_to_inertial_rotation_from_parameters` applied a
+`NaN` axial tilt directly into a `NaN` quaternion and could overflow spin rad
+to a non-finite rotation. `body_fixed_to_planet_inertial` and its inverse,
+rotation, angular velocity, and surface-velocity helpers propagated non-finite
+orientation matrices/positions/angular velocities, `enu_basis` and local-tangent
+helpers propagated non-finite coordinates, and barycentric relative-state
+subtraction propagated non-finite body states.
+
+Frame conversions now validate finite/range coordinates, planet/site geometry,
+datum parameters (invalid sphere falls back to a finite unit sphere like the
+existing invalid-ellipsoid fallback), orientation matrices, angular velocities,
+and barycentric states. Invalid vector conversions return zero vectors (or
+neutral `(0, 0)` terrain lat/lon), invalid catalog spin returns a finite unit
+quaternion (identity when invalid tilt/time at zero spin), and non-finite
+barycentric states return `RelativeStateError::NonFiniteState`. Regression test
+`non_finite_reference_frame_inputs_fail_closed` covers the domain paths. Finite
+valid conversions are unchanged; committed baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
