@@ -3081,6 +3081,27 @@ empty/non-finite input. Regression test
 `invalid_patched_conic_inputs_fail_closed_without_panicking` covers the paths.
 Finite valid trajectories are unchanged; committed baselines are unchanged.
 
+## SC-73 — Simplified descent helpers used planet radius as altitude and fixed Earth gravity
+
+`powered_descent_guidance` estimated altitude from `|position|` (the
+planet-centered radius) rather than the target-relative vertical clearance, so
+a vehicle 1 km above a pad on a 6,371 km body produced a time-to-go of
+hundreds of thousands of seconds. It also compensated gravity with a
+hard-coded `9.81 m/s²`, making the generic helper Earth-only.
+`suicide_burn_guidance` measured altitude as the straight-line distance to the
+target, double-counting horizontal offset against the separately bounded
+horizontal stopping distance.
+
+The powered-descent helper now takes the caller's `gravity_accel_mps2`
+(validated finite non-negative) and measures altitude as
+`(position - target) · up`; the suicide-burn helper uses the same target-relative
+vertical altitude. Regression tests
+`simplified_powered_descent_uses_target_altitude_and_supplied_gravity` and
+`suicide_burn_uses_target_relative_vertical_altitude` pin translation
+invariance, non-Earth gravity, invalid-gravity fail-closed behaviour, and an
+offset-target burn gate. These simplified helpers are not on the live recovery
+path, so committed flight baselines are unchanged.
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`

@@ -71,3 +71,11 @@ The system SHALL support parachute/parafoil terminal guidance for vehicles witho
 
 - **WHEN** the parafoil is deployed
 - **THEN** guidance steers the parafoil toward the landing target using asymmetric brake inputs
+
+#### Scenario: Descent laws use target-relative altitude and supplied body gravity
+
+- **WHEN** a powered-descent or suicide-burn helper receives a target offset
+  from the planet center or a non-Earth gravity acceleration
+- **THEN** its altitude, time-to-go, and burn gate are measured relative to the
+  target along local up, and gravity compensation uses the caller's gravity
+  rather than a fixed Earth value

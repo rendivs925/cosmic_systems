@@ -41,6 +41,7 @@ pub fn powered_descent_guidance(
     mass_kg: f64,
     max_thrust_n: f64,
     max_thrust_angle_rad: f64,
+    gravity_accel_mps2: f64,
     _dt: f64,
     config: &DescentGuidanceConfig,
 ) -> (DVec3, DQuat) {
@@ -51,6 +52,8 @@ pub fn powered_descent_guidance(
         || max_thrust_n < 0.0
         || !max_thrust_angle_rad.is_finite()
         || !(0.0..=std::f64::consts::PI).contains(&max_thrust_angle_rad)
+        || !gravity_accel_mps2.is_finite()
+        || gravity_accel_mps2 < 0.0
         || !_dt.is_finite()
         || _dt < 0.0
         || !config.terminal_descent_altitude_m.is_finite()
@@ -58,9 +61,11 @@ pub fn powered_descent_guidance(
     {
         return (DVec3::ZERO, fail_closed_landing_attitude(position_m));
     }
-    // Time-to-go estimate.
-    let altitude = position_m.length();
-    let vertical_vel = velocity_mps.dot(position_m.normalize_or_zero());
+    let up_dir = position_m.normalize_or_zero();
+    // Time-to-go estimate from the target-relative vertical altitude, not the
+    // planet-centered radius of the vehicle position.
+    let altitude = (position_m - target_position_m).dot(up_dir);
+    let vertical_vel = velocity_mps.dot(up_dir);
     let t_go = if vertical_vel < -1.0 {
         (altitude - config.terminal_descent_altitude_m) / (-vertical_vel)
     } else {
@@ -72,10 +77,8 @@ pub fn powered_descent_guidance(
     let r_tgo = position_m + velocity_mps * t_go;
     let accel_req = (target_position_m - r_tgo) * 2.0 / (t_go * t_go);
 
-    // Gravity compensation.
-    let up_dir = position_m.normalize_or_zero();
-    let gravity_accel = 9.81; // Approximate; real gravity from physics.
-    let accel_cmd = accel_req + up_dir * gravity_accel;
+    // Gravity compensation from the caller's body gravity, not a fixed Earth g.
+    let accel_cmd = accel_req + up_dir * gravity_accel_mps2;
 
     // Thrust direction and magnitude.
     let thrust_mag = (accel_cmd.length() * mass_kg).min(max_thrust_n);
@@ -151,7 +154,7 @@ pub fn suicide_burn_guidance(
         );
     }
     let up_dir = position_m.normalize();
-    let altitude = (position_m - target_position_m).length();
+    let altitude = (position_m - target_position_m).dot(up_dir);
     let vertical_vel = velocity_mps.dot(up_dir);
     let horizontal_vel_vec = velocity_mps - up_dir * vertical_vel;
     let horizontal_speed = horizontal_vel_vec.length();
@@ -176,8 +179,9 @@ pub fn suicide_burn_guidance(
     // Total altitude needed for suicide burn.
     let total_suicide_altitude = suicide_altitude + horizontal_stop_dist + 10.0; // 10m margin
 
-    // Should we start the burn now?
-    let should_burn = altitude <= total_suicide_altitude && vertical_vel < -0.5;
+    // Should we start the burn now? A target above the vehicle is not a
+    // descent target, so require positive vertical clearance as well.
+    let should_burn = altitude > 0.0 && altitude <= total_suicide_altitude && vertical_vel < -0.5;
 
     // Compute required acceleration to reach target with zero velocity.
     let t_go = if vertical_vel < -0.1 {
@@ -546,6 +550,108 @@ mod sequence_tests {
                 assert!(thrust.x > 0.0, "committed descent must not return to coast");
             }
         }
+    }
+
+    #[test]
+    fn simplified_powered_descent_uses_target_altitude_and_supplied_gravity() {
+        let config = DescentGuidanceConfig::default();
+        let radius_m = 6_371_000.0;
+        let target = DVec3::X * radius_m;
+        let position = target + DVec3::X * 1_000.0;
+        let velocity = -DVec3::X * 50.0;
+
+        // 1 km above the target, descending 50 m/s: the time-to-go and required
+        // thrust must not depend on the planet-centered position magnitude.
+        let (earth_thrust, earth_attitude) = powered_descent_guidance(
+            position,
+            velocity,
+            target,
+            30_000.0,
+            845_000.0,
+            30.0_f64.to_radians(),
+            9.81,
+            1.0 / 64.0,
+            &config,
+        );
+        let (moon_thrust, moon_attitude) = powered_descent_guidance(
+            position,
+            velocity,
+            target,
+            30_000.0,
+            845_000.0,
+            30.0_f64.to_radians(),
+            1.62,
+            1.0 / 64.0,
+            &config,
+        );
+        assert!(earth_thrust.is_finite() && moon_thrust.is_finite());
+        assert!(earth_thrust.length() > 0.0 && moon_thrust.length() > 0.0);
+        assert!(
+            (earth_thrust.length() - moon_thrust.length()).abs() > 1.0,
+            "gravity compensation must use the supplied body gravity"
+        );
+        assert!((earth_attitude * DVec3::Y).dot(DVec3::X) > 0.0);
+        assert!((moon_attitude * DVec3::Y).dot(DVec3::X) > 0.0);
+
+        // The same target-relative state placed at a different radius must
+        // produce the same command.
+        let far_position = target * 10.0 + DVec3::X * 1_000.0;
+        let far_target = target * 10.0;
+        let (far_thrust, _) = powered_descent_guidance(
+            far_position,
+            velocity,
+            far_target,
+            30_000.0,
+            845_000.0,
+            30.0_f64.to_radians(),
+            9.81,
+            1.0 / 64.0,
+            &config,
+        );
+        assert!(
+            (far_thrust.length() - earth_thrust.length()).abs() < 1e-6,
+            "the simplified law must be translation-invariant"
+        );
+
+        // Invalid body gravity fails closed.
+        let (thrust, attitude) = powered_descent_guidance(
+            position,
+            velocity,
+            target,
+            30_000.0,
+            845_000.0,
+            30.0_f64.to_radians(),
+            f64::NAN,
+            1.0 / 64.0,
+            &config,
+        );
+        assert_eq!(thrust, DVec3::ZERO);
+        assert!(attitude.is_finite());
+    }
+
+    #[test]
+    fn suicide_burn_uses_target_relative_vertical_altitude() {
+        let target = DVec3::X * 6_371_000.0;
+        let up = DVec3::X;
+        let position = target + up * 100.0 + DVec3::Z * 100.0;
+        let (_, _, burn_altitude, should_burn) =
+            suicide_burn_guidance(position, -up * 50.0, target, 40_000.0, 8.0e5, 9.81);
+        // 50² / (2·(20 − 9.81)) ≈ 123 m plus 10 m margin, so 100 m vertical
+        // clearance is inside the burn envelope even though the straight-line
+        // range to an offset target is 141 m.
+        assert!(burn_altitude > 120.0 && burn_altitude < 140.0);
+        assert!(should_burn);
+
+        // A target above the vehicle is not a descent target.
+        let (_, _, _, should_burn) = suicide_burn_guidance(
+            target + up * 100.0,
+            -up * 50.0,
+            target + up * 500.0,
+            40_000.0,
+            8.0e5,
+            9.81,
+        );
+        assert!(!should_burn);
     }
 
     #[test]
