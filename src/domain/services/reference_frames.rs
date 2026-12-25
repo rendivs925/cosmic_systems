@@ -1114,13 +1114,24 @@ pub fn heliocentric_au_per_day_to_solar_inertial_mps(velocity_au_per_day: DVec3)
 // Local tangent (East-North-Up) frame
 // ---------------------------------------------------------------------------
 
-/// The ENU basis vectors (east, north, up) expressed in the project's
-/// **terrain body-fixed** axes at a terrain-radial latitude/longitude.
+/// Local East-North-Up axes (east, north, up) in the project's **terrain
+/// body-fixed** axes for a latitude/longitude.
 ///
-/// This is a spherical basis: `up` is the radial direction from the body
-/// centre, not the WGS-84 ellipsoid normal. For an Earth geodetic site, convert
-/// through [`geodetic_to_terrain_lat_lon`] first, or use
-/// [`PlanetInertialEnuBasis`] in the inertial frame.
+/// The formula is the standard spherical-coordinate ENU triad; the caller's
+/// latitude convention selects what `up` means on an ellipsoidal body:
+///
+/// - Given **terrain-radial (geocentric) latitude**, as produced by
+///   [`geodetic_to_terrain_lat_lon`] or [`body_fixed_to_terrain_lat_lon`],
+///   `up` is the radial direction from the body centre at that terrain point.
+///   Pad headings on the radial terrain model use this convention.
+/// - Given **reference-ellipsoid geodetic latitude**, the same vector
+///   `(cos φ cos λ, sin φ, cos φ sin λ)` is exactly the ellipsoid's outward
+///   normal at that latitude, and `east`/`north` are the geodetic tangent
+///   directions. [`body_fixed_to_local_tangent`] uses this convention.
+///
+/// The ellipsoid normal and the geocentric radial direction of the same
+/// surface point differ by up to ~0.19° on WGS-84 near 45°, so one point's
+/// basis must not mix the two latitude conventions.
 pub fn enu_basis(latitude_deg: f64, longitude_deg: f64) -> (DVec3, DVec3, DVec3) {
     if !latitude_deg.is_finite() || !longitude_deg.is_finite() {
         return (DVec3::ZERO, DVec3::ZERO, DVec3::ZERO);
@@ -1148,9 +1159,15 @@ pub fn enu_basis(latitude_deg: f64, longitude_deg: f64) -> (DVec3, DVec3, DVec3)
 /// Convert a body-fixed position to local tangent meters relative to a
 /// geodetic origin.
 ///
-/// The basis is the spherical ENU triad from [`enu_basis`] evaluated at the
-/// origin latitude, not the WGS-84 ellipsoid-normal frame; for Earth the two
-/// differ by up to 0.19°. No current flight consumer uses this helper.
+/// The basis is the reference-ellipsoid ENU frame: `up` is the outward
+/// ellipsoid normal at the origin's geodetic latitude/longitude and
+/// `east`/`north` are the geodetic tangent directions. For a spherical-datum
+/// body this reduces to the radial spherical ENU frame. The geocentric radial
+/// direction of the same ellipsoid point is not the normal (they differ by up
+/// to ~0.19° on WGS-84 near 45°); terrain heights are radial offsets, while
+/// this helper measures ellipsoid-normal local-tangent offsets. No current
+/// flight consumer uses this helper; the launch stand uses the terrain surface
+/// normal.
 pub fn body_fixed_to_local_tangent(
     pos_bf: DVec3,
     origin: &LaunchSiteCoordinates,
@@ -1180,7 +1197,8 @@ fn enu_basis_is_zero(east: DVec3, north: DVec3, up: DVec3) -> bool {
 }
 
 /// Convert local tangent meters relative to a geodetic origin back to a
-/// body-fixed position. Inverse of [`body_fixed_to_local_tangent`].
+/// body-fixed position. Inverse of [`body_fixed_to_local_tangent`] in the same
+/// reference-ellipsoid ENU frame.
 pub fn local_tangent_to_body_fixed(
     enu: DVec3,
     origin: &LaunchSiteCoordinates,
@@ -1459,6 +1477,64 @@ mod tests {
             (bf_back - bf).length()
         );
         assert!(enu.y > 500.0, "expected positive northing, got {}", enu.y);
+    }
+
+    #[test]
+    fn geodetic_local_tangent_up_is_the_reference_ellipsoid_normal() {
+        let planet = earth();
+        let latitude_deg = 45.0;
+        let longitude_deg = 12.0;
+        let origin =
+            LaunchSiteCoordinates::new(CelestialBodyId::earth(), latitude_deg, longitude_deg, 0.0);
+        let elevated = LaunchSiteCoordinates::new(
+            CelestialBodyId::earth(),
+            latitude_deg,
+            longitude_deg,
+            1_000.0,
+        );
+        let origin_bf = geodetic_to_body_fixed(&origin, &planet);
+        let elevated_bf = geodetic_to_body_fixed(&elevated, &planet);
+
+        // Altitude along the same geodetic normal maps to pure local up.
+        let tangent = body_fixed_to_local_tangent(elevated_bf, &origin, &planet);
+        assert!(
+            tangent.x.abs() < 1e-6 && tangent.y.abs() < 1e-6,
+            "ellipsoid-normal altitude leaked into the tangent plane: {tangent:?}"
+        );
+        assert!(
+            (tangent.z - 1_000.0).abs() < 1e-6,
+            "expected 1000 m of up, got {}",
+            tangent.z
+        );
+        let reconstructed = local_tangent_to_body_fixed(tangent, &origin, &planet);
+        assert!((reconstructed - elevated_bf).length() < 1e-6);
+
+        // Given geodetic latitude, `enu_basis` is this same ellipsoid-normal
+        // triad: up is (cos phi cos lambda, sin phi, cos phi sin lambda).
+        let (east, north, up) = enu_basis(latitude_deg, longitude_deg);
+        let lat = latitude_deg.to_radians();
+        let lon = longitude_deg.to_radians();
+        let ellipsoid_normal = DVec3::new(lat.cos() * lon.cos(), lat.sin(), lat.cos() * lon.sin());
+        assert!((up - ellipsoid_normal).length() < 1e-15);
+        assert!(east.dot(north).abs() < 1e-15);
+        assert!(east.dot(up).abs() < 1e-15);
+        assert!(north.dot(up).abs() < 1e-15);
+
+        // It is not the geocentric radial direction of the surface point.
+        let radial = origin_bf.normalize();
+        let normal_to_radial_deg = up.dot(radial).clamp(-1.0, 1.0).acos().to_degrees();
+        assert!(
+            (normal_to_radial_deg - 0.192_42).abs() < 0.001,
+            "WGS-84 normal-to-radial angle at 45° was {normal_to_radial_deg}"
+        );
+
+        // With a terrain-radial latitude the same formula is radial from the
+        // body centre, matching the terrain point direction.
+        let (_, _, terrain_up) = enu_basis(30.0, -40.0);
+        assert!(
+            (terrain_up - terrain_lat_lon_to_body_fixed(30.0, -40.0)).length() < 1e-15,
+            "terrain-radial latitude must produce the radial up direction"
+        );
     }
 
     #[test]

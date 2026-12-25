@@ -21,7 +21,7 @@ least one test, not runtime-verified flight.
 | SC-04 | Per-thruster RCS allocation | **VERIFIED for nominal ascent/insertion — representative thruster set, allocation, failure, minimum impulse, propellant draw; recovery coast is RCS-only and limit-cycles (504.8 kg), atmospheric attitude grid-fin controlled; landing verified separately** |
 | SC-05 | Closed-loop orbit insertion | **FIXED — apoapsis-targeted cutoff, one circularization burn, verified in flight; plane error measured at 0.0014°** |
 | SC-06 | Falcon 9 data coherence and provenance | **FIXED — public Block 5 masses; source identity explicitly unpinned with a recorded reason** |
-| SC-07 | WGS-84 geodetic vs geocentric latitude | **DEFECT — fixed for insertion targeting; one residual** |
+| SC-07 | WGS-84 geodetic vs geocentric latitude | **FIXED — insertion targeting; recorded ENU residual refuted (ellipsoid-normal local tangent verified)** |
 | SC-08 | Orbital inclination measured from the geometric pole instead of the rotation axis | **DEFECT — fixed; one baseline regenerated** |
 
 ---
@@ -723,12 +723,22 @@ two latitudes differ by more than 0.1°, and that the geocentric value is the
 poleward one. `for_launch_site` keeps its arithmetic and its tests; only its
 contract is now stated as geocentric input.
 
-**Residual — ENU "up".** `enu_basis` builds `up` as the radial direction at the
-*geodetic* latitude, not the WGS-84 ellipsoid normal. So
-`body_fixed_to_local_tangent` reports heights along a line tilted by up to
-≈0.19° from a true geodetic up. The flight-critical paths do not use it (the
-launch stand uses the terrain surface normal), and changing it would move every
-local-tangent consumer, so it is recorded rather than changed.
+**Residual refuted — ENU "up".** An earlier record claimed `enu_basis` built
+`up` from the radial direction at the geodetic latitude rather than the WGS-84
+ellipsoid normal. That conflated the spherical coordinate formula with the
+radial direction of an ellipsoid point. In the terrain body-fixed axes, the
+vector `(cos φ cos λ, sin φ, cos φ sin λ)` evaluated at geodetic latitude φ is
+exactly the ellipsoid normal, and its latitude/longitude derivatives are the
+geodetic north/east tangents. `body_fixed_to_local_tangent` evaluates
+`geodetic_to_body_fixed` and `enu_basis(origin.latitude_deg, ...)`, so an
+altitude change along the same geodetic normal maps to pure local up; the
+geocentric radial direction of that surface point is the direction that
+differs by ~0.19° at 45°. The helper is therefore the reference-ellipsoid
+geodetic ENU frame, and no conversion change is needed. `enu_basis` remains one
+formula whose interpretation follows the latitude convention: terrain-radial
+latitude gives the radial terrain frame (used for pad headings), while
+geodetic latitude gives the ellipsoid-normal geodetic ENU frame. Test
+`geodetic_local_tangent_up_is_the_reference_ellipsoid_normal` pins both.
 
 **Runtime evidence.** The same headless ascent that measured SC-01 was analyzed
 independently: the ascent plane converges to 25.81° inclination relative to the
@@ -830,16 +840,11 @@ or GAP in the scope where it is untested or unflown.
    apsis offset from the 200 km target, which is a control deadband. A
    plane-change burn remains a capability gap for off-nominal insertion, not a
    correction this trajectory needs.
-2. **SC-07 ENU residual.** `enu_basis` builds `up` from the radial at the
-   *geodetic* latitude, not the WGS-84 ellipsoid normal, so local-tangent heights
-   are tilted by up to ≈0.19°. Flight-critical paths do not use it (the launch
-   stand uses the terrain surface normal). Changing it would move every
-   local-tangent consumer, so it remains recorded.
-3. **Solar captures.** Offscreen solar screenshots are black. Windowed F12 frames
+2. **Solar captures.** Offscreen solar screenshots are black. Windowed F12 frames
    are the current evidence path; this is a presentation/capture limitation, not
    a simulation result. It must not be cited as visual verification of anything
    else.
-4. **Recovery is verified only for a narrow, measured window.** Three deck
+3. **Recovery is verified only for a narrow, measured window.** Three deck
    placements land, each flown twice with identical recovery summaries
    (1.328–1.338 m/s vertical, 0.634–2.029 m/s lateral, 0.372–0.864° tilt,
    267–626 kg left). A 5 × 5 placement grid brackets the capture window at about
@@ -853,13 +858,13 @@ or GAP in the scope where it is untested or unflown.
    upstream limits. See **Deck touchdown verification — 2026-11-14** and
    **Measured capture envelope**.
 
-5. **Water is a surface, not a fluid.** A water contact now resolves at the
+4. **Water is a surface, not a fluid.** A water contact now resolves at the
    sea-level geoid rather than the seabed, and is always a crash with a splashdown
    event — a booster cannot land on water. There is no splashdown hydrodynamics,
    buoyancy, or sinking model, so "splashdown" means a surface arrest. See
    **Water-surface impact — 2026-11-14**.
 
-6. **The booster entry exceeds the corridor it declares.** `DescentGuidanceConfig`
+5. **The booster entry exceeds the corridor it declares.** `DescentGuidanceConfig`
    states 4 g and 50 kPa; the flown entry peaks at 11.51 g and 284.9 kPa, and the
    corridor law is never entered by the downrange `EntryDescent` lane. Heat flux is
    inside its limit. This is a reporting and modelling gap, not a tuned number.
@@ -3208,6 +3213,34 @@ zero-reference violation and approach corrections, negative reference magnitude,
 and the zero clamp. The downrange recovery profile enters `EntryDescent`
 directly and never uses these corridor laws, so committed flight baselines and
 the verified deck-flight path are unchanged.
+
+## SC-78 — Geodetic ENU residual refuted; local tangent uses the ellipsoid normal
+
+The SC-07 residual claimed `enu_basis` built `up` from the radial direction at
+the geodetic latitude rather than the reference-ellipsoid normal, so
+`body_fixed_to_local_tangent` heights were tilted by up to ~0.19°. That claim
+was a coordinate conflation, not a code defect. In the terrain body-fixed axes
+the vector `(cos φ cos λ, sin φ, cos φ sin λ)` evaluated at geodetic latitude φ
+is the ellipsoid's outward normal; its partial derivatives in latitude and
+longitude are the geodetic north and east tangents. `enu_basis` implements
+exactly that vector, and `body_fixed_to_local_tangent` combines
+`geodetic_to_body_fixed` with `enu_basis(origin.latitude_deg, …)`. An altitude
+change at fixed geodetic latitude/longitude is along the ellipsoid normal, so
+it maps to pure local `up`. The geocentric radial direction of that ellipsoid
+surface point, which differs from the normal by ~0.19° at 45°, is a different
+direction (the terrain radial height datum), not the local tangent up.
+
+No conversion behavior changed. `enu_basis` remains one spherical-coordinate
+formula whose meaning follows the latitude convention: terrain-radial latitude
+yields the radial terrain ENU frame used for pad headings, while geodetic
+latitude yields the ellipsoid-normal geodetic ENU frame. Documentation in
+`reference_frames.rs`, the reference-frames skill, and the dashboard now state
+that distinction, and the recorded SC-07 residual was removed. The regression
+test `geodetic_local_tangent_up_is_the_reference_ellipsoid_normal` pins the
+analytic normal vector, orthogonality, the 45° normal-to-radial angle
+(0.1924°), pure-up placement of a 1 km geodetic-normal altitude change,
+tangent round trip, and the terrain-radial interpretation of the same helper.
+All three committed flight baselines are unchanged.
 
 ## Remaining after SC-28
 

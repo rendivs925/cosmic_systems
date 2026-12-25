@@ -226,5 +226,8 @@ shaping, not attitude authority, is the remaining blocker. A sea-floor water-imp
 remains. Recovery stays IMPLEMENTED-tested. The insertion law
 trims apsides only, but the measured plane error is 0.00135°, so no plane-change
 burn is justified by the current flight; the remaining insertion offset is the
-altitude deadband. The `enu_basis` residual remains, and SC-06 needs a dated
-immutable source before it can be promoted.
+altitude deadband. The earlier `enu_basis` geodetic-normal residual was
+refuted: `enu_basis` at geodetic latitude is the reference-ellipsoid normal
+triad, and `body_fixed_to_local_tangent` maps geodetic-normal altitude to pure
+local up (SC-07 follow-up). SC-06 needs a dated immutable source before it can
+be promoted.

@@ -56,9 +56,14 @@ render:                     camera-relative Bevy Vec3/Transform only
   orthometric relief. `TerrainSource::radial_datum_offset_m` exposes the shift.
   Do not pass a runtime terrain altitude directly to the pure geodetic
   conversion as if it were an ellipsoidal height.
-- `enu_basis` is a spherical radial ENU frame at a terrain-radial latitude.
-  Convert a WGS-84 geodetic site through `geodetic_to_terrain_lat_lon` before
-  using it for a body-fixed pad heading.
+- `enu_basis` is one formula whose meaning follows the latitude convention:
+  terrain-radial (geocentric) latitude gives the radial terrain ENU frame and
+  is what a body-fixed pad heading on the radial terrain model must use
+  (convert a WGS-84 site through `geodetic_to_terrain_lat_lon` first);
+  reference-ellipsoid geodetic latitude gives the ellipsoid-normal geodetic
+  ENU frame, which is what `body_fixed_to_local_tangent` uses. On WGS-84 the
+  ellipsoid normal and the geocentric radial of the same point differ by up to
+  ~0.19° near 45°; never mix the two conventions for one point.
 - `inertial_equatorial_reference_x_axis` must never fall back to a rotating
   body-fixed axis; the fallback projects the next ICRF cardinal direction so
   RAAN stays inertial.
