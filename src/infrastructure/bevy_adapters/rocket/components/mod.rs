@@ -1189,6 +1189,12 @@ pub struct RecoveryDeckAnchor {
     pub planet_name: CelestialBodyId,
     pub coordinates: RecoveryDeckCoordinates,
     pub position_body_fixed_m: DVec3,
+    /// Outward normal of the local sea-level surface in body-fixed axes. The
+    /// deck plane is tangent to that surface; on Earth it is the WGS-84 local
+    /// vertical, not the geocentric radius through the deck.
+    pub surface_normal_body_fixed_m: DVec3,
+    /// The same deck-plane normal in planet-inertial axes for the current tick.
+    pub surface_normal_inertial_m: DVec3,
 }
 
 /// Latched downrange entry-burn sequencing on a recovering stage. Absent on a

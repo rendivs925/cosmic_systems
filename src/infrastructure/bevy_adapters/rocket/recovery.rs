@@ -16,7 +16,7 @@ use crate::domain::services::planet_factory::PlanetFactory;
 use crate::domain::services::recovery::{DroneShip as DomainDroneShip, StationKeeper};
 use crate::domain::services::reference_frames::{
     body_fixed_to_planet_inertial, body_fixed_to_planet_inertial_rotation,
-    surface_velocity_in_planet_inertial,
+    surface_velocity_in_planet_inertial, terrain_surface_normal_body_fixed,
 };
 use crate::domain::services::rocket_dynamics::orientation_from_up_and_heading;
 use crate::domain::services::simulation_time::SimulationTime;
@@ -77,6 +77,7 @@ pub fn spawn_recovery_decks(mut commands: Commands, request: Option<Res<Recovery
     // spawn value is the catalog mean-radius sphere for the first frame.
     let sea_surface_m = planet.radius_km as f64 * 1_000.0;
     let position_body_fixed_m = request.0.position_body_fixed(sea_surface_m);
+    let radial_normal_body_fixed = position_body_fixed_m.normalize_or_zero();
     let entity = commands
         .spawn((
             DroneShip {
@@ -98,6 +99,8 @@ pub fn spawn_recovery_decks(mut commands: Commands, request: Option<Res<Recovery
                 planet_name: CelestialBodyId::earth(),
                 coordinates: request.0,
                 position_body_fixed_m,
+                surface_normal_body_fixed_m: radial_normal_body_fixed,
+                surface_normal_inertial_m: radial_normal_body_fixed,
             },
             Name::new("RecoveryDeck"),
         ))
@@ -132,31 +135,51 @@ pub fn anchor_recovery_decks(
         // Earth terrain carries the EGM2008 geoid undulation plus the WGS-84
         // mean-sphere offset. Resolve it every tick from the same source that
         // ocean contact and radar altitude consume.
-        let (planet_radius_m, sea_level_height_m) = planet_query
+        let (planet_radius_m, sea_level_height_m, surface_normal_body_fixed_m) = planet_query
             .iter()
             .find(|(planet, _)| planet.matches_body(&anchor.planet_name))
             .map_or_else(
                 || {
-                    (
-                        PlanetFactory::create_by_id(&anchor.planet_name)
-                            .map_or(6_371_000.0, |planet| planet.radius_km as f64 * 1_000.0),
-                        0.0,
-                    )
+                    let radius_m = PlanetFactory::create_by_id(&anchor.planet_name)
+                        .map_or(6_371_000.0, |planet| planet.radius_km as f64 * 1_000.0);
+                    let position_body_fixed = anchor.coordinates.position_body_fixed(radius_m);
+                    (radius_m, 0.0, position_body_fixed.normalize_or_zero())
                 },
                 |(planet, terrain)| {
-                    (
-                        planet.domain_planet.radius_km as f64 * 1_000.0,
-                        terrain.source.sea_level_height_m(
-                            anchor.coordinates.latitude_deg,
-                            anchor.coordinates.longitude_deg,
-                        ),
-                    )
+                    let radius_m = planet.domain_planet.radius_km as f64 * 1_000.0;
+                    let latitude_deg = anchor.coordinates.latitude_deg;
+                    let longitude_deg = anchor.coordinates.longitude_deg;
+                    let height_m = terrain
+                        .source
+                        .sea_level_height_m(latitude_deg, longitude_deg);
+                    let normal_body_fixed = terrain_surface_normal_body_fixed(
+                        radius_m,
+                        latitude_deg,
+                        longitude_deg,
+                        |lat, lon| terrain.source.sea_level_height_m(lat, lon),
+                    );
+                    (radius_m, height_m, normal_body_fixed)
                 },
             );
         anchor.position_body_fixed_m = anchor
             .coordinates
             .position_body_fixed(planet_radius_m + sea_level_height_m);
+        if surface_normal_body_fixed_m.is_finite()
+            && surface_normal_body_fixed_m.length_squared() > 0.5
+        {
+            anchor.surface_normal_body_fixed_m = surface_normal_body_fixed_m.normalize();
+        } else {
+            anchor.surface_normal_body_fixed_m = anchor.position_body_fixed_m.normalize_or_zero();
+        }
         let position_m = body_fixed_to_planet_inertial(anchor.position_body_fixed_m, orientation);
+        let normal_m =
+            body_fixed_to_planet_inertial(anchor.surface_normal_body_fixed_m, orientation);
+        anchor.surface_normal_inertial_m =
+            if normal_m.is_finite() && normal_m.length_squared() > 0.5 {
+                normal_m.normalize()
+            } else {
+                position_m.normalize_or_zero()
+            };
         deck.state.position_m = position_m;
         deck.state.velocity_mps = surface_velocity_in_planet_inertial(position_m, orientation);
         deck.state.external_accel_mps2 = DVec3::ZERO;
@@ -276,6 +299,7 @@ pub fn resolve_drone_ship_deck_contact(
     mut touchdown_writer: MessageWriter<TouchdownEvent>,
     mut crash_writer: MessageWriter<CrashEvent>,
     ships: Query<&DroneShip>,
+    anchors: Query<&RecoveryDeckAnchor>,
     mut rockets: Query<(
         Entity,
         &mut DroneShipLandingTarget,
@@ -306,10 +330,22 @@ pub fn resolve_drone_ship_deck_contact(
         let Ok(ship) = ships.get(target.drone_ship) else {
             continue;
         };
-        let normal = ship.state.position_m.normalize_or_zero();
-        if normal.length_squared() < 0.5 {
+        let radial_normal = ship.state.position_m.normalize_or_zero();
+        if radial_normal.length_squared() < 0.5 {
             continue;
         }
+        // A floating deck is tangent to the local sea-level surface. On Earth
+        // this differs from the geocentric radius by up to ~0.19 degrees; using
+        // the radial direction as the deck plane would put one edge of a 25 m
+        // footprint several centimetres below the ocean surface, so a valid
+        // deck touchdown could be stolen by the sea-level contact instead.
+        let normal = anchors
+            .get(target.drone_ship)
+            .ok()
+            .map(|anchor| anchor.surface_normal_inertial_m)
+            .filter(|normal| normal.is_finite() && normal.length_squared() > 0.5)
+            .map(|normal| normal.normalize())
+            .unwrap_or(radial_normal);
         let lower_offset_world_m = rocket.dynamics.orientation * geometry.lower_extent_body_m();
         let contact_position_m = rocket.dynamics.position_m + lower_offset_world_m;
         let rotational_velocity_mps = (rocket.dynamics.orientation
@@ -592,6 +628,8 @@ mod tests {
                 planet_name: CelestialBodyId::earth(),
                 coordinates,
                 position_body_fixed_m: position_bf,
+                surface_normal_body_fixed_m: position_bf.normalize_or_zero(),
+                surface_normal_inertial_m: position_bf.normalize_or_zero(),
             },
         ));
 
@@ -710,6 +748,8 @@ mod tests {
                 planet_name: CelestialBodyId::earth(),
                 coordinates,
                 position_body_fixed_m: coordinates.position_body_fixed(earth_radius_m),
+                surface_normal_body_fixed_m: DVec3::X,
+                surface_normal_inertial_m: DVec3::X,
             },
         ));
 

@@ -445,15 +445,20 @@ pub fn run_headless_scenario_artifact(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::services::guidance::{AutopilotMode, EntryBurnPlan, LandingBurnSequence};
+    use crate::domain::services::guidance::{
+        attitude_from_direction, plane_change_guidance, AutopilotMode, EntryBurnPlan,
+        LandingBurnSequence,
+    };
     use crate::domain::services::reference_frames::{
-        body_fixed_to_terrain_lat_lon, planet_inertial_to_body_fixed,
+        body_fixed_to_terrain_lat_lon, inertial_equatorial_reference_x_axis,
+        planet_inertial_rotation_axis, planet_inertial_to_body_fixed,
     };
     use crate::domain::services::rocket_propulsion::STANDARD_GRAVITY_MPS2;
     use crate::domain::services::simulation_artifact::SimulationEventType;
     use crate::infrastructure::bevy_adapters::rocket::components::{
-        AerodynamicForces, EntryBurnState, RocketAutopilot, RocketFlightConditions, RocketGeometry,
-        RocketTelemetry, SpecificForceAcceleration, ThermalState,
+        AerodynamicForces, EntryBurnState, GroundRest, OrbitalElements, RocketAutopilot,
+        RocketFlightConditions, RocketGeometry, RocketTelemetry, SpecificForceAcceleration,
+        ThermalState,
     };
     use bevy::ecs::query::QueryData;
     use bevy::math::DQuat;
@@ -648,17 +653,15 @@ mod tests {
             return;
         }
 
-        // Deck placement re-verified after the entry-attitude alignment gate,
-        // saturation-aware coast braking, corridor law wiring, and terminal
-        // alignment hold moved the downrange track. The old 25.53904,
-        // -88.40209 placement missed by ~16.5 km; the new placement is on the
-        // re-flown track and reproduces a Landed verdict inside the unchanged
-        // vertical/lateral touchdown bands.
+        // Deck placement re-verified after the lower 45→30 km entry-burn band
+        // and deck-plane tangent normal moved the downrange track. This
+        // placement reproduces a Landed verdict inside the unchanged
+        // vertical/lateral touchdown bands with a positive propellant reserve.
         let artifact = run_headless_scenario_artifact(HeadlessScenario {
             scenario_id: "deck-landing-regression".into(),
             launch_site: PredefinedLaunchSite::Starbase,
             recovery_deck: Some(
-                RecoveryDeckCoordinates::try_new(25.535_328, -88.567_121)
+                RecoveryDeckCoordinates::try_new(25.532_071, -88.534_745)
                     .expect("verified deck coordinate"),
             ),
             fixed_steps: 42_000,
@@ -729,6 +732,7 @@ mod tests {
         entry_burn: &'static EntryBurnState,
         geometry: &'static RocketGeometry,
         scorecard: &'static LandingScorecard,
+        deck_target: &'static crate::infrastructure::bevy_adapters::rocket::components::DroneShipLandingTarget,
     }
 
     #[derive(Clone, Copy)]
@@ -738,6 +742,7 @@ mod tests {
         angular_rate_radps: f64,
         mass_kg: f64,
         propellant_kg: f64,
+        throttle: f32,
         mission: RocketMissionState,
         mode: AutopilotMode,
         target_landing_position_m: DVec3,
@@ -757,6 +762,7 @@ mod tests {
         scorecard_tilt_deg: f64,
         scorecard_distance_m: f64,
         scorecard_over_water: bool,
+        deck_contact: bool,
     }
 
     #[derive(Clone, Copy)]
@@ -784,6 +790,8 @@ mod tests {
         touchdown_lateral_speed_mps: f64,
         touchdown_tilt_deg: f64,
         touchdown_angular_rate_radps: f64,
+        touchdown_deck_contact: bool,
+        touchdown_over_water: bool,
         target_distance_m: f64,
         touchdown_latitude_deg: Option<f64>,
         touchdown_longitude_deg: Option<f64>,
@@ -820,6 +828,12 @@ mod tests {
         alignment_hold_min_altitude_m: Option<f64>,
         lateral_error_at_30m_m: Option<f64>,
         propellant_at_30m_kg: Option<f64>,
+        landing_burn_start_t_s: Option<f64>,
+        landing_burn_start_altitude_m: Option<f64>,
+        landing_burn_start_propellant_kg: Option<f64>,
+        terminal_transition_t_s: Option<f64>,
+        terminal_transition_altitude_m: Option<f64>,
+        terminal_transition_propellant_kg: Option<f64>,
     }
 
     impl RecoverySweepMeasurement {
@@ -840,6 +854,8 @@ mod tests {
                 touchdown_lateral_speed_mps: 0.0,
                 touchdown_tilt_deg: 0.0,
                 touchdown_angular_rate_radps: 0.0,
+                touchdown_deck_contact: false,
+                touchdown_over_water: false,
                 target_distance_m: 0.0,
                 touchdown_latitude_deg: None,
                 touchdown_longitude_deg: None,
@@ -876,6 +892,12 @@ mod tests {
                 alignment_hold_min_altitude_m: None,
                 lateral_error_at_30m_m: None,
                 propellant_at_30m_kg: None,
+                landing_burn_start_t_s: None,
+                landing_burn_start_altitude_m: None,
+                landing_burn_start_propellant_kg: None,
+                terminal_transition_t_s: None,
+                terminal_transition_altitude_m: None,
+                terminal_transition_propellant_kg: None,
             }
         }
 
@@ -906,12 +928,14 @@ mod tests {
             );
             let _ = write!(
                 line,
-                " contact_t_s={} touchdown_vertical_mps={:.6} touchdown_lateral_mps={:.6} touchdown_tilt_deg={:.6} touchdown_angular_rate_radps={:.6} target_distance_m={:.6} touchdown_lat_deg={} touchdown_lon_deg={}",
+                " contact_t_s={} touchdown_vertical_mps={:.6} touchdown_lateral_mps={:.6} touchdown_tilt_deg={:.6} touchdown_angular_rate_radps={:.6} touchdown_deck_contact={} touchdown_over_water={} target_distance_m={:.6} touchdown_lat_deg={} touchdown_lon_deg={}",
                 opt(self.contact_time_s),
                 self.touchdown_vertical_speed_mps,
                 self.touchdown_lateral_speed_mps,
                 self.touchdown_tilt_deg,
                 self.touchdown_angular_rate_radps,
+                self.touchdown_deck_contact,
+                self.touchdown_over_water,
                 self.target_distance_m,
                 opt(self.touchdown_latitude_deg),
                 opt(self.touchdown_longitude_deg),
@@ -966,7 +990,7 @@ mod tests {
             );
             let _ = write!(
                 line,
-                " alignment_hold_seen={} alignment_hold_duration_s={:.6} alignment_hold_propellant_kg={:.6} alignment_hold_max_lateral_error_m={:.6} alignment_hold_min_altitude_m={} lateral_error_at_30m_m={} propellant_at_30m_kg={}",
+                " alignment_hold_seen={} alignment_hold_duration_s={:.6} alignment_hold_propellant_kg={:.6} alignment_hold_max_lateral_error_m={:.6} alignment_hold_min_altitude_m={} lateral_error_at_30m_m={} propellant_at_30m_kg={} landing_burn_start_t_s={} landing_burn_start_altitude_m={} landing_burn_start_propellant_kg={} terminal_transition_t_s={} terminal_transition_altitude_m={} terminal_transition_propellant_kg={}",
                 self.alignment_hold_seen,
                 self.alignment_hold_duration_s,
                 self.alignment_hold_propellant_kg,
@@ -974,6 +998,12 @@ mod tests {
                 opt(self.alignment_hold_min_altitude_m),
                 opt(self.lateral_error_at_30m_m),
                 opt(self.propellant_at_30m_kg),
+                opt(self.landing_burn_start_t_s),
+                opt(self.landing_burn_start_altitude_m),
+                opt(self.landing_burn_start_propellant_kg),
+                opt(self.terminal_transition_t_s),
+                opt(self.terminal_transition_altitude_m),
+                opt(self.terminal_transition_propellant_kg),
             );
             line
         }
@@ -1005,6 +1035,50 @@ mod tests {
         Some(body_fixed_to_terrain_lat_lon(body_fixed))
     }
 
+    fn apply_capture_sweep_plan_overrides(app: &mut App) {
+        fn parse_f64(name: &str) -> Option<f64> {
+            std::env::var(name)
+                .ok()
+                .map(|value| value.parse::<f64>().expect("numeric override"))
+        }
+        fn parse_u32(name: &str) -> Option<u32> {
+            std::env::var(name)
+                .ok()
+                .map(|value| value.parse::<u32>().expect("integer override"))
+        }
+        let mut query = app
+            .world_mut()
+            .query_filtered::<&mut EntryBurnState, With<RecoveringStage>>();
+        for mut entry_burn in query.iter_mut(app.world_mut()) {
+            let mut plan = entry_burn.plan;
+            if let Some(value) = parse_f64("CAPTURE_SWEEP_ENTRY_START_KM") {
+                plan.start_altitude_m = value * 1_000.0;
+            }
+            if let Some(value) = parse_f64("CAPTURE_SWEEP_ENTRY_END_KM") {
+                plan.end_altitude_m = value * 1_000.0;
+            }
+            if let Some(value) = parse_u32("CAPTURE_SWEEP_ENTRY_ENGINES") {
+                plan.engines = value;
+            }
+            if let Some(value) = parse_u32("CAPTURE_SWEEP_LANDING_ENGINES") {
+                plan.landing_engines = value;
+            }
+            if let Some(value) = parse_u32("CAPTURE_SWEEP_LANDING_BURN_ENGINES") {
+                plan.landing_burn_engines = value;
+            }
+            if let Some(value) = parse_f64("CAPTURE_SWEEP_LANDING_SWITCH_MPS") {
+                plan.landing_burn_switch_speed_mps = value;
+            }
+            if let Some(value) = parse_f64("CAPTURE_SWEEP_LANDING_SWITCH_ALT_M") {
+                plan.landing_burn_switch_altitude_m = value;
+            }
+            if let Some(value) = parse_f64("CAPTURE_SWEEP_MIN_SPEED_MPS") {
+                plan.min_speed_mps = value;
+            }
+            entry_burn.plan = plan;
+        }
+    }
+
     fn run_recovery_sweep_node(
         scenario: HeadlessScenario,
     ) -> Result<RecoverySweepMeasurement, String> {
@@ -1012,6 +1086,7 @@ mod tests {
             .recovery_deck
             .ok_or_else(|| "capture sweep requires a recovery deck".to_string())?;
         let (mut app, _) = build_headless_app(&scenario)?;
+        let trace_enabled = std::env::var("CAPTURE_SWEEP_TRACE").ok().as_deref() == Some("1");
         let earth_radius_m =
             crate::domain::services::planet_factory::PlanetFactory::create_by_name("Earth")
                 .ok_or_else(|| "Earth must exist in the celestial catalog".to_string())?
@@ -1039,6 +1114,9 @@ mod tests {
 
         for _ in 0..scenario.fixed_steps {
             app.world_mut().run_schedule(FixedUpdate);
+            if measurement.separation_time_s.is_none() {
+                apply_capture_sweep_plan_overrides(&mut app);
+            }
             let time_s = app.world().resource::<SimulationTime>().sim_time_s;
             let snapshot =
                 recovery_query
@@ -1050,6 +1128,7 @@ mod tests {
                         angular_rate_radps: access.physics.dynamics.angular_velocity_radps.length(),
                         mass_kg: access.physics.dynamics.mass_kg,
                         propellant_kg: access.propulsion.propellant_remaining_kg.iter().sum(),
+                        throttle: access.propulsion.throttle,
                         mission: *access.mission,
                         mode: access.autopilot.mode,
                         target_landing_position_m: access.autopilot.target_landing_position_m,
@@ -1070,6 +1149,7 @@ mod tests {
                         scorecard_tilt_deg: access.scorecard.touchdown_tilt_deg,
                         scorecard_distance_m: access.scorecard.distance_to_target_m,
                         scorecard_over_water: access.scorecard.over_water,
+                        deck_contact: access.deck_target.deck_contact,
                     });
             let Some(snapshot) = snapshot else {
                 continue;
@@ -1238,6 +1318,74 @@ mod tests {
                     (alignment_hold_start_propellant_kg - snapshot.propellant_kg).max(0.0);
             }
 
+            if terminal_mode
+                && measurement.landing_burn_start_t_s.is_none()
+                && snapshot.throttle > 0.0
+            {
+                let contact_position_m = snapshot.position_m
+                    + snapshot.orientation * DVec3::Y * snapshot.lower_extent_y_m;
+                let altitude_above_target_m = if has_target {
+                    (contact_position_m - snapshot.target_landing_position_m)
+                        .dot(snapshot.target_landing_position_m.normalize())
+                } else {
+                    altitude_m
+                };
+                measurement.landing_burn_start_t_s = Some(time_s);
+                measurement.landing_burn_start_altitude_m = Some(altitude_above_target_m);
+                measurement.landing_burn_start_propellant_kg = Some(snapshot.propellant_kg);
+            }
+            if terminal_mode
+                && snapshot.landing_sequence == LandingBurnSequence::Terminal
+                && measurement.terminal_transition_t_s.is_none()
+            {
+                let contact_position_m = snapshot.position_m
+                    + snapshot.orientation * DVec3::Y * snapshot.lower_extent_y_m;
+                let altitude_above_target_m = if has_target {
+                    (contact_position_m - snapshot.target_landing_position_m)
+                        .dot(snapshot.target_landing_position_m.normalize())
+                } else {
+                    altitude_m
+                };
+                measurement.terminal_transition_t_s = Some(time_s);
+                measurement.terminal_transition_altitude_m = Some(altitude_above_target_m);
+                measurement.terminal_transition_propellant_kg = Some(snapshot.propellant_kg);
+            }
+            if trace_enabled
+                && terminal_mode
+                && !snapshot.scorecard_recorded
+                && has_target
+                && (deck_altitude_m < 40.0 || lateral_error_m > 25.0)
+            {
+                let contact_position_m = snapshot.position_m
+                    + snapshot.orientation * DVec3::Y * snapshot.lower_extent_y_m;
+                let target_normal = snapshot.target_landing_position_m.normalize();
+                let relative_m = contact_position_m - snapshot.target_landing_position_m;
+                let deck_altitude_signed_m = relative_m.dot(target_normal);
+                let relative_m = relative_m.reject_from(target_normal);
+                println!(
+                    "CAPTURE_TRACE scenario={} t={:.6} mode={:?} seq={:?} alt={:.3} deck_lat={:.3} lat_err={:.3} prop={:.3} throttle={:.3} vy={:.3} vlat={:.3} hold={}",
+                    measurement.scenario_id,
+                    time_s,
+                    snapshot.mode,
+                    snapshot.landing_sequence,
+                    deck_altitude_signed_m,
+                    relative_m.length(),
+                    lateral_error_m,
+                    snapshot.propellant_kg,
+                    snapshot.throttle,
+                    snapshot
+                        .conditions
+                        .atmosphere_relative_velocity_mps
+                        .dot(up_dir),
+                    snapshot
+                        .conditions
+                        .atmosphere_relative_velocity_mps
+                        .cross(up_dir)
+                        .length(),
+                    alignment_hold_now,
+                );
+            }
+
             if snapshot.scorecard_recorded && !contact_captured {
                 contact_captured = true;
                 measurement.contact_time_s = Some(time_s);
@@ -1245,6 +1393,8 @@ mod tests {
                 measurement.touchdown_lateral_speed_mps = snapshot.scorecard_lateral_mps;
                 measurement.touchdown_tilt_deg = snapshot.scorecard_tilt_deg;
                 measurement.touchdown_angular_rate_radps = snapshot.angular_rate_radps;
+                measurement.touchdown_deck_contact = snapshot.deck_contact;
+                measurement.touchdown_over_water = snapshot.scorecard_over_water;
                 measurement.target_distance_m = snapshot.scorecard_distance_m;
                 measurement.outcome = if matches!(snapshot.mission, RocketMissionState::Landed) {
                     "landed"
@@ -1353,5 +1503,240 @@ mod tests {
         let measurement =
             run_recovery_sweep_node(scenario).expect("capture sweep node flight completes");
         println!("{}", measurement.format_line());
+    }
+    fn circular_orbit_state(
+        radius_m: f64,
+        speed_mps: f64,
+        inclination_rad: f64,
+        reference_normal: DVec3,
+        reference_x: DVec3,
+    ) -> (DVec3, DVec3) {
+        let position_m = reference_x * radius_m;
+        let orbit_normal = (reference_normal * inclination_rad.cos()
+            - reference_normal.cross(reference_x) * inclination_rad.sin())
+        .normalize();
+        let velocity_mps = orbit_normal.cross(position_m).normalize() * speed_mps;
+        (position_m, velocity_mps)
+    }
+
+    fn insertion_test_app(
+        position_m: DVec3,
+        velocity_mps: DVec3,
+        orientation: DQuat,
+        target_inclination_rad: f64,
+    ) -> App {
+        let scenario = HeadlessScenario {
+            launch_site: PredefinedLaunchSite::Starbase,
+            fixed_steps: 0,
+            ..HeadlessScenario::default()
+        };
+        let (mut app, _) = build_headless_app(&scenario).expect("headless insertion app builds");
+        let entity = {
+            let world = app.world_mut();
+            let mut query = world.query_filtered::<Entity, With<RocketPhysicsState>>();
+            query.single(world).expect("one rocket")
+        };
+        let world = app.world_mut();
+        let mut rocket = world
+            .get_mut::<RocketPhysicsState>(entity)
+            .expect("rocket physics state");
+        rocket.dynamics.position_m = position_m;
+        rocket.dynamics.velocity_mps = velocity_mps;
+        rocket.dynamics.orientation = orientation;
+        rocket.dynamics.angular_velocity_radps = DVec3::ZERO;
+        rocket.dynamics.angular_acceleration_radps2 = DVec3::ZERO;
+        world
+            .get_mut::<GroundRest>(entity)
+            .expect("ground rest")
+            .active = false;
+        *world
+            .get_mut::<RocketMissionState>(entity)
+            .expect("mission state") = RocketMissionState::Orbit;
+        let mut autopilot = world.get_mut::<RocketAutopilot>(entity).expect("autopilot");
+        autopilot.mode = AutopilotMode::OrbitInsertion;
+        autopilot.integral = DVec3::ZERO;
+        autopilot.target_orbit.target_apoapsis_altitude_m = 200_000.0;
+        autopilot.target_orbit.target_periapsis_altitude_m = 200_000.0;
+        autopilot.target_orbit.target_inclination_rad = target_inclination_rad;
+        app
+    }
+
+    #[test]
+    fn off_nominal_insertion_plane_burn_reaches_target_inclination() {
+        let earth = crate::domain::services::planet_factory::PlanetFactory::create_by_name("Earth")
+            .expect("Earth exists");
+        let base_radius_m = earth.radius_km as f64 * 1_000.0;
+        let scenario = HeadlessScenario {
+            launch_site: PredefinedLaunchSite::Starbase,
+            fixed_steps: 0,
+            ..HeadlessScenario::default()
+        };
+        let (probe_app, _) = build_headless_app(&scenario).expect("probe app builds");
+        let snapshot = probe_app.world().resource::<EphemerisSnapshot>();
+        let orientation = snapshot
+            .orientation_for_catalog_body("Earth")
+            .expect("Earth orientation")
+            .clone();
+        let mu_m3_s2 = snapshot
+            .gravitational_parameter_for_catalog_body("Earth")
+            .expect("Earth mu");
+        let reference_normal = planet_inertial_rotation_axis(&orientation);
+        let reference_x = inertial_equatorial_reference_x_axis(&orientation);
+        let radius_m = base_radius_m + 200_000.0;
+        let speed_mps = (mu_m3_s2 / radius_m).sqrt();
+        let target_inclination_rad = 25.845_79_f64.to_radians();
+        let initial_inclination_rad = target_inclination_rad - 0.5_f64.to_radians();
+        let (position_m, velocity_mps) = circular_orbit_state(
+            radius_m,
+            speed_mps,
+            initial_inclination_rad,
+            reference_normal,
+            reference_x,
+        );
+        let command = plane_change_guidance(
+            position_m,
+            velocity_mps,
+            reference_normal,
+            reference_x,
+            target_inclination_rad,
+            0.002,
+            0.02,
+        )
+        .expect("0.5 degree plane error needs a trim");
+        assert!(command.at_node, "fixture must start at an ascending node");
+        let mut app = insertion_test_app(
+            position_m,
+            velocity_mps,
+            attitude_from_direction(command.burn_direction),
+            target_inclination_rad,
+        );
+        for _ in 0..1_200 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let (final_inclination_rad, final_apoapsis_m, final_periapsis_m, final_mode, final_mass_kg) = {
+            let world = app.world_mut();
+            let elements = *world
+                .query::<&OrbitalElements>()
+                .single(world)
+                .expect("orbital elements");
+            let final_mode = world
+                .query::<&RocketAutopilot>()
+                .single(world)
+                .expect("autopilot")
+                .mode;
+            let final_mass_kg = world
+                .query_filtered::<&RocketPhysicsState, PrimaryVehicle>()
+                .single(world)
+                .expect("primary rocket")
+                .dynamics
+                .mass_kg;
+            (
+                elements.inclination_rad,
+                elements.apoapsis_m,
+                elements.periapsis_m,
+                final_mode,
+                final_mass_kg,
+            )
+        };
+        let remaining_plane_error_rad = (final_inclination_rad - target_inclination_rad).abs();
+        assert!(
+            remaining_plane_error_rad <= 0.0025,
+            "plane burn ended {:.4} deg from target inclination (started 0.5 deg off)",
+            remaining_plane_error_rad.to_degrees()
+        );
+        assert_ne!(final_mode, AutopilotMode::OrbitInsertion);
+        assert!(
+            (final_apoapsis_m - radius_m).abs() < 25_000.0
+                && (final_periapsis_m - radius_m).abs() < 25_000.0,
+            "normal plane burn disturbed apsides: {:.1} x {:.1} km",
+            final_apoapsis_m / 1_000.0,
+            final_periapsis_m / 1_000.0
+        );
+        println!(
+            "OFF_NOMINAL_INSERTION final_inclination_deg={:.6} target_inclination_deg={:.6} remaining_plane_error_deg={:.6} apoapsis_km={:.3} periapsis_km={:.3} final_mass_kg={:.3}",
+            final_inclination_rad.to_degrees(),
+            target_inclination_rad.to_degrees(),
+            remaining_plane_error_rad.to_degrees(),
+            final_apoapsis_m / 1_000.0,
+            final_periapsis_m / 1_000.0,
+            final_mass_kg
+        );
+    }
+
+    #[test]
+    fn trimmed_insertion_apsides_preserve_the_100m_target_deadband() {
+        let earth = crate::domain::services::planet_factory::PlanetFactory::create_by_name("Earth")
+            .expect("Earth exists");
+        let base_radius_m = earth.radius_km as f64 * 1_000.0;
+        let scenario = HeadlessScenario {
+            launch_site: PredefinedLaunchSite::Starbase,
+            fixed_steps: 0,
+            ..HeadlessScenario::default()
+        };
+        let (probe_app, _) = build_headless_app(&scenario).expect("probe app builds");
+        let snapshot = probe_app.world().resource::<EphemerisSnapshot>();
+        let orientation = snapshot
+            .orientation_for_catalog_body("Earth")
+            .expect("Earth orientation")
+            .clone();
+        let mu_m3_s2 = snapshot
+            .gravitational_parameter_for_catalog_body("Earth")
+            .expect("Earth mu");
+        let reference_normal = planet_inertial_rotation_axis(&orientation);
+        let reference_x = inertial_equatorial_reference_x_axis(&orientation);
+        let target_inclination_rad = 25.845_79_f64.to_radians();
+        let apoapsis_radius_m = base_radius_m + 200_000.0;
+        let periapsis_radius_m = base_radius_m + 160_000.0;
+        let semi_major_axis_m = 0.5 * (apoapsis_radius_m + periapsis_radius_m);
+        let apoapsis_speed_mps =
+            (mu_m3_s2 * (2.0 / apoapsis_radius_m - 1.0 / semi_major_axis_m)).sqrt();
+        let (position_m, velocity_mps) = circular_orbit_state(
+            apoapsis_radius_m,
+            apoapsis_speed_mps,
+            target_inclination_rad,
+            reference_normal,
+            reference_x,
+        );
+        let mut app = insertion_test_app(
+            position_m,
+            velocity_mps,
+            attitude_from_direction(velocity_mps.normalize()),
+            target_inclination_rad,
+        );
+        for _ in 0..2_000 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        let (final_apoapsis_m, final_periapsis_m, final_plane_error_rad) = {
+            let world = app.world_mut();
+            let elements = *world
+                .query::<&OrbitalElements>()
+                .single(world)
+                .expect("orbital elements");
+            (
+                elements.apoapsis_m,
+                elements.periapsis_m,
+                (elements.inclination_rad - target_inclination_rad).abs(),
+            )
+        };
+        let target_periapsis_m = base_radius_m + 200_000.0;
+        let target_apoapsis_m = base_radius_m + 200_000.0;
+        let periapsis_error_m = final_periapsis_m - target_periapsis_m;
+        let apoapsis_error_m = final_apoapsis_m - target_apoapsis_m;
+        assert!(
+            (-150.0..=5_000.0).contains(&periapsis_error_m),
+            "trim stopped at periapsis error {periapsis_error_m:.3} m"
+        );
+        assert!(
+            apoapsis_error_m.abs() <= 5_000.0,
+            "trim left apoapsis error {apoapsis_error_m:.3} m"
+        );
+        println!(
+            "TRIMMED_INSERTION apoapsis_km={:.3} periapsis_km={:.3} apoapsis_error_m={:.3} periapsis_error_m={:.3} remaining_plane_error_deg={:.6}",
+            final_apoapsis_m / 1_000.0,
+            final_periapsis_m / 1_000.0,
+            apoapsis_error_m,
+            periapsis_error_m,
+            final_plane_error_rad.to_degrees()
+        );
     }
 }

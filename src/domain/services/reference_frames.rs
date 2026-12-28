@@ -1156,6 +1156,58 @@ pub fn enu_basis(latitude_deg: f64, longitude_deg: f64) -> (DVec3, DVec3, DVec3)
     }
 }
 
+/// Outward unit normal of a radial terrain surface whose sea-level radius is
+/// `base_radius_m + radial_height_m(lat, lon)`.
+///
+/// The terrain convention represents a height field as a radial offset from
+/// the mean sphere at terrain-radial latitude/longitude. Where the datum's
+/// radial height changes with latitude (WGS-84 ellipsoid offset), the local
+/// surface normal is not radial: it follows the slope of that height field.
+/// That tilt is small (~0.19° maximum) but matters at metre-scale contact
+/// tests such as a floating recovery deck. Non-finite inputs or degenerate
+/// gradients fail closed to the radial direction.
+pub fn terrain_surface_normal_body_fixed(
+    base_radius_m: f64,
+    latitude_deg: f64,
+    longitude_deg: f64,
+    radial_height_m: impl Fn(f64, f64) -> f64,
+) -> DVec3 {
+    let (east, north, up) = enu_basis(latitude_deg, longitude_deg);
+    if up.length_squared() <= 0.5
+        || !base_radius_m.is_finite()
+        || base_radius_m <= 0.0
+        || latitude_deg.abs() >= 89.9
+    {
+        return up;
+    }
+    let latitude_rad = latitude_deg.to_radians();
+    let step_rad = 1.0e-5_f64;
+    let step_deg = step_rad.to_degrees();
+    let radius_m = base_radius_m + radial_height_m(latitude_deg, longitude_deg);
+    if !radius_m.is_finite() || radius_m <= 0.0 {
+        return up;
+    }
+    let height_north_of_south = radial_height_m(latitude_deg + step_deg, longitude_deg)
+        - radial_height_m(latitude_deg - step_deg, longitude_deg);
+    let height_east_of_west = radial_height_m(latitude_deg, longitude_deg + step_deg)
+        - radial_height_m(latitude_deg, longitude_deg - step_deg);
+    if !height_north_of_south.is_finite() || !height_east_of_west.is_finite() {
+        return up;
+    }
+    let cos_latitude = latitude_rad.cos();
+    if cos_latitude.abs() <= 1.0e-9 {
+        return up;
+    }
+    let d_h_d_lat = height_north_of_south / (2.0 * step_rad);
+    let d_h_d_lon = height_east_of_west / (2.0 * step_rad);
+    let normal = up * radius_m - north * d_h_d_lat - east * (d_h_d_lon / cos_latitude);
+    if normal.is_finite() && normal.length_squared() > 1.0e-24 {
+        normal.normalize()
+    } else {
+        up
+    }
+}
+
 /// Convert a body-fixed position to local tangent meters relative to a
 /// geodetic origin.
 ///
@@ -1678,6 +1730,36 @@ mod tests {
                 GeodeticDatum::Ellipsoid { .. }
             ));
         }
+    }
+
+    #[test]
+    fn terrain_surface_normal_tilts_with_the_radial_height_gradient() {
+        let base_radius = 6_371_000.0;
+        let constant = terrain_surface_normal_body_fixed(base_radius, 25.5, -88.5, |_, _| 0.0);
+        let (_, _, radial) = enu_basis(25.5, -88.5);
+        assert!((constant - radial).length() < 1e-12);
+        // WGS-84-like north-decreasing radial offset tilts the normal poleward.
+        let tilted = terrain_surface_normal_body_fixed(base_radius, 25.5, -88.5, |lat, _| {
+            -20_000.0 * lat.to_radians().sin().powi(2)
+        });
+        let (_, north, _) = enu_basis(25.5, -88.5);
+        assert!(tilted.dot(north) > 0.0);
+        assert!((tilted.length() - 1.0).abs() < 1e-12);
+        let (_, south_north, _) = enu_basis(-25.5, -88.5);
+        let tilted_south =
+            terrain_surface_normal_body_fixed(base_radius, -25.5, -88.5, |lat, _| {
+                -20_000.0 * lat.to_radians().sin().powi(2)
+            });
+        assert!(tilted_south.dot(south_north) < 0.0);
+        // Degenerate inputs fail closed to the radial direction.
+        assert!(
+            (terrain_surface_normal_body_fixed(0.0, 25.5, -88.5, |_, _| 0.0) - radial).length()
+                < 1e-12
+        );
+        assert!(
+            terrain_surface_normal_body_fixed(base_radius, 25.5, -88.5, |_, _| f64::NAN)
+                .is_finite()
+        );
     }
 
     #[test]

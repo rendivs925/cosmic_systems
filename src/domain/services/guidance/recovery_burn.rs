@@ -44,12 +44,15 @@ pub struct EntryBurnPlan {
 }
 
 impl EntryBurnPlan {
-    /// Falcon 9-class downrange entry: three engines from 70 km to 38 km, then
-    /// the center engine for terminal descent. The altitudes are the same
-    /// order as the flown profile recorded in the scientific-correctness audit.
+    /// Falcon 9-class downrange entry: three engines from 45 km to 30 km, then
+    /// the center engine for terminal descent. The lower band lets drag during
+    /// the burn and the denser air immediately below it contribute deceleration
+    /// while keeping the measured entry peak within the same band as the old
+    /// 70→55 km profile; it also preserves about 0.5 t of landing propellant.
+    /// The band remains representative, not a vendor-published flight profile.
     pub const FALCON9_DOWNRANGE: Self = Self {
-        start_altitude_m: 70_000.0,
-        end_altitude_m: 55_000.0,
+        start_altitude_m: 45_000.0,
+        end_altitude_m: 30_000.0,
         engines: 3,
         landing_engines: 1,
         landing_burn_engines: 3,
@@ -160,22 +163,22 @@ mod tests {
             EntryBurnCommand::Coast
         );
         assert_eq!(
-            sequence.advance(69_000.0, -600.0, 2_300.0, 0.0, &plan),
+            sequence.advance(44_000.0, -600.0, 2_300.0, 0.0, &plan),
             EntryBurnCommand::Burn
         );
         assert!(sequence.started);
         // Climbing back above the start gate must not cancel a latched burn.
         assert_eq!(
-            sequence.advance(72_000.0, 100.0, 2_000.0, 0.0, &plan),
+            sequence.advance(47_000.0, 100.0, 2_000.0, 0.0, &plan),
             EntryBurnCommand::Burn
         );
         assert_eq!(
-            sequence.advance(37_000.0, -800.0, 1_800.0, 0.0, &plan),
+            sequence.advance(29_000.0, -800.0, 1_800.0, 0.0, &plan),
             EntryBurnCommand::Complete
         );
         assert!(sequence.complete);
         assert_eq!(
-            sequence.advance(69_000.0, -600.0, 2_300.0, 0.0, &plan),
+            sequence.advance(44_000.0, -600.0, 2_300.0, 0.0, &plan),
             EntryBurnCommand::Complete,
             "cutoff must be one-way"
         );
@@ -187,7 +190,7 @@ mod tests {
         for (radial_speed, airspeed) in [(200.0, 2_400.0), (-500.0, 400.0)] {
             let mut sequence = EntryBurnSequence::default();
             assert_eq!(
-                sequence.advance(65_000.0, radial_speed, airspeed, 0.0, &plan),
+                sequence.advance(44_000.0, radial_speed, airspeed, 0.0, &plan),
                 EntryBurnCommand::Coast
             );
             assert!(!sequence.started);
@@ -208,14 +211,14 @@ mod tests {
 
             let mut sequence = EntryBurnSequence::default();
             assert_eq!(
-                sequence.advance(69_000.0, bad, 2_300.0, 0.0, &plan),
+                sequence.advance(44_000.0, bad, 2_300.0, 0.0, &plan),
                 EntryBurnCommand::Coast
             );
             assert!(!sequence.started);
 
             let mut sequence = EntryBurnSequence::default();
             assert_eq!(
-                sequence.advance(69_000.0, -600.0, bad, 0.0, &plan),
+                sequence.advance(44_000.0, -600.0, bad, 0.0, &plan),
                 EntryBurnCommand::Coast
             );
             assert!(!sequence.started);
@@ -269,7 +272,7 @@ mod tests {
                 complete: false,
             };
             assert_eq!(
-                started.advance(64_000.0, -600.0, 2_300.0, 0.0, &corrupt_plan),
+                started.advance(32_000.0, -600.0, 2_300.0, 0.0, &corrupt_plan),
                 EntryBurnCommand::Complete
             );
             assert!(started.complete);
@@ -280,24 +283,24 @@ mod tests {
     fn entry_burn_waits_for_retrograde_alignment_before_lighting() {
         let plan = EntryBurnPlan::FALCON9_DOWNRANGE;
         let mut sequence = EntryBurnSequence::default();
-        // Inside the altitude/speed gate but 135° off retrograde: the measured
-        // misaligned 70 km ignition condition must coast, not burn prograde.
+        // Inside the altitude/speed gate but 135° off retrograde: the misaligned
+        // ignition condition must coast, not burn prograde.
         assert_eq!(
-            sequence.advance(69_000.0, -600.0, 2_300.0, 135.0_f64.to_radians(), &plan),
+            sequence.advance(44_000.0, -600.0, 2_300.0, 135.0_f64.to_radians(), &plan),
             EntryBurnCommand::Coast
         );
         assert!(!sequence.started);
         // Once the attitude loop points the engine retrograde the same gate
         // latches and burns.
         assert_eq!(
-            sequence.advance(69_000.0, -600.0, 2_300.0, 2.0_f64.to_radians(), &plan),
+            sequence.advance(44_000.0, -600.0, 2_300.0, 2.0_f64.to_radians(), &plan),
             EntryBurnCommand::Burn
         );
         assert!(sequence.started);
         // Non-finite attitude error fails closed before ignition.
         let mut bad = EntryBurnSequence::default();
         assert_eq!(
-            bad.advance(69_000.0, -600.0, 2_300.0, f64::NAN, &plan),
+            bad.advance(44_000.0, -600.0, 2_300.0, f64::NAN, &plan),
             EntryBurnCommand::Coast
         );
         assert!(!bad.started);
@@ -308,7 +311,7 @@ mod tests {
         let plan = EntryBurnPlan::FALCON9_DOWNRANGE;
         let mut sequence = EntryBurnSequence::default();
         assert_eq!(
-            sequence.advance(30_000.0, -200.0, 900.0, 0.0, &plan),
+            sequence.advance(20_000.0, -200.0, 900.0, 0.0, &plan),
             EntryBurnCommand::Complete
         );
         assert!(sequence.complete);

@@ -432,7 +432,24 @@ pub fn guidance_system(
         let core_burning = propulsion
             .active_core_stage()
             .is_some_and(|stage| stage.has_running_engines());
+        // Off-nominal plane correction shares the insertion mode with the
+        // apsides trims. The target state acceptance predicate intentionally
+        // keeps a wide ±2° inclination band for legacy compatibility, so it
+        // can be true before the much tighter 0.002 rad plane trim has run.
+        // Require the plane law to report no remaining correction before
+        // ending OrbitInsertion; otherwise a 0.5° off-nominal insertion would
+        // be accepted immediately and never execute the node burn.
+        let plane_change_command = plane_change_guidance(
+            position_m,
+            inertial_velocity_mps,
+            rotation_axis,
+            reference_x_axis,
+            autopilot.target_orbit.target_inclination_rad,
+            INSERTION_PLANE_TOLERANCE_RAD,
+            INSERTION_NODE_HALF_WIDTH_RAD,
+        );
         if target_orbit_reached
+            && plane_change_command.is_none()
             && *mission_state == RocketMissionState::Orbit
             && autopilot.mode == AutopilotMode::OrbitInsertion
             && !core_burning
@@ -603,16 +620,8 @@ pub fn guidance_system(
                 // apsides. The nominal target plane is preserved (current line
                 // of nodes), so this capability is inert when the ascent is
                 // already inside the plane tolerance.
-                let plane_change = plane_change_guidance(
-                    position_m,
-                    inertial_velocity_mps,
-                    rotation_axis,
-                    reference_x_axis,
-                    autopilot.target_orbit.target_inclination_rad,
-                    INSERTION_PLANE_TOLERANCE_RAD,
-                    INSERTION_NODE_HALF_WIDTH_RAD,
-                )
-                .filter(|command| command.at_node && command.delta_v_mps > 1.0e-3);
+                let plane_change = plane_change_command
+                    .filter(|command| command.at_node && command.delta_v_mps > 1.0e-3);
                 if let Some(command) = plane_change {
                     commands.target_attitude = attitude_from_direction(command.burn_direction);
                     commands.throttle_cmd = 1.0;
