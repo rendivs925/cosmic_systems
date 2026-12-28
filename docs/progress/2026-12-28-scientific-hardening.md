@@ -65,7 +65,7 @@ game-MVP OpenSpec lanes were not touched.
 ```text
 cargo fmt --check                                      clean
 git diff --check                                       clean
-full --lib suite (Android profile test binary)         1614 passed, 0 failed, 1 ignored
+full --lib suite (Android profile test binary)         1614 passed, 0 failed, 2 ignored
 committed flight baselines                             unchanged / passing (inside full suite)
 cargo_android.sh clippy --lib --tests --features dem   0 errors; 5 pre-existing test warnings
 debug APK rebuilt                                      android/app/build/outputs/apk/debug/app-debug.apk (412 MB)
@@ -78,6 +78,90 @@ run with `LD_LIBRARY_PATH=/data/data/com.termux/files/usr/lib CARGO_MANIFEST_DIR
 The earlier 7 failures were the missing terrain payload/Papua/overview/scatter
 fixtures plus the now-exposed stale probe assertions and non-camera datum
 placement; all are resolved and the count rose from 1598 passing to 1614 passing.
+
+## Post-change capture-envelope and flight measurement sweep (2026-12-28)
+
+The hardening changes had re-flown only the single deck regression. A per-tick
+headless harness (`measure_recovery_capture_node`, ignored by default) was
+added in `src/application/headless_scenario.rs` so the recovering stage's own
+physics state is sampled every fixed tick rather than inferred from the
+primary-only artifact. It records touchdown/reserve, entry peaks, entry-burn
+gating and alignment, per-vehicle RCS draw, and terminal-alignment hold cost.
+The harness requires `--features dem` and the Earth DEM payload.
+
+Grid basis: 25 placements at `Δalong`, `Δcross ∈ {-50, -25, 0, +25, +50}` m
+around the current verified deck `25.535328, -88.567121` (terrain-radial),
+25 m spacing. `+along` is the local tangent direction from Starbase to the deck
+(bearing ≈ 94.16°; ENU `E 0.99737, N -0.07250`), `+cross` is perpendicular to
+the right of down-track (bearing ≈ 184.16°; ENU `E -0.07250, N -0.99737`).
+Offsets use the terrain radial sphere (`R = 6,371,000 m`) and are normalized
+back to terrain lat/lon. Each node flew 42,000 fixed steps (656.25 s) at 64 Hz.
+The nominal node reproduced its final reserve, contact time, touchdown speeds,
+entry peaks, RCS draw and entry-burn timing identically at the reported
+precision in independent processes.
+
+Capture results (`Landed` is the mission verdict; reserve is final stage-1
+propellant):
+
+| Δalong \ Δcross | −50 | −25 | 0 | +25 | +50 |
+| ---: | --- | --- | --- | --- | --- |
+| −50 | Crash 0.0 kg | Crash 0.0 kg | Crash 0.0 kg | Crash 0.0 kg | Crash 0.0 kg |
+| −25 | Crash 0.0 kg | **Landed 0.0 kg** | **Landed 0.0 kg** | Crash 0.0 kg | Crash 0.0 kg |
+| 0 | Crash 0.0 kg | Crash 53.7 kg | **Landed 58.4 kg** | Crash 0.0 kg | Crash 0.0 kg |
+| +25 | Crash 0.0 kg | Crash 0.0 kg | Crash 0.0 kg | Crash 0.0 kg | Crash 0.0 kg |
+| +50 | Crash 0.0 kg | Crash 0.0 kg | Crash 0.0 kg | Crash 0.0 kg | Crash 0.0 kg |
+
+Reading it honestly:
+
+- **3/25 nodes (12 %) end `Landed`; only the nominal centre (1/25, 4 %) has
+  positive reserve and a soft touchdown inside the verified 0.5–2.5 m/s band.**
+  Nominal: 1.386946 m/s vertical, 0.676612 m/s lateral, 0.312172° tilt,
+  2.676944 m target offset, touchdown at 25.535351, −88.567194, **58.385132 kg**
+  left at T+531.453 s.
+- The two other `Landed` nodes, at (−25, −25) and (−25, 0), had **0.0 kg left**
+  and touched down at 3.742 / 0.949 m/s and 3.430 / 0.195 m/s (vertical /
+  lateral). Both pass the unchanged 5 m/s default touchdown criterion and gear
+  energy check, but sit outside the verified soft-touchdown band and carry no
+  reserve.
+- **The legacy ~50 m × 50 m envelope and three-deck placement set are
+  superseded.** With the aligned entry burn the only positive-margin node in
+  this 25-point grid is the verified centre itself; both zero-reserve landings
+  are 25 m neighbours up-track. No +along or +cross node lands.
+- Of the 22 non-landed nodes, 21 ended with 0 kg propellant. The remaining node
+  at (0, −25) ended non-landed while retaining 53.7 kg, at 13.211 m target
+  offset, 1.389 m/s vertical, 1.110 m/s lateral and 0.075 rad/s body rate; it
+  is recorded as the one non-propellant-exhaustion failure in this grid.
+
+Nominal-node flight metrics:
+
+| quantity | measured |
+| --- | ---: |
+| entry peak dynamic pressure | **241.75 kPa** at T+485.781 s, 16.643 km, Mach 4.761 |
+| entry peak load factor (specific force) | **10.054 g** at T+485.781 s, 16.643 km |
+| entry peak heat flux | 252.31 kW/m² at T+478.859 s, 23.540 km |
+| entry-burn gate eligible → ignition | 439.953 → 439.969 s (0.015625 s wait) |
+| entry-burn ignition | 69.971 km, 2,679.29 m/s, alignment 2.161°, 14,647.46 kg aboard |
+| entry-burn cutoff | 54.968 km, 2,233.37 m/s, alignment 0.205°, 3,408.44 kg aboard |
+| entry-burn duration / Δv / propellant | 12.50 s / 445.93 m/s / **11,239.02 kg** |
+| apogee | 165.869 km |
+| coast RCS draw (separation → entry ignition) | **352.089 kg** (total 353.073 kg) |
+| terminal alignment error at 30 m | 8.103 m; propellant 911.075 kg; hold not triggered |
+| final reserve / mass | **58.385 kg** / 25,649.743 kg |
+
+- Entry peaks improved from the legacy 284.9 kPa / 11.51 g to **241.8 kPa /
+  10.05 g**, but still exceed the declared 4 g / 50 kPa corridor by 2.5× / 4.8×.
+  The peak occurs at T+485.781 s in the unpowered entry coast; heat flux
+  remains inside 1 MW/m².
+- The saturation-aware coast law cut RCS draw from 504.803 kg to **352.089 kg**
+  (−152.7 kg, −30.3 %). The aligned entry burn now runs to the same 70→55 km
+  altitude band and removes 445.9 m/s rather than the legacy net 287 m/s, but
+  spends **11,239 kg** versus the legacy 10,255 kg. That extra entry-burn spend
+  is the dominant reason nominal reserve fell from the legacy 625.553 kg to
+  58.385 kg (landing burn from cutoff was 3,350.1 kg).
+- The terminal-alignment hold was **not** triggered on the nominal node. It was
+  triggered on **21/25** off-nominal nodes, lasting 4.203–10.593 s and costing
+  557.1–1,061.2 kg of propellant; all 21 ended non-landed with 0 kg left. With
+  only 58.4 kg nominal reserve, any alignment hold exhausts the landing budget.
 
 ## Remaining limits recorded in the audit
 

@@ -2,6 +2,19 @@
 
 Current as of `c43e98d` (2026-12-01, version 0.3.19).
 
+**2026-12-28 scientific-correctness hardening and flight sweep:** entry-burn
+ignition now waits for 5° retrograde alignment, coast attitude uses saturation-aware
+braking, the 4 g / 50 kPa corridor law is wired into `EntryDescent`, terminal
+alignment holds above the deck, splashdown records water-entry semantics,
+insertion deadband is 100 m with off-nominal plane change, terrain payload
+datum handling and fixtures were corrected, and the Falcon guide was date-pinned.
+The post-change 5 × 5 deck sweep around `25.535328, -88.567121` records 3/25
+`Landed`, only the nominal centre with positive reserve (58.4 kg); entry peaks
+fall to 10.05 g / 241.8 kPa (still above the declared corridor) and coast RCS
+falls to 352.1 kg. Full method and tables are in
+[`2026-12-28-scientific-hardening.md`](2026-12-28-scientific-hardening.md);
+the audit entry is SC-79.
+
 **2026-12-02 telemetry correctness pass:** pad G-load, speed frames, staged
 delta-v, open-orbit periapsis, MSL/AGL datums, flow angles and the blackout
 threshold were corrected. Evidence and test counts are in
@@ -213,8 +226,9 @@ payload, which is a dataset gap, not a code failure.
 
 ## What is verified
 
-- **Flight:** ascent, LEO insertion, staging, entry and three downrange deck
-  landings are regression-locked with recorded summary values.
+- **Flight:** ascent, LEO insertion, staging, entry and the re-placed downrange
+  deck landing are regression-locked with recorded summary values; the
+  2026-12-28 5 × 5 sweep records the current bounded capture window.
 - **Rendering:** the ten-scene matrix in [`visual_matrix.json`](visual_matrix.json)
   passes on the reference capture path. [`VISUAL_EVIDENCE.md`](VISUAL_EVIDENCE.md)
   records the commit for every frame.
