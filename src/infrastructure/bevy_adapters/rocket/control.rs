@@ -10,7 +10,8 @@ use super::events::{EngineCutoffEvent, EngineIgnitionEvent};
 use crate::domain::entities::rocket::EngineState;
 use crate::domain::game::command_authority::{CommandAxis, CommandProposal, CommandSource};
 use crate::domain::services::actuation::{clamp_deflection, clamp_rcs_torque, limit_throttle_slew};
-use crate::domain::services::control::control_torque_body;
+use crate::domain::services::control::{coast_attitude_torque, control_torque_body};
+use crate::domain::services::guidance::AutopilotMode;
 use crate::domain::services::rocket_propulsion::{
     allocate_gimbal_deflections_at_stage_origin, clamp_throttle_range, engine_subset,
     ignition_allowed_during_ullage, stage_gimbal_torque_body, stage_throttle_envelope,
@@ -138,15 +139,35 @@ pub fn control_system(
             rocket.dynamics.inertia_body.y_axis.y,
             rocket.dynamics.inertia_body.z_axis.z,
         );
-        let torque = control_torque_body(
-            commands.target_attitude,
-            rocket.dynamics.orientation,
-            rocket.dynamics.angular_velocity_radps,
-            inertia_diag,
-            &gains,
-            &mut autopilot.integral,
-            dt,
-        );
+        // An unpowered entry coast has no gimbal authority and only the
+        // representative RCS cluster. Its saturated bang-bang PID limit-cycles
+        // for minutes before entry, spending landing propellant. Apply the
+        // saturation-aware braking law only in that unpowered, low-q coast
+        // window; powered ascent, terminal descent, and atmospheric grid-fin
+        // phases keep the existing PID loop unchanged.
+        let coast_attitude = autopilot.mode == AutopilotMode::EntryDescent
+            && propulsion.throttle <= 0.0
+            && conditions.dynamic_pressure_pa < 100.0;
+        let torque = if coast_attitude {
+            coast_attitude_torque(
+                commands.target_attitude,
+                rocket.dynamics.orientation,
+                rocket.dynamics.angular_velocity_radps,
+                inertia_diag,
+                autopilot.actuation.max_rcs_torque_nm,
+                dt,
+            )
+        } else {
+            control_torque_body(
+                commands.target_attitude,
+                rocket.dynamics.orientation,
+                rocket.dynamics.angular_velocity_radps,
+                inertia_diag,
+                &gains,
+                &mut autopilot.integral,
+                dt,
+            )
+        };
         let Some(stage) = propulsion.active_stage_configuration() else {
             continue;
         };

@@ -9,6 +9,7 @@
 //! never load, decode, or block on a payload.
 
 use super::cube_sphere::{face_uv, CubeFace, PatchGeometricError, TerrainPatch};
+use super::reference_frames::body_fixed_to_terrain_lat_lon;
 use super::terrain_source::{ElevationBounds, TerrainSource};
 use crate::domain::math::DVec3;
 use serde::{Deserialize, Serialize};
@@ -793,28 +794,46 @@ impl TileElevationSource {
             .len()
     }
 
-    /// Sample the finest resident tile covering a body-fixed direction.
+    /// Sample the finest resident tile covering a body-fixed direction, in the
+    /// base source's terrain reference datum.
+    ///
+    /// Earth regional manifests store WGS-84 ellipsoidal heights (per their
+    /// declared vertical datum), while the catalog terrain datum is the mean
+    /// sphere. The base `DemTerrainSource` adds the latitude-dependent
+    /// ellipsoid-to-mean-sphere offset; payload tiles must apply the exact same
+    /// `base.radial_datum_offset_m` shift or a resident 71 m coastal tile would
+    /// sit ~7 km below the surrounding global authority. For a spherical body
+    /// or mean-radius base the offset is zero, so synthetic package tests are
+    /// unchanged.
     pub fn sample_resident(&self, direction: DVec3) -> Option<f64> {
         let (face, u, v) = face_uv(direction);
-        let mut cache = self.cache.lock().expect("elevation tile cache lock");
-        let levels: Vec<u32> = cache.levels.iter().rev().copied().collect();
-        for level in levels {
-            let span = 1u64 << level.min(63);
-            let tile_x = (u * span as f64).floor().clamp(0.0, (span - 1) as f64) as u32;
-            let tile_y = (v * span as f64).floor().clamp(0.0, (span - 1) as f64) as u32;
-            let patch = TerrainPatch {
-                face,
-                level,
-                tile_x,
-                tile_y,
-            };
-            if let Some(tile) = cache.get(patch) {
-                if let Some(height_m) = tile.sample_uv(u, v) {
-                    return Some(height_m);
+        let height_m = {
+            let mut cache = self.cache.lock().expect("elevation tile cache lock");
+            let levels: Vec<u32> = cache.levels.iter().rev().copied().collect();
+            let mut sample = None;
+            for level in levels {
+                let span = 1u64 << level.min(63);
+                let tile_x = (u * span as f64).floor().clamp(0.0, (span - 1) as f64) as u32;
+                let tile_y = (v * span as f64).floor().clamp(0.0, (span - 1) as f64) as u32;
+                let patch = TerrainPatch {
+                    face,
+                    level,
+                    tile_x,
+                    tile_y,
+                };
+                if let Some(tile) = cache.get(patch) {
+                    if let Some(height_m) = tile.sample_uv(u, v) {
+                        sample = Some(height_m);
+                        break;
+                    }
                 }
             }
-        }
-        None
+            sample
+        };
+        let height_m = height_m?;
+        let (latitude_deg, longitude_deg) = body_fixed_to_terrain_lat_lon(direction);
+        let height_m = height_m + self.base.radial_datum_offset_m(latitude_deg, longitude_deg);
+        height_m.is_finite().then_some(height_m)
     }
 }
 
@@ -829,6 +848,10 @@ impl TerrainSource for TileElevationSource {
 
     fn sea_level_height_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
         self.base.sea_level_height_m(latitude_deg, longitude_deg)
+    }
+
+    fn radial_datum_offset_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
+        self.base.radial_datum_offset_m(latitude_deg, longitude_deg)
     }
 
     fn resident_measured_height_m(&self, latitude_deg: f64, longitude_deg: f64) -> Option<f64> {

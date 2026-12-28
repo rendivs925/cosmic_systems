@@ -303,6 +303,24 @@ pub const TERMINAL_HORIZONTAL_POSITION_GAIN_PER_S2: f64 =
 pub const TERMINAL_HORIZONTAL_VELOCITY_GAIN_PER_S: f64 =
     2.0 * TERMINAL_HORIZONTAL_DAMPING_RATIO * TERMINAL_HORIZONTAL_FREQUENCY_RADPS;
 
+/// Lateral offset beyond which terminal descent will not cross the deck
+/// plane. It equals the conservative 25 m deck footprint, so an off-nominal
+/// arrival hovers above the deck until lateral guidance brings it inside the
+/// reachable footprint instead of gliding underneath. Verified near-track
+/// landings contact within 21 m centre offset and stay inside this limit.
+pub const TERMINAL_ALIGNMENT_LIMIT_M: f64 = 25.0;
+
+/// Altitude below which the terminal law holds for lateral alignment when the
+/// horizontal error is outside [`TERMINAL_ALIGNMENT_LIMIT_M`]. Below the gate
+/// the vertical command arrests descent and climbs if the vehicle has already
+/// dropped below the minimum hold altitude.
+pub const TERMINAL_ALIGNMENT_HOLD_ALTITUDE_M: f64 = 30.0;
+
+/// Altitude floor for the alignment hold, m. A misaligned vehicle below this
+/// height commands a gentle climb back into the hold gate rather than
+/// sinking under the deck.
+pub const TERMINAL_ALIGNMENT_MIN_ALTITUDE_M: f64 = 20.0;
+
 /// One-way landing sequence, retained with the vehicle's guidance state.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum LandingBurnSequence {
@@ -409,16 +427,30 @@ pub fn terminal_landing_guidance(
         0.0
     };
     let braking = altitude_m <= stopping_distance_m + LANDING_MARGIN_M;
-    let target_descent_rate_mps = if braking {
+    let lateral_error_m = horizontal_error_m.length();
+    let alignment_hold = lateral_error_m > TERMINAL_ALIGNMENT_LIMIT_M
+        && altitude_m < TERMINAL_ALIGNMENT_HOLD_ALTITUDE_M;
+    let target_descent_rate_mps = if alignment_hold {
+        if altitude_m < TERMINAL_ALIGNMENT_MIN_ALTITUDE_M {
+            // Recover back into the hold gate instead of going below the deck.
+            0.5
+        } else {
+            0.0
+        }
+    } else if braking {
         -1.5
     } else {
         -(altitude_m * TERMINAL_DESCENT_RATE_GAIN_PER_S).clamp(TERMINAL_MIN_DESCENT_RATE_MPS, 45.0)
     };
     let vertical_error_mps = target_descent_rate_mps - vertical_speed_mps;
-    let requested_net_upward_accel_mps2 = if braking {
+    let requested_net_upward_accel_mps2 = if braking && !alignment_hold {
         (vertical_error_mps * 1.5)
             .max(stopping_distance_m / altitude_m.max(1.0) * 0.5)
             .clamp(0.0, max_net_upward_accel_mps2)
+    } else if alignment_hold {
+        // Arrest any remaining descent and hold altitude; never command a
+        // downward acceleration while the lateral error is outside the deck.
+        (vertical_error_mps * 1.5).clamp(-gravity_accel_mps2 * 0.75, max_net_upward_accel_mps2)
     } else {
         (vertical_error_mps * 0.8).clamp(-gravity_accel_mps2 * 0.75, max_net_upward_accel_mps2)
     };

@@ -20,6 +20,7 @@ use cosmic_systems_wasm::domain::services::erosion::{
     tile_bytes, BaseProbe, ErodedTerrainSource, ErosionConfig, ErosionTileStore,
 };
 use cosmic_systems_wasm::domain::services::global_raster::GlobalRasterSpec;
+use cosmic_systems_wasm::domain::services::planet_factory::PlanetFactory;
 use cosmic_systems_wasm::domain::services::terrain_source::{
     earth_erosion_config, earth_erosion_namespace, resolved_earth_dem, TerrainSource,
     DEFAULT_EROSION_CACHE_MAX_BYTES,
@@ -154,11 +155,20 @@ fn main() {
     // verified ETOPO1 fallback, while the preferred ETOPO2022 package is
     // optional; pinning the preferred path made the tool unusable here.
     let selection = resolved_earth_dem();
+    // Match EarthTerrainSource::new's datum conversion exactly. The raw
+    // ETOPO 2022 CSDEM stores WGS-84 ellipsoidal heights; production adds the
+    // ellipsoid-to-mean-sphere offset at query time. Reading it through
+    // `from_path_with_geoid` here would record base probes ~7 km off and every
+    // shipped tile would be rejected as stale at runtime.
+    let earth_radius_m = PlanetFactory::create_by_name("Earth")
+        .map(|earth| f64::from(earth.radius_km) * 1_000.0)
+        .unwrap_or(6_371_000.0);
     let measured = match selection.geoid.as_deref() {
-        Some(geoid) => DemTerrainSource::from_path_with_geoid(
+        Some(geoid) => DemTerrainSource::from_path_with_geoid_and_datum(
             &selection.path,
             geoid,
             GlobalRasterSpec::egm2008_geoid_0p5deg(),
+            earth_radius_m,
         ),
         None => DemTerrainSource::from_path(&selection.path),
     };

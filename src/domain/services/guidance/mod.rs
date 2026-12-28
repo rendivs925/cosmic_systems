@@ -52,18 +52,21 @@ pub use boostback::{
 };
 pub use entry::{
     advance_descent_phase, reentry_bank_angle, reentry_bank_angle_enhanced,
-    target_surface_range_errors_m, DescentGuidanceConfig, SurfaceRangeErrors,
+    reentry_corridor_exceeded, target_surface_range_errors_m, DescentGuidanceConfig,
+    SurfaceRangeErrors,
 };
 pub use landing::{
     default_surface_landing_target, hover_slam_guidance, powered_descent_guidance,
     powered_descent_guidance_convex, suicide_burn_guidance, terminal_landing_guidance,
-    LandingBurnSequence, TERMINAL_DIVERT_SPEED_MPS,
+    LandingBurnSequence, TERMINAL_ALIGNMENT_HOLD_ALTITUDE_M, TERMINAL_ALIGNMENT_LIMIT_M,
+    TERMINAL_ALIGNMENT_MIN_ALTITUDE_M, TERMINAL_DIVERT_SPEED_MPS,
 };
 pub use recovery_burn::{EntryBurnCommand, EntryBurnPlan, EntryBurnSequence};
 pub use transfer::{
     bielliptic_potentially_favorable, bielliptic_transfer, combined_maneuver_dv, deorbit_burn_dv,
-    deorbit_burn_targeting, hohmann_transfer, transfer_burn_phase, BiellipticSolution,
-    TransferBurnPhase, TransferSolution, BIELLIPTIC_FAVORABLE_RATIO,
+    deorbit_burn_targeting, hohmann_transfer, plane_change_guidance, transfer_burn_phase,
+    BiellipticSolution, PlaneChangeCommand, TransferBurnPhase, TransferSolution,
+    BIELLIPTIC_FAVORABLE_RATIO,
 };
 
 /// Autopilot mode for the flight computer.
@@ -1656,6 +1659,143 @@ mod tests {
         assert_eq!(
             transfer_burn_phase(7_000_000.0, 10_000_000.0, 7_100_000.0, 7_000_000.0, -0.1),
             TransferBurnPhase::Coast
+        );
+    }
+
+    #[test]
+    fn plane_change_guidance_matches_the_classical_normal_burn() {
+        let mu = 3.986_004_418e14;
+        let radius = 6_800_000.0_f64;
+        let speed = (mu / radius).sqrt();
+        let position = DVec3::X * radius;
+        let velocity = DVec3::Y * speed;
+        let command = plane_change_guidance(
+            position,
+            velocity,
+            DVec3::Z,
+            DVec3::X,
+            30.0_f64.to_radians(),
+            0.001,
+            0.02,
+        )
+        .expect("30 deg inclination change is off nominal");
+        assert!(command.at_node);
+        assert!((command.inclination_error_rad - 30.0_f64.to_radians()).abs() < 1e-12);
+        let expected_dv = 2.0 * speed * (15.0_f64.to_radians()).sin();
+        assert!(
+            (command.delta_v_mps - expected_dv).abs() < 1e-6,
+            "normal burn magnitude {} vs {}",
+            command.delta_v_mps,
+            expected_dv
+        );
+        let target_velocity = velocity + command.burn_direction * command.delta_v_mps;
+        assert!((target_velocity.length() - speed).abs() < 1e-6);
+        let new_normal = position.cross(target_velocity).normalize();
+        let achieved = new_normal.dot(DVec3::Z).clamp(-1.0, 1.0).acos();
+        assert!((achieved - 30.0_f64.to_radians()).abs() < 1e-6);
+        assert!(command.burn_direction.dot(DVec3::X).abs() < 1e-6);
+
+        // Inside tolerance there is no burn; 45 deg off-node waits.
+        assert!(plane_change_guidance(
+            position,
+            velocity,
+            DVec3::Z,
+            DVec3::X,
+            0.0005_f64.to_radians(),
+            0.001,
+            0.02,
+        )
+        .is_none());
+        let off_node = DVec3::new(
+            radius * std::f64::consts::FRAC_1_SQRT_2,
+            radius * std::f64::consts::FRAC_1_SQRT_2,
+            0.0,
+        );
+        let waiting = plane_change_guidance(
+            off_node,
+            DVec3::new(
+                -speed * std::f64::consts::FRAC_1_SQRT_2,
+                speed * std::f64::consts::FRAC_1_SQRT_2,
+                0.0,
+            ),
+            DVec3::Z,
+            DVec3::X,
+            30.0_f64.to_radians(),
+            0.001,
+            0.02,
+        )
+        .expect("valid state needs a plane change");
+        assert!(!waiting.at_node);
+        assert_eq!(waiting.burn_direction, DVec3::ZERO);
+
+        for bad in [f64::NAN, f64::INFINITY] {
+            assert!(plane_change_guidance(
+                DVec3::new(bad, 0.0, 0.0),
+                velocity,
+                DVec3::Z,
+                DVec3::X,
+                30.0_f64.to_radians(),
+                0.001,
+                0.02,
+            )
+            .is_none());
+        }
+    }
+
+    #[test]
+    fn reentry_corridor_exceeded_reports_each_declared_limit() {
+        let config = DescentGuidanceConfig::default();
+        assert!(!reentry_corridor_exceeded(
+            50_000.0,
+            1_000_000.0,
+            4.0,
+            &config
+        ));
+        assert!(reentry_corridor_exceeded(50_001.0, 0.0, 1.0, &config));
+        assert!(reentry_corridor_exceeded(0.0, 0.0, 4.01, &config));
+        assert!(reentry_corridor_exceeded(0.0, 1_000_001.0, 1.0, &config));
+        assert!(!reentry_corridor_exceeded(f64::NAN, 0.0, 1.0, &config));
+        assert!(!reentry_corridor_exceeded(0.0, 0.0, -1.0, &config));
+    }
+
+    #[test]
+    fn terminal_guidance_holds_above_the_deck_until_lateral_alignment() {
+        let radius = 6_371_000.0;
+        let target = DVec3::X * radius;
+        let altitude = 10.0; // below the 20 m minimum hold altitude
+        let misaligned = target + DVec3::X * altitude + DVec3::Y * 78.0;
+        let velocity = -DVec3::X * 1.5 + DVec3::Y * 2.8;
+        let mut sequence = LandingBurnSequence::Terminal;
+        let (thrust_misaligned, _) = terminal_landing_guidance(
+            misaligned,
+            velocity,
+            target,
+            altitude,
+            30_000.0,
+            2_500_000.0,
+            9.81,
+            &mut sequence,
+        );
+        assert!(
+            thrust_misaligned.x > 0.0,
+            "a misaligned arrival must arrest descent and climb, got {thrust_misaligned:?}"
+        );
+        let mut aligned_sequence = LandingBurnSequence::Terminal;
+        let (thrust_aligned, _) = terminal_landing_guidance(
+            target + DVec3::X * altitude,
+            -DVec3::X * 1.5,
+            target,
+            altitude,
+            30_000.0,
+            2_500_000.0,
+            9.81,
+            &mut aligned_sequence,
+        );
+        assert!(
+            thrust_misaligned.x > thrust_aligned.x,
+            "alignment hold must command more upward thrust than the aligned descent: {} vs {}",
+            thrust_misaligned.x,
+            thrust_aligned.x
         );
     }
 }

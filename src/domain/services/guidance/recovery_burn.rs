@@ -33,6 +33,14 @@ pub struct EntryBurnPlan {
     /// stage is already slow enough that a retro burn would only waste the
     /// terminal reserve.
     pub min_speed_mps: f64,
+    /// Maximum angle between the engine thrust axis and the retrograde
+    /// air-relative velocity at ignition, radians. Lighting the entry burn
+    /// while the stage is still broadside wastes propellant on a prograde
+    /// impulse before the gimbal can recover alignment; the measured 70 km
+    /// ignition was 135° off retrograde and added 49 m/s before removing
+    /// 334 m/s. The latch waits for the attitude loop instead of moving the
+    /// altitude band.
+    pub max_ignition_attitude_error_rad: f64,
 }
 
 impl EntryBurnPlan {
@@ -52,6 +60,7 @@ impl EntryBurnPlan {
         landing_burn_switch_speed_mps: 50.0,
         landing_burn_switch_altitude_m: 100.0,
         min_speed_mps: 1_000.0,
+        max_ignition_attitude_error_rad: 5.0_f64.to_radians(),
     };
 }
 
@@ -87,6 +96,7 @@ impl EntryBurnSequence {
         altitude_m: f64,
         radial_speed_mps: f64,
         airspeed_mps: f64,
+        attitude_error_rad: f64,
         plan: &EntryBurnPlan,
     ) -> EntryBurnCommand {
         if self.complete {
@@ -96,10 +106,13 @@ impl EntryBurnSequence {
             && plan.end_altitude_m.is_finite()
             && plan.start_altitude_m > plan.end_altitude_m
             && plan.min_speed_mps.is_finite()
-            && plan.min_speed_mps >= 0.0;
+            && plan.min_speed_mps >= 0.0
+            && plan.max_ignition_attitude_error_rad.is_finite()
+            && plan.max_ignition_attitude_error_rad > 0.0;
         if !altitude_m.is_finite()
             || !radial_speed_mps.is_finite()
             || !airspeed_mps.is_finite()
+            || !attitude_error_rad.is_finite()
             || !plan_valid
         {
             if self.started {
@@ -125,6 +138,7 @@ impl EntryBurnSequence {
         if altitude_m <= plan.start_altitude_m
             && radial_speed_mps < 0.0
             && airspeed_mps >= plan.min_speed_mps
+            && attitude_error_rad.abs() <= plan.max_ignition_attitude_error_rad
         {
             self.started = true;
             return EntryBurnCommand::Burn;
@@ -142,26 +156,26 @@ mod tests {
         let plan = EntryBurnPlan::FALCON9_DOWNRANGE;
         let mut sequence = EntryBurnSequence::default();
         assert_eq!(
-            sequence.advance(80_000.0, -500.0, 2_400.0, &plan),
+            sequence.advance(80_000.0, -500.0, 2_400.0, 0.0, &plan),
             EntryBurnCommand::Coast
         );
         assert_eq!(
-            sequence.advance(69_000.0, -600.0, 2_300.0, &plan),
+            sequence.advance(69_000.0, -600.0, 2_300.0, 0.0, &plan),
             EntryBurnCommand::Burn
         );
         assert!(sequence.started);
         // Climbing back above the start gate must not cancel a latched burn.
         assert_eq!(
-            sequence.advance(72_000.0, 100.0, 2_000.0, &plan),
+            sequence.advance(72_000.0, 100.0, 2_000.0, 0.0, &plan),
             EntryBurnCommand::Burn
         );
         assert_eq!(
-            sequence.advance(37_000.0, -800.0, 1_800.0, &plan),
+            sequence.advance(37_000.0, -800.0, 1_800.0, 0.0, &plan),
             EntryBurnCommand::Complete
         );
         assert!(sequence.complete);
         assert_eq!(
-            sequence.advance(69_000.0, -600.0, 2_300.0, &plan),
+            sequence.advance(69_000.0, -600.0, 2_300.0, 0.0, &plan),
             EntryBurnCommand::Complete,
             "cutoff must be one-way"
         );
@@ -173,7 +187,7 @@ mod tests {
         for (radial_speed, airspeed) in [(200.0, 2_400.0), (-500.0, 400.0)] {
             let mut sequence = EntryBurnSequence::default();
             assert_eq!(
-                sequence.advance(65_000.0, radial_speed, airspeed, &plan),
+                sequence.advance(65_000.0, radial_speed, airspeed, 0.0, &plan),
                 EntryBurnCommand::Coast
             );
             assert!(!sequence.started);
@@ -186,7 +200,7 @@ mod tests {
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let mut sequence = EntryBurnSequence::default();
             assert_eq!(
-                sequence.advance(bad, -600.0, 2_300.0, &plan),
+                sequence.advance(bad, -600.0, 2_300.0, 0.0, &plan),
                 EntryBurnCommand::Coast
             );
             assert!(!sequence.started);
@@ -194,14 +208,14 @@ mod tests {
 
             let mut sequence = EntryBurnSequence::default();
             assert_eq!(
-                sequence.advance(69_000.0, bad, 2_300.0, &plan),
+                sequence.advance(69_000.0, bad, 2_300.0, 0.0, &plan),
                 EntryBurnCommand::Coast
             );
             assert!(!sequence.started);
 
             let mut sequence = EntryBurnSequence::default();
             assert_eq!(
-                sequence.advance(69_000.0, -600.0, bad, &plan),
+                sequence.advance(69_000.0, -600.0, bad, 0.0, &plan),
                 EntryBurnCommand::Coast
             );
             assert!(!sequence.started);
@@ -211,7 +225,7 @@ mod tests {
                 complete: false,
             };
             assert_eq!(
-                started.advance(bad, -600.0, 2_300.0, &plan),
+                started.advance(bad, -600.0, 2_300.0, 0.0, &plan),
                 EntryBurnCommand::Complete
             );
             assert!(started.complete);
@@ -235,10 +249,18 @@ mod tests {
                 min_speed_mps: f64::NAN,
                 ..plan
             },
+            EntryBurnPlan {
+                max_ignition_attitude_error_rad: 0.0,
+                ..plan
+            },
+            EntryBurnPlan {
+                max_ignition_attitude_error_rad: f64::NAN,
+                ..plan
+            },
         ] {
             let mut sequence = EntryBurnSequence::default();
             assert_eq!(
-                sequence.advance(69_000.0, -600.0, 2_300.0, &corrupt_plan),
+                sequence.advance(69_000.0, -600.0, 2_300.0, 0.0, &corrupt_plan),
                 EntryBurnCommand::Coast
             );
             assert!(!sequence.started);
@@ -247,7 +269,7 @@ mod tests {
                 complete: false,
             };
             assert_eq!(
-                started.advance(64_000.0, -600.0, 2_300.0, &corrupt_plan),
+                started.advance(64_000.0, -600.0, 2_300.0, 0.0, &corrupt_plan),
                 EntryBurnCommand::Complete
             );
             assert!(started.complete);
@@ -255,11 +277,38 @@ mod tests {
     }
 
     #[test]
+    fn entry_burn_waits_for_retrograde_alignment_before_lighting() {
+        let plan = EntryBurnPlan::FALCON9_DOWNRANGE;
+        let mut sequence = EntryBurnSequence::default();
+        // Inside the altitude/speed gate but 135° off retrograde: the measured
+        // misaligned 70 km ignition condition must coast, not burn prograde.
+        assert_eq!(
+            sequence.advance(69_000.0, -600.0, 2_300.0, 135.0_f64.to_radians(), &plan),
+            EntryBurnCommand::Coast
+        );
+        assert!(!sequence.started);
+        // Once the attitude loop points the engine retrograde the same gate
+        // latches and burns.
+        assert_eq!(
+            sequence.advance(69_000.0, -600.0, 2_300.0, 2.0_f64.to_radians(), &plan),
+            EntryBurnCommand::Burn
+        );
+        assert!(sequence.started);
+        // Non-finite attitude error fails closed before ignition.
+        let mut bad = EntryBurnSequence::default();
+        assert_eq!(
+            bad.advance(69_000.0, -600.0, 2_300.0, f64::NAN, &plan),
+            EntryBurnCommand::Coast
+        );
+        assert!(!bad.started);
+    }
+
+    #[test]
     fn crossing_the_band_without_ignition_completes_instead_of_lighting_late() {
         let plan = EntryBurnPlan::FALCON9_DOWNRANGE;
         let mut sequence = EntryBurnSequence::default();
         assert_eq!(
-            sequence.advance(30_000.0, -200.0, 900.0, &plan),
+            sequence.advance(30_000.0, -200.0, 900.0, 0.0, &plan),
             EntryBurnCommand::Complete
         );
         assert!(sequence.complete);

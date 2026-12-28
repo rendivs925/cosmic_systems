@@ -100,7 +100,7 @@ Details:
   Source SHA-256
   `3d76cea4fca0a056b6d8c4bcf7f4073465b975489849235309e65d44ed4ed404`;
   runtime SHA-256
-  `2e30bb5498ce9ec8a12020cefde669208f0dba09d5a6b66861fa6e9ee11d33b6`.
+  `74b84acc5c29e9e3872974d2f62d9d31311b7bac13e9f46055b3de49780aa2fd` (provisioned ERDDAP-derived fixture; full-resolution reference `2e30bb5498ce9ec8a12020cefde669208f0dba09d5a6b66861fa6e9ee11d33b6`).
   Sea level is supplied by the generated 0.5 degree EGM2008 geoid grid
   (`earth_egm2008_geoid_0p5deg_i16cm.raw`, SHA-256
   `f4ea75f9721eee1d0a3fea97a05d9dda6c166bed8300e73f8e7163d1cf59ffea`). See

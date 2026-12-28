@@ -288,3 +288,133 @@ pub fn deorbit_burn_targeting(
         (dv, burn_attitude)
     }
 }
+
+/// One off-nominal plane-change burn command.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlaneChangeCommand {
+    /// Unit body +Y attitude target for the burn. Zero when no direction is
+    /// defined; callers must check `at_node` and `delta_v_mps`.
+    pub burn_direction: DVec3,
+    /// Minimum two-impulse-equivalent plane-change delta-v still required at
+    /// the node, m/s: `2 v sin(|Δi|/2)`.
+    pub delta_v_mps: f64,
+    /// Signed inclination error about the rotation axis, radians.
+    pub inclination_error_rad: f64,
+    /// True while the vehicle is within the node half-width of either node,
+    /// where a pure normal burn changes the plane without changing energy.
+    pub at_node: bool,
+}
+
+/// Compute an off-nominal insertion plane-change burn.
+///
+/// The target plane is the one with the target inclination about the physical
+/// rotation axis and the current line of nodes, so a pure normal burn at a
+/// node rotates the orbit plane without changing its speed or apsides. The
+/// required velocity vector is the current velocity projected into the target
+/// plane with the same magnitude; its difference is applied along body +Y.
+/// At the node this is the classical `Δv = 2 v sin(Δi/2)` plane change.
+///
+/// Returns `None` when the inputs are unusable or the current plane is already
+/// within `tolerance_rad` of the target; a valid state away from a node
+/// returns `Some` with `at_node = false` and a zero thrust direction so the
+/// caller waits for the node.
+pub fn plane_change_guidance(
+    position_m: DVec3,
+    velocity_mps: DVec3,
+    rotation_axis: DVec3,
+    reference_x_axis: DVec3,
+    target_inclination_rad: f64,
+    tolerance_rad: f64,
+    node_half_width_rad: f64,
+) -> Option<PlaneChangeCommand> {
+    if !position_m.is_finite()
+        || !velocity_mps.is_finite()
+        || !rotation_axis.is_finite()
+        || !reference_x_axis.is_finite()
+        || !target_inclination_rad.is_finite()
+        || !(0.0..=std::f64::consts::PI).contains(&target_inclination_rad)
+        || !tolerance_rad.is_finite()
+        || tolerance_rad < 0.0
+        || !node_half_width_rad.is_finite()
+        || node_half_width_rad <= 0.0
+        || node_half_width_rad >= std::f64::consts::FRAC_PI_2
+    {
+        return None;
+    }
+    let radius_m = position_m.length();
+    let speed_mps = velocity_mps.length();
+    let axis_length = rotation_axis.length();
+    if radius_m <= 1.0 || speed_mps <= 1.0e-6 || axis_length <= 1.0e-12 {
+        return None;
+    }
+    let axis = rotation_axis / axis_length;
+    let h_raw = position_m.cross(velocity_mps);
+    let h_length = h_raw.length();
+    if h_length <= 1.0e-9 * radius_m * speed_mps {
+        return None;
+    }
+    let h = h_raw / h_length;
+    let cos_inclination = h.dot(axis).clamp(-1.0, 1.0);
+    let inclination_rad = cos_inclination.acos();
+    let inclination_error_rad = target_inclination_rad - inclination_rad;
+    if inclination_error_rad.abs() <= tolerance_rad {
+        return None;
+    }
+    // Build the target normal in the same plane spanned by the rotation axis
+    // and the current orbit normal. This preserves the line of nodes.
+    let perpendicular = h - axis * cos_inclination;
+    let perpendicular_length = perpendicular.length();
+    let u = if perpendicular_length > 1.0e-10 {
+        perpendicular / perpendicular_length
+    } else {
+        // Equatorial orbit: the node line is undefined; use the supplied
+        // reference x-axis projected into the equatorial plane as the fixed
+        // line of nodes so the inclination change is still well defined.
+        let projected = reference_x_axis - axis * reference_x_axis.dot(axis);
+        if projected.length() <= 1.0e-10 {
+            return None;
+        }
+        axis.cross(projected.normalize())
+    };
+    let target_normal =
+        (axis * target_inclination_rad.cos() + u * target_inclination_rad.sin()).normalize();
+    if !target_normal.is_finite() {
+        return None;
+    }
+    let target_velocity = velocity_mps - target_normal * velocity_mps.dot(target_normal);
+    let target_velocity_length = target_velocity.length();
+    if target_velocity_length <= 1.0e-9 {
+        return None;
+    }
+    let target_velocity = target_velocity / target_velocity_length * speed_mps;
+    let delta_v = target_velocity - velocity_mps;
+    let delta_v_mps = delta_v.length();
+    if !delta_v_mps.is_finite() || delta_v_mps <= 1.0e-9 {
+        return None;
+    }
+    // The line of nodes is perpendicular to both the rotation axis and the
+    // current orbit normal. Equatorial planes fall back to the reference
+    // x-axis used to define the target normal above.
+    let node_raw = h.cross(axis);
+    let node = if node_raw.length() > 1.0e-10 {
+        node_raw.normalize()
+    } else {
+        let projected = reference_x_axis - axis * reference_x_axis.dot(axis);
+        if projected.length() <= 1.0e-10 {
+            return None;
+        }
+        projected.normalize()
+    };
+    let node_sine = (position_m.normalize().dot(node)).abs().min(1.0);
+    let at_node = node_sine >= node_half_width_rad.cos();
+    Some(PlaneChangeCommand {
+        burn_direction: if at_node {
+            delta_v / delta_v_mps
+        } else {
+            DVec3::ZERO
+        },
+        delta_v_mps,
+        inclination_error_rad,
+        at_node,
+    })
+}

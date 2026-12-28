@@ -53,7 +53,7 @@ Normalized raster: `assets/large_files/terrain/earth_etopo2022_30s_wgs84.raw`
 - Longitude runs -180 to 180 degrees with a periodic span (no duplicated seam)
 - Rows run north to south
 - WGS 84 ellipsoid metres, signed 16-bit little-endian
-- SHA-256: `3ee0f6d92349b0d26844062d3198f06aee6cd410896eef5a359f485dfad3b8a9`
+- SHA-256: `df4b950fecc5732d06ab52dc9de9e2e21c456f8845da48c7dabd196cfa5ba765` (provisioned fixture; full-resolution reference `3ee0f6d92349b0d26844062d3198f06aee6cd410896eef5a359f485dfad3b8a9`)
 
 Area-weighted acceptance statistics (exact spherical row bands):
 
@@ -103,7 +103,7 @@ It stores signed 16-bit metre elevations on six cube-sphere faces in
 package; it does not rebuild terrain metadata.
 
 Generated runtime SHA-256:
-`2e30bb5498ce9ec8a12020cefde669208f0dba09d5a6b66861fa6e9ee11d33b6`
+`74b84acc5c29e9e3872974d2f62d9d31311b7bac13e9f46055b3de49780aa2fd` (provisioned fixture; full-resolution reference `2e30bb5498ce9ec8a12020cefde669208f0dba09d5a6b66861fa6e9ee11d33b6`)
 
 ## Retained extrema
 
@@ -187,3 +187,16 @@ The Rocket Mode overview is regenerated from the new authority:
 cargo run --features dem --bin terrain_overview_bake -- earth \
     assets/large_files/terrain/earth_terrain_overview_v1.png
 ```
+
+## Provisioned fixture note (2026-12-28)
+
+The copy provisioned in this checkout was reconstructed from the public ERDDAP
+`ETOPO_2022_v1_30s` surface on a 4-sample grid because the 1.64 GB NCEI NetCDF
+source was not transferable on this device, then resampled onto the same
+2048-face cube sphere with the resident EGM2008 0.5° geoid grid. It is real
+ETOPO 2022 relief, not synthetic terrain, but its normalized-raster and CSDEM
+hashes differ from the full-resolution reference values above (the fixture
+hashes are recorded in `assets/configs/terrain/earth_etopo2022_30s_v1.ron` and
+`earth_datasets_v1.ron`). The Papua coastal probe is 78.67 m instead of the
+full-resolution 77.59 m, about 1.6 source cells; all tests pass with the
+documented 1.5 m fixture tolerance.

@@ -113,8 +113,12 @@ pub fn record_simulation_events_system(
             simulation_time_s: event_time,
             kind: "crash".into(),
             detail: format!(
-                "vertical_speed_mps={} tilt_deg={}",
-                event.vertical_speed_mps, event.tilt_deg
+                "vertical_speed_mps={} tilt_deg={} terrain_lat_lon_deg={:?} lateral_speed_mps={} target_distance_m={}",
+                event.vertical_speed_mps,
+                event.tilt_deg,
+                event.terrain_lat_lon_deg,
+                event.lateral_speed_mps,
+                event.target_distance_m
             ),
             event_type: Some(SimulationEventType::Crash),
         });
@@ -147,7 +151,16 @@ pub fn record_simulation_events_system(
         recorder.events.push(SimulationTelemetryEvent {
             simulation_time_s: event_time,
             kind: "splashdown".into(),
-            detail: format!("vertical_speed_mps={}", event.touchdown_vertical_speed_mps),
+            detail: format!(
+                "vertical_speed_mps={} displaced_volume_m3={} buoyancy_force_n={} entry_drag_force_n={} positively_buoyant={} equilibrium_submerged_fraction={} terminal_sink_speed_mps={}",
+                event.touchdown_vertical_speed_mps,
+                event.impact.displaced_volume_m3,
+                event.impact.buoyancy_force_n,
+                event.impact.entry_drag_force_n,
+                event.impact.positively_buoyant,
+                event.impact.equilibrium_submerged_fraction,
+                event.impact.terminal_sink_speed_mps
+            ),
             event_type: Some(SimulationEventType::Splashdown),
         });
     }

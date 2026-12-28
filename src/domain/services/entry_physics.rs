@@ -27,8 +27,14 @@
 /// (historical value preserved from the original inline model).
 pub const PLASMA_DENSITY_COEFFICIENT_M3: f64 = 1e-4;
 
-/// Floor of the retro-propulsion thrust effectiveness (correlation clamp):
-/// even at extreme Mach the plume never loses more than 90% effectiveness.
+/// Floor of the retro-propulsion thrust effectiveness correlation.
+///
+/// With the current Earth defaults (`base_pressure_coefficient = 0.1` and the
+/// Mach-excess cap of 5) the linear term saturates at effectiveness `0.5`
+/// before this floor is reached; the floor is a guard for alternative
+/// coefficients, not the active default. Replacing this correlation requires a
+/// cited plume-freestream dataset and is tracked as an open source gap in
+/// `docs/scientific_correctness_audit.md` (SC-79).
 pub const MIN_RETRO_EFFECTIVENESS: f64 = 0.1;
 
 /// Maximum Mach excess over the threshold used by the base-pressure fit.

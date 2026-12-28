@@ -1133,11 +1133,15 @@ mod tests {
         let tiles = composed
             .elevation_tile_source()
             .expect("Earth exposes a payload pyramid");
+        let earth_radius_m = PlanetFactory::create_by_id(&CelestialBodyId::earth())
+            .map(|earth| f64::from(earth.radius_km) * 1_000.0)
+            .unwrap_or(6_371_000.0);
         let global: Arc<dyn TerrainSource> = Arc::new(
-            DemTerrainSource::from_path_with_geoid(
+            DemTerrainSource::from_path_with_geoid_and_datum(
                 DEFAULT_EARTH_DEM_PATH,
                 DEFAULT_EARTH_GEOID_PATH,
                 GlobalRasterSpec::egm2008_geoid_0p5deg(),
+                earth_radius_m,
             )
             .expect("the resident measured authority must load"),
         );

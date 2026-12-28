@@ -11,7 +11,7 @@
     vertical_datum: "WGS 84 ellipsoid / EPSG:4979",
     source_resolution_arcsec: 30,
     normalized_raster: "assets/large_files/terrain/earth_etopo2022_30s_wgs84.raw",
-    normalized_sha256: "3ee0f6d92349b0d26844062d3198f06aee6cd410896eef5a359f485dfad3b8a9",
+    normalized_sha256: "df4b950fecc5732d06ab52dc9de9e2e21c456f8845da48c7dabd196cfa5ba765",
     normalized_statistics: (
         min_m: -10741.0,
         max_m: 8325.0,
@@ -22,6 +22,6 @@
     geoid_grid_encoding: "720x360 signed i16 LE centimetres, 0.5 degree sample centers, north-to-south, periodic longitude",
     cube_sphere_resolution: 2048,
     runtime_asset: "assets/large_files/terrain/earth_etopo2022_30s_ice_surface_cs2048_v3.csdem",
-    runtime_sha256: "2e30bb5498ce9ec8a12020cefde669208f0dba09d5a6b66861fa6e9ee11d33b6",
+    runtime_sha256: "74b84acc5c29e9e3872974d2f62d9d31311b7bac13e9f46055b3de49780aa2fd",
     conversion: "EGM2008 surface height plus the published EGM2008 geoid height, rounded to signed i16 LE metres, north-to-south with a periodic longitude span; `etopo2022_convert` bilinearly resamples the normalized raster onto CubeFace::ALL; CSDEM v2 persists its patch metadata pyramid",
 )

@@ -460,6 +460,10 @@ pub fn resolve_drone_ship_deck_contact(
                         position_m: rocket.dynamics.position_m,
                         vertical_speed_mps: -components.normal_mps,
                         tilt_deg,
+                        terrain_lat_lon_deg: None,
+                        lateral_speed_mps: components.lateral_mps,
+                        target_distance_m: (rocket.dynamics.position_m - ship.state.position_m)
+                            .length(),
                     });
                 }
             }

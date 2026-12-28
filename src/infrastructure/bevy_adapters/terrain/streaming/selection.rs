@@ -464,8 +464,14 @@ pub(super) fn projected_errors_for_viewport(
     let mut errors = BTreeMap::new();
     let mut culling = TerrainCullingStats::default();
     let mut pending = Vec::new();
+    let camera_reference_radius_m = camera_reference_radius_m(source, radius_m, camera.position_m);
     let error_for = |patch: &TerrainPatch| {
-        projected_patch_error_px(patch, source.patch_geometric_error(patch), radius_m, camera)
+        projected_patch_error_px(
+            patch,
+            source.patch_geometric_error(patch),
+            camera_reference_radius_m,
+            camera,
+        )
     };
     for patch in TerrainPatch::roots() {
         let visibility =
@@ -528,6 +534,7 @@ pub(super) fn projected_errors_for_focus(
     source: &dyn TerrainSource,
 ) -> BTreeMap<TerrainPatch, f64> {
     let mut errors = BTreeMap::new();
+    let camera_reference_radius_m = camera_reference_radius_m(source, radius_m, camera.position_m);
     for level in 0..max_level {
         let focus = TerrainPatch::for_direction(focus_direction, level);
         for patch in patch_neighborhood(focus) {
@@ -536,11 +543,38 @@ pub(super) fn projected_errors_for_focus(
                 projected_patch_error_px(
                     &patch,
                     source.patch_geometric_error(&patch),
-                    radius_m,
+                    camera_reference_radius_m,
                     camera,
                 ),
             );
         }
     }
     errors
+}
+
+/// Local terrain datum radius at the camera direction. Earth's WGS-84 datum
+/// shifts the physical surface by kilometres relative to the catalog mean
+/// radius; projecting camera altitude against the bare mean radius would make
+/// a 90 m AGL camera look 7 km high and starve near-camera LOD selection.
+fn camera_reference_radius_m(
+    source: &dyn TerrainSource,
+    radius_m: f64,
+    camera_position_m: DVec3,
+) -> f64 {
+    if !radius_m.is_finite()
+        || radius_m <= 0.0
+        || !camera_position_m.is_finite()
+        || camera_position_m.length_squared() <= 1.0e-12
+    {
+        return radius_m;
+    }
+    let direction = camera_position_m.normalize();
+    let (latitude_deg, longitude_deg) =
+        crate::domain::services::reference_frames::body_fixed_to_terrain_lat_lon(direction);
+    let offset_m = source.radial_datum_offset_m(latitude_deg, longitude_deg);
+    if offset_m.is_finite() {
+        radius_m + offset_m
+    } else {
+        radius_m
+    }
 }

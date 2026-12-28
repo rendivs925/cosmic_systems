@@ -3,10 +3,11 @@ use crate::domain::services::guidance::{
     advance_ascent_phase, advance_descent_phase, ascent_pitch_gate_engaged,
     attitude_from_direction, banked_attitude_from_direction, boostback_guidance,
     default_surface_landing_target, gravity_turn_direction_engaged, pitch_axis_from_reference,
-    prograde_ascending_node_launch_heading, prograde_attitude, reentry_bank_angle,
-    reentry_bank_angle_enhanced, roll_preserving_attitude_from_direction,
-    target_surface_range_errors_m, terminal_landing_guidance, transfer_burn_phase, AutopilotMode,
-    DescentGuidanceConfig, EntryBurnCommand, TransferBurnPhase,
+    plane_change_guidance, prograde_ascending_node_launch_heading, prograde_attitude,
+    reentry_bank_angle, reentry_bank_angle_enhanced, reentry_corridor_exceeded,
+    roll_preserving_attitude_from_direction, target_surface_range_errors_m,
+    terminal_landing_guidance, transfer_burn_phase, AutopilotMode, DescentGuidanceConfig,
+    EntryBurnCommand, TransferBurnPhase,
 };
 use crate::domain::services::physics_orbital::orbital_elements_from_state_in_reflected_frame;
 use crate::domain::services::reference_frames::{
@@ -25,11 +26,21 @@ use bevy::log::{debug, info};
 use bevy::math::{DQuat, DVec3};
 use bevy::prelude::*;
 
-/// Insertion burns stop 1 km short of the target apsis. The acceptance
-/// predicate keeps its wider 25 km band; this deadband is what the burn law
-/// aims at, so a trimmed orbit satisfies the predicate rather than a burn that
-/// coasted to a stop 24 km below the target.
-const INSERTION_DEADBAND_M: f64 = 1_000.0;
+/// Insertion burns stop 100 m short of the target apsis. The acceptance
+/// predicate keeps its wider 25 km band; this tighter deadband removes the
+/// measured +1.18 km apoapsis offset while staying well above the apsis
+/// crossing detector's noise.
+const INSERTION_DEADBAND_M: f64 = 100.0;
+
+/// Plane error below which insertion does not spend propellant on a plane
+/// change. The current nominal ascent is inside 0.002° (3.5e-5 rad), so the
+/// nominal path never enters this branch; an off-nominal insertion above
+/// 0.115° takes the node burn.
+const INSERTION_PLANE_TOLERANCE_RAD: f64 = 0.002;
+
+/// Half-width of the node window in which a normal plane-change burn is
+/// executed, radians. At LEO speed 0.02 rad is about 18 s of flight.
+const INSERTION_NODE_HALF_WIDTH_RAD: f64 = 0.02;
 
 /// Minimum altitude for the ascent cutoff. The cutoff is targeted at the
 /// osculating apoapsis, which would otherwise be a meaningless few kilometres
@@ -587,55 +598,77 @@ pub fn guidance_system(
                     radius_m + autopilot.target_orbit.target_apoapsis_altitude_m;
                 let target_periapsis_m =
                     radius_m + autopilot.target_orbit.target_periapsis_altitude_m;
-                // Two burns, one axis at a time: first give the ellipse the
-                // right apoapsis, then raise the periapsis to the target. Both
-                // cut on a 1 km deadband rather than on the 25 km acceptance
-                // tolerance, so the predicate confirms a trimmed orbit instead
-                // of accepting a burn that stopped early.
-                // Periapsis can only be raised efficiently near apoapsis and
-                // apoapsis lowered near periapsis, so each burn waits for its
-                // own apsis. Firing the retro trim anywhere would lower the
-                // periapsis into the atmosphere and deorbit the vehicle.
-                // An apsis is a radial-velocity crossing, not a distance band.
-                // Starting the circularization burn a few hundred metres
-                // before apoapsis makes the apoapsis recede ahead of the
-                // vehicle: the periapsis can then only chase the current
-                // radius while the apoapsis climbs, which drifted the result
-                // from 200 km to 223 km.
-                let at_apsis =
-                    inertial_velocity_mps.dot(up_dir).abs() <= APSIS_RADIAL_SPEED_TOLERANCE_MPS;
-                let near_apoapsis =
-                    at_apsis && state_elements.apoapsis_m - radius <= APSIS_CAPTURE_DISTANCE_M;
-                let near_periapsis =
-                    at_apsis && radius - state_elements.periapsis_m <= APSIS_CAPTURE_DISTANCE_M;
-                // Latch the circularization burn once it starts. The first
-                // tick of thrust changes the osculating apsis enough to leave
-                // the apsis start band even though the periapsis is still far
-                // below target; stopping there and re-lighting a tick later
-                // burned through the upper stage's whole ignition budget in
-                // four ticks and left the engine Depleted. A running engine is
-                // the authoritative "this burn is in progress" flag, so no new
-                // autopilot state is needed.
-                let raise_apoapsis =
-                    state_elements.apoapsis_m < target_apoapsis_m - INSERTION_DEADBAND_M;
-                let raise_periapsis = (near_apoapsis || core_burning)
-                    && state_elements.periapsis_m < target_periapsis_m - INSERTION_DEADBAND_M;
-                if raise_apoapsis || raise_periapsis {
-                    commands.target_attitude = prograde_attitude(inertial_velocity_mps);
-                    commands.throttle_cmd = 1.0;
-                } else if near_periapsis
-                    && state_elements.apoapsis_m
-                        > target_apoapsis_m + autopilot.target_orbit.altitude_tolerance_m
-                {
-                    // Overshoot trim: burn retrograde at periapsis until the
-                    // apoapsis is back inside the tolerance band.
-                    commands.target_attitude = attitude_from_direction(
-                        -inertial_velocity_mps / inertial_velocity_mps.length().max(1e-6),
-                    );
+                // Off-nominal plane correction: a pure normal burn at either
+                // node rotates the orbit plane while preserving speed and
+                // apsides. The nominal target plane is preserved (current line
+                // of nodes), so this capability is inert when the ascent is
+                // already inside the plane tolerance.
+                let plane_change = plane_change_guidance(
+                    position_m,
+                    inertial_velocity_mps,
+                    rotation_axis,
+                    reference_x_axis,
+                    autopilot.target_orbit.target_inclination_rad,
+                    INSERTION_PLANE_TOLERANCE_RAD,
+                    INSERTION_NODE_HALF_WIDTH_RAD,
+                )
+                .filter(|command| command.at_node && command.delta_v_mps > 1.0e-3);
+                if let Some(command) = plane_change {
+                    commands.target_attitude = attitude_from_direction(command.burn_direction);
                     commands.throttle_cmd = 1.0;
                 } else {
-                    commands.target_attitude = prograde_attitude(inertial_velocity_mps);
-                    commands.throttle_cmd = 0.0;
+                    // Two burns, one axis at a time: first give the ellipse the
+                    // right apoapsis, then raise the periapsis to the target.
+                    // Both cut on the tighter deadband rather than on the
+                    // 25 km acceptance tolerance, so the predicate confirms a
+                    // trimmed orbit instead of accepting a burn that stopped
+                    // early.
+                    // Periapsis can only be raised efficiently near apoapsis
+                    // and apoapsis lowered near periapsis, so each burn waits
+                    // for its own apsis. Firing the retro trim anywhere would
+                    // lower the periapsis into the atmosphere and deorbit the
+                    // vehicle. An apsis is a radial-velocity crossing, not a
+                    // distance band. Starting the circularization burn a few
+                    // hundred metres before apoapsis makes the apoapsis recede
+                    // ahead of the vehicle: the periapsis can then only chase
+                    // the current radius while the apoapsis climbs, which
+                    // drifted the result from 200 km to 223 km.
+                    let at_apsis =
+                        inertial_velocity_mps.dot(up_dir).abs() <= APSIS_RADIAL_SPEED_TOLERANCE_MPS;
+                    let near_apoapsis =
+                        at_apsis && state_elements.apoapsis_m - radius <= APSIS_CAPTURE_DISTANCE_M;
+                    let near_periapsis =
+                        at_apsis && radius - state_elements.periapsis_m <= APSIS_CAPTURE_DISTANCE_M;
+                    // Latch the circularization burn once it starts. The first
+                    // tick of thrust changes the osculating apsis enough to
+                    // leave the apsis start band even though the periapsis is
+                    // still far below target; stopping there and re-lighting a
+                    // tick later burned through the upper stage's whole
+                    // ignition budget in four ticks and left the engine
+                    // Depleted. A running engine is the authoritative "this
+                    // burn is in progress" flag, so no new autopilot state is
+                    // needed.
+                    let raise_apoapsis =
+                        state_elements.apoapsis_m < target_apoapsis_m - INSERTION_DEADBAND_M;
+                    let raise_periapsis = (near_apoapsis || core_burning)
+                        && state_elements.periapsis_m < target_periapsis_m - INSERTION_DEADBAND_M;
+                    if raise_apoapsis || raise_periapsis {
+                        commands.target_attitude = prograde_attitude(inertial_velocity_mps);
+                        commands.throttle_cmd = 1.0;
+                    } else if near_periapsis
+                        && state_elements.apoapsis_m
+                            > target_apoapsis_m + autopilot.target_orbit.altitude_tolerance_m
+                    {
+                        // Overshoot trim: burn retrograde at periapsis until the
+                        // apoapsis is back inside the tolerance band.
+                        commands.target_attitude = attitude_from_direction(
+                            -inertial_velocity_mps / inertial_velocity_mps.length().max(1e-6),
+                        );
+                        commands.throttle_cmd = 1.0;
+                    } else {
+                        commands.target_attitude = prograde_attitude(inertial_velocity_mps);
+                        commands.throttle_cmd = 0.0;
+                    }
                 }
             }
             AutopilotMode::Deorbit => {
@@ -856,30 +889,37 @@ pub fn guidance_system(
                 // hold. Without propellant the stage cannot land, but it must
                 // still enter in a controlled attitude.
                 let air_velocity_mps = conditions.atmosphere_relative_velocity_mps;
-                let direction = if air_velocity_mps.length() > 1.0 {
+                let air_velocity_valid =
+                    air_velocity_mps.is_finite() && air_velocity_mps.length() > 1.0;
+                let direction = if air_velocity_valid {
                     -air_velocity_mps.normalize()
                 } else if inertial_velocity_mps.length() > 1.0 {
                     -inertial_velocity_mps.normalize()
                 } else {
                     up_dir
                 };
-                commands.target_attitude =
-                    roll_preserving_attitude_from_direction(direction, rocket.dynamics.orientation);
+                let alignment_error_rad = if air_velocity_valid {
+                    let thrust_axis = rocket.dynamics.orientation * DVec3::Y;
+                    if thrust_axis.is_finite() && thrust_axis.length_squared() > 1.0e-24 {
+                        thrust_axis.normalize().angle_between(direction)
+                    } else {
+                        std::f64::consts::PI
+                    }
+                } else {
+                    std::f64::consts::PI
+                };
                 commands.throttle_cmd = 0.0;
 
                 // A downrange recovery latches an entry burn at a descending
-                // altitude gate. The attitude law above is the only alignment
-                // mechanism; the gate itself is altitude/velocity only, so the
-                // burn can light before the stage has finished rotating
-                // retrograde. Measured on the committed deck flight at 70 km:
-                // 45° of angle of attack and 135° of attitude error at
-                // ignition, so the first ~2.5 s of thrust are mostly prograde
-                // (airspeed rises 49 m/s) before the gimbal brings the stage to
-                // 173° and the aligned burn removes 334 m/s. An attitude interlock would move the burn
-                // and therefore the track, so it is a recorded decision, not a
-                // silent gate. The latch lives in the domain sequence, not in a
-                // velocity threshold, so it cannot chatter through an apogee or
+                // altitude gate, but the gate now also requires the engine
+                // thrust axis to be aligned with the retrograde air-relative
+                // velocity. Measured on the committed deck flight at 70 km the
+                // gate used to light 135° off retrograde, adding 49 m/s before
+                // the aligned remainder removed 334 m/s. Waiting for attitude
+                // alignment removes that prograde impulse instead of moving the
+                // burn band; the latch still cannot chatter through apogee or
                 // re-light after cutoff.
+                let mut entry_burn_command = None;
                 if let (Some(burn), Some(selection)) =
                     (entry_burn.as_mut(), engine_selection.as_mut())
                 {
@@ -889,13 +929,15 @@ pub fn guidance_system(
                         altitude_m,
                         surface_relative_velocity_mps.dot(up_dir),
                         surface_relative_speed_mps,
+                        alignment_error_rad,
                         &burn.plan,
                     );
                     if !was_started && burn.sequence.started {
                         info!(
-                            "Entry burn ignition at {:.1} km, {:.0} m/s: {} engines, {:.0} kg propellant",
+                            "Entry burn ignition at {:.1} km, {:.0} m/s, alignment {:.1} deg: {} engines, {:.0} kg propellant",
                             altitude_m / 1_000.0,
                             surface_relative_speed_mps,
+                            alignment_error_rad.to_degrees(),
                             burn.plan.engines,
                             available_propellant_kg(propulsion)
                         );
@@ -920,6 +962,70 @@ pub fn guidance_system(
                             selection.active_count = burn.plan.landing_engines;
                         }
                     }
+                    entry_burn_command = Some(command);
+                }
+
+                // Enforce the declared DescentGuidanceConfig corridor in the
+                // downrange unpowered lane, not only in the legacy Reentry
+                // mode. When g-load, dynamic pressure, or heat flux exceeds its
+                // declared limit during a coast (the entry burn itself must
+                // stay retrograde for maximum deceleration), command the
+                // corridor bank law instead of a pure retrograde hold.
+                let g_load = specific_force.map_or_else(
+                    || {
+                        aerodynamic_forces.map_or(0.0, |aero| {
+                            aero.force_body.length()
+                                / rocket.dynamics.mass_kg.max(1.0)
+                                / STANDARD_GRAVITY_MPS2
+                        })
+                    },
+                    |specific_force| specific_force.value.length() / STANDARD_GRAVITY_MPS2,
+                );
+                let heat_flux = thermal.map_or(0.0, |state| state.total_heat_flux_w_m2);
+                let corridor_exceeded = reentry_corridor_exceeded(
+                    dynamic_pressure_pa,
+                    heat_flux,
+                    g_load,
+                    &descent_config,
+                );
+                let corridor_steering = corridor_exceeded
+                    && !matches!(entry_burn_command, Some(EntryBurnCommand::Burn));
+                if corridor_steering {
+                    let range_errors = target_surface_range_errors_m(
+                        position_m,
+                        surface_relative_velocity_mps,
+                        autopilot.target_landing_position_m,
+                        radius_m,
+                    );
+                    let reference_bank = if altitude_m > 80_000.0 {
+                        30.0_f64.to_radians()
+                    } else if altitude_m > 40_000.0 {
+                        50.0_f64.to_radians()
+                    } else {
+                        70.0_f64.to_radians()
+                    };
+                    let bank_angle = reentry_bank_angle_enhanced(
+                        altitude_m,
+                        surface_relative_speed_mps,
+                        dynamic_pressure_pa,
+                        heat_flux,
+                        g_load,
+                        &descent_config,
+                        range_errors.crossrange_m,
+                        range_errors.downrange_m,
+                        reference_bank,
+                    );
+                    // Roll around the retrograde air-relative axis, not the
+                    // local vertical: a booster corridor is flown engines-first
+                    // with bank selecting the lift/crossrange component. Passing
+                    // `up_dir` turned the stage broadside to the flow.
+                    commands.target_attitude =
+                        banked_attitude_from_direction(direction, bank_angle);
+                } else {
+                    commands.target_attitude = roll_preserving_attitude_from_direction(
+                        direction,
+                        rocket.dynamics.orientation,
+                    );
                 }
 
                 if radar_altitude_m < descent_config.powered_descent_altitude_m {
@@ -1215,6 +1321,27 @@ mod tests {
                 engine.reset_lifecycle();
             }
         }
+        // These isolated insertion fixtures exercise apsis trimming, not the
+        // off-nominal plane-change capability. Set the target inclination to
+        // the fixture orbit's actual plane about the same physical rotation
+        // axis so no plane-change burn is selected unless a test asks for it.
+        let orientation = earth_orientation();
+        let earth = PlanetFactory::create_by_name("Earth").expect("Earth exists");
+        let mu = gravitational_parameter(earth.mass_kg);
+        let rotation_axis = planet_inertial_rotation_axis(&orientation);
+        let reference_x_axis = inertial_equatorial_reference_x_axis(&orientation);
+        let elements = orbital_elements_from_state_in_reflected_frame(
+            position_m,
+            inertial_velocity_mps,
+            mu,
+            rotation_axis,
+            reference_x_axis,
+        );
+        let mut autopilot = RocketAutopilot {
+            mode: AutopilotMode::OrbitInsertion,
+            ..Default::default()
+        };
+        autopilot.target_orbit.target_inclination_rad = elements.inclination_rad;
         app.world_mut()
             .spawn((
                 RocketPhysicsState {
@@ -1233,10 +1360,7 @@ mod tests {
                     lower_extent_y_m: -35.0,
                 },
                 RocketMissionState::Orbit,
-                RocketAutopilot {
-                    mode: AutopilotMode::OrbitInsertion,
-                    ..Default::default()
-                },
+                autopilot,
                 RocketPropulsion {
                     vehicle,
                     active_stage: 1,

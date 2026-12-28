@@ -18,6 +18,7 @@ use crate::domain::services::reference_frames::{
 use crate::domain::services::rocket_dynamics::orientation_from_up_and_heading;
 use crate::domain::services::rocket_propulsion::stage_thrust_body;
 use crate::domain::services::simulation_time::SimulationTime;
+use crate::domain::services::splashdown::SplashdownImpact;
 use crate::domain::services::terrain_collision::{
     contact_surface_height_m, decompose_velocity, evaluate_touchdown, first_contact_crossing_m,
     liftoff_from_rest, resolve_resting_contact, sample_surface, GroundContact, TouchdownCriteria,
@@ -658,16 +659,41 @@ pub fn resolve_ground_contact(
                         position_m: contact_position_m,
                         vertical_speed_mps: -components.normal_mps,
                         tilt_deg,
+                        terrain_lat_lon_deg: Some((lat, lon)),
+                        lateral_speed_mps: components.lateral_mps,
+                        target_distance_m: (contact_position_m
+                            - autopilot.target_landing_position_m)
+                            .length(),
                     });
                     if collision.over_water {
+                        let gravity_mps2 = mu_m3_s2 / rocket.dynamics.position_m.length().powi(2);
+                        let axis_dot_normal = SplashdownImpact::axis_projection(
+                            rocket.dynamics.orientation * DVec3::Y,
+                            normal,
+                        );
+                        let impact = SplashdownImpact::evaluate(
+                            rocket.dynamics.mass_kg,
+                            f64::from(geometry.radius_m),
+                            f64::from(geometry.height_m),
+                            (-components.normal_mps).max(0.0),
+                            axis_dot_normal,
+                            gravity_mps2,
+                        );
                         splashdown_writer.write(SplashdownDetectedEvent {
                             rocket: rocket_entity,
                             position_m: contact_position_m,
                             touchdown_vertical_speed_mps: -components.normal_mps,
+                            impact,
                         });
                         bevy::log::info!(
-                            "Splashdown at ({lat:.6}, {lon:.6}), vertical speed {:.1} m/s: a water arrival is a crash, not a landing",
-                            -components.normal_mps
+                            "Splashdown at ({lat:.6}, {lon:.6}), vertical speed {:.1} m/s: displaced {:.0} m^3, buoyancy {:.1} MN, entry drag {:.1} kN, buoyant={}, equilibrium submerged {:.2}, terminal sink {:.1} m/s: a water arrival is a crash, not a landing",
+                            -components.normal_mps,
+                            impact.displaced_volume_m3,
+                            impact.buoyancy_force_n / 1.0e6,
+                            impact.entry_drag_force_n / 1.0e3,
+                            impact.positively_buoyant,
+                            impact.equilibrium_submerged_fraction,
+                            impact.terminal_sink_speed_mps
                         );
                     }
                     record_scorecard(

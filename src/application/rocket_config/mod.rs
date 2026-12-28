@@ -98,7 +98,7 @@ mod tests {
     }
 
     #[test]
-    fn representative_metadata_accepts_partial_source_details() {
+    fn representative_metadata_accepts_pinned_guide_and_partial_details() {
         let manifest = env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
         let text = fs::read_to_string(
             Path::new(&manifest)
@@ -106,7 +106,7 @@ mod tests {
                 .join(FALCON9_RON),
         )
         .unwrap();
-        assert!(!text.contains("sha256:"));
+        assert!(text.contains("sha256:"));
         assert!(RocketConfigFile::parse(&text).is_ok());
     }
 
@@ -350,14 +350,14 @@ mod tests {
         }
     }
 
-    /// The Falcon 9 entry is permanently `Representative` until a dated,
-    /// immutable source artifact is archived. This guard records *why* no
-    /// checksum is claimed — the cited vendor page is mutable HTML, so a hash
-    /// would name a snapshot that the URL cannot reproduce later — and stops the
-    /// entry from silently gaining a `SourceVerified` claim or a fabricated
-    /// hash.
+    /// The Falcon 9 envelope is pinned to SpaceX's dated Falcon User's Guide
+    /// (Version 8, March 2025) while the stage mass split, engine stations,
+    /// ignition budgets, reserve and gear limits remain Representative because
+    /// the guide does not publish them. This guard stops the entry from
+    /// silently claiming SourceVerified for representative groups or losing
+    /// the dated source checksum.
     #[test]
-    fn falcon9_records_that_its_web_source_cannot_be_byte_pinned() {
+    fn falcon9_pins_dated_guide_and_records_representative_limits() {
         let manifest = env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR");
         let text = fs::read_to_string(
             Path::new(&manifest)
@@ -378,9 +378,14 @@ mod tests {
             .provenance
             .primary_source
             .expect("falcon9 declares its primary source");
+        assert_eq!(source.publication_date.as_deref(), Some("2025-03"));
         assert_eq!(
-            source.sha256, None,
-            "a mutable vendor page has no stable byte identity to pin"
+            source.source_url.as_deref(),
+            Some("https://assets.spacex.com/falcon-users-guide-2025-05-09.pdf")
+        );
+        assert_eq!(
+            source.sha256.as_deref(),
+            Some("5fdc438528365ccebb7910171f7a8a368a162bdf8a7c1e086be382d3fd7cdb48")
         );
         let rationale = vehicle
             .provenance
@@ -388,8 +393,9 @@ mod tests {
             .as_deref()
             .expect("Representative basis requires a rationale");
         assert!(
-            rationale.contains("mutable") && rationale.contains("not byte-pinned"),
-            "the rationale must state why the source byte is not pinned: {rationale}"
+            rationale.contains("stage dry/propellant mass split")
+                && rationale.contains("remain simulator-representative"),
+            "the rationale must state which figures remain representative: {rationale}"
         );
     }
 

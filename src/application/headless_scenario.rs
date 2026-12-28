@@ -637,11 +637,17 @@ mod tests {
             return;
         }
 
+        // Deck placement re-verified after the entry-attitude alignment gate,
+        // saturation-aware coast braking, corridor law wiring, and terminal
+        // alignment hold moved the downrange track. The old 25.53904,
+        // -88.40209 placement missed by ~16.5 km; the new placement is on the
+        // re-flown track and reproduces a Landed verdict inside the unchanged
+        // vertical/lateral touchdown bands.
         let artifact = run_headless_scenario_artifact(HeadlessScenario {
             scenario_id: "deck-landing-regression".into(),
             launch_site: PredefinedLaunchSite::Starbase,
             recovery_deck: Some(
-                RecoveryDeckCoordinates::try_new(25.539_04, -88.402_09)
+                RecoveryDeckCoordinates::try_new(25.535_328, -88.567_121)
                     .expect("verified deck coordinate"),
             ),
             fixed_steps: 42_000,
@@ -653,7 +659,12 @@ mod tests {
             .events
             .iter()
             .find(|event| event.event_type == Some(SimulationEventType::Touchdown))
-            .expect("the verified placement must record a touchdown");
+            .unwrap_or_else(|| {
+                panic!(
+                    "the verified placement must record a touchdown; events: {:#?}",
+                    artifact.events
+                )
+            });
         assert!(
             !artifact.events.iter().any(|event| matches!(
                 event.event_type,

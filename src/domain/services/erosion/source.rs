@@ -546,6 +546,10 @@ impl TerrainSource for ErodedTerrainSource {
         self.base.sea_level_height_m(latitude_deg, longitude_deg)
     }
 
+    fn radial_datum_offset_m(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
+        self.base.radial_datum_offset_m(latitude_deg, longitude_deg)
+    }
+
     fn vegetation_density(&self, latitude_deg: f64, longitude_deg: f64) -> f64 {
         self.base.vegetation_density(latitude_deg, longitude_deg)
     }

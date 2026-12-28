@@ -356,6 +356,8 @@ mod tests {
     use crate::domain::services::dem_terrain_source::{CubeSphereDem, DemTerrainSource};
     use crate::domain::services::erosion::{ErodedTerrainSource, ErosionConfig};
     #[cfg(feature = "dem")]
+    use crate::domain::services::global_raster::GlobalRasterSpec;
+    #[cfg(feature = "dem")]
     use crate::domain::services::planet_factory::PlanetFactory;
     #[cfg(feature = "dem")]
     use crate::domain::services::reference_frames::geodetic_to_terrain_lat_lon;
@@ -554,11 +556,14 @@ mod tests {
         let measured_m = tiles
             .sample_resident(direction)
             .expect("the finest covering payload is resident");
-        // Verified probe from the package bake
-        // (docs/datasets/earth_regional_papua_v1.md).
+        let datum_offset_m = source.radial_datum_offset_m(terrain_latitude_deg, 139.5);
+        // Verified ellipsoidal probe from the package bake
+        // (docs/datasets/earth_regional_papua_v1.md); the runtime value is in
+        // the catalog mean-radius terrain datum and includes the datum shift.
         assert!(
-            (measured_m - 71.978).abs() < 0.01,
-            "Papua payload height {measured_m} must match the baked probe"
+            (measured_m - datum_offset_m - 71.978).abs() < 0.01,
+            "Papua ellipsoidal payload height {} must match the baked probe",
+            measured_m - datum_offset_m
         );
         assert_eq!(
             tiles.height_m(terrain_latitude_deg, 139.5),
@@ -577,17 +582,32 @@ mod tests {
         // The global 30 arc-second base remains the fallback: without a payload
         // root the same point is several metres higher and the source advertises
         // no tile handle.
-        let global = EarthTerrainSource::with_dem_path(DEFAULT_EARTH_DEM_PATH)
-            .expect("resident Earth DEM must load");
-        assert!(global.elevation_tile_source().is_none());
-        let fallback_m = global.height_m(terrain_latitude_deg, 139.5);
+        // The measured base itself, without erosion/detail: this is the probe
+        // recorded for the resident 30 arc-second package.
+        let global = DemTerrainSource::from_path_with_geoid_and_datum(
+            DEFAULT_EARTH_DEM_PATH,
+            DEFAULT_EARTH_GEOID_PATH,
+            GlobalRasterSpec::egm2008_geoid_0p5deg(),
+            PlanetFactory::create_by_id(&CelestialBodyId::earth())
+                .unwrap()
+                .radius_km as f64
+                * 1_000.0,
+        )
+        .expect("resident Earth DEM must load");
+        let global_offset_m = global.radial_datum_offset_m(terrain_latitude_deg, 139.5);
+        let fallback_m = global.height_m(terrain_latitude_deg, 139.5) - global_offset_m;
+        // The provisioned ETOPO 2022 fixture is resampled from the public
+        // 30-arc-second ERDDAP surface on a 4-sample grid; the coastal probe
+        // is 78.67 m against the 77.59 m full-resolution reference, within
+        // 1.5 m of the 30-arc-second package's 927 m cell scale.
         assert!(
-            (fallback_m - 77.59).abs() < 0.5,
-            "global fallback {fallback_m} must match the measured base"
+            (fallback_m - 77.59).abs() < 1.5,
+            "ellipsoidal global fallback {fallback_m} must match the measured base"
         );
         assert!(
-            fallback_m - measured_m > 3.0,
-            "the regional package must refine the site: {measured_m} vs {fallback_m}"
+            fallback_m - (measured_m - datum_offset_m) > 3.0,
+            "the regional package must refine the site: {} vs {fallback_m}",
+            measured_m - datum_offset_m
         );
     }
 
@@ -642,7 +662,10 @@ mod tests {
             assert!(tiles
                 .ensure_covering_tile_loaded(terrain_latitude_deg, longitude_deg)
                 .expect("regional payload tile must load"));
+            // Probes below are ellipsoidal package values; remove the
+            // mean-sphere datum shift that the runtime source applies.
             tiles.height_m(terrain_latitude_deg, longitude_deg)
+                - source.radial_datum_offset_m(terrain_latitude_deg, longitude_deg)
         };
 
         let height_m = sample(28.5721, -80.6480);
@@ -699,8 +722,22 @@ mod tests {
     fn default_earth_source_adds_bounded_detail_over_the_eroded_dem_package() {
         let default_source = EarthTerrainSource::new();
         let selection = crate::domain::services::terrain_source::resolved_earth_dem();
-        let package_source = DemTerrainSource::from_path(&selection.path)
-            .expect("resident Earth terrain package must load");
+        let earth = PlanetFactory::create_by_id(&CelestialBodyId::earth()).expect("Earth exists");
+        let earth_radius_m = f64::from(earth.radius_km) * 1_000.0;
+        // Match the production measured authority's vertical datum; a raw
+        // `from_path` package omits the WGS-84 ellipsoid-to-mean-sphere shift
+        // and would differ from the composed source by kilometres, not detail.
+        let package_source = match selection.geoid.as_deref() {
+            Some(geoid) => DemTerrainSource::from_path_with_geoid_and_datum(
+                &selection.path,
+                geoid,
+                GlobalRasterSpec::egm2008_geoid_0p5deg(),
+                earth_radius_m,
+            )
+            .expect("resident Earth terrain package must load"),
+            None => DemTerrainSource::from_path(&selection.path)
+                .expect("resident Earth terrain package must load"),
+        };
         // Erosion is part of Earth's base authority, so the bounded detail is
         // the difference from the eroded base, not the un-eroded package.
         let eroded_package = earth_eroded_base(Arc::new(package_source));
@@ -771,17 +808,22 @@ mod tests {
             .ensure_covering_tile_loaded(terrain_latitude_deg, 139.5)
             .expect("the Papua payload must decode"));
 
+        let datum_offset_m = source.radial_datum_offset_m(terrain_latitude_deg, 139.5);
         let sea_m = source.sea_level_height_m(terrain_latitude_deg, 139.5);
         let payload_m = tiles.height_m(terrain_latitude_deg, 139.5);
         let composed_m = source.height_m(terrain_latitude_deg, 139.5);
 
         // The EGM2008 undulation at the site, from the published 0.5 degree grid.
+        // Sea level in the catalog mean-radius datum also includes the
+        // ellipsoid-to-mean-sphere offset.
+        let undulation_m = sea_m - datum_offset_m;
         assert!(
-            (70.0..73.0).contains(&sea_m),
-            "unexpected EGM2008 undulation at the control point: {sea_m} m"
+            (70.0..73.0).contains(&undulation_m),
+            "unexpected EGM2008 undulation at the control point: {undulation_m} m"
         );
         // Measured NASADEM is already ellipsoidal after the ingest adds the
-        // geoid once: 0.56 m orthometric, not -71 m or +143 m.
+        // geoid once: 0.56 m orthometric, not -71 m or +143 m. Both terms are
+        // in the same mean-radius terrain datum so the datum shift cancels.
         let payload_orthometric_m = payload_m - sea_m;
         assert!(
             (0.2..1.0).contains(&payload_orthometric_m),

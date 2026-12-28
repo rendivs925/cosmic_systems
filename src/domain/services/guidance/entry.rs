@@ -152,6 +152,28 @@ pub fn advance_descent_phase(
     }
 }
 
+/// Whether the current entry state exceeds any declared reentry corridor
+/// constraint (g-load, dynamic pressure, or heat flux). Non-finite state or
+/// invalid limits fail closed to `false` so corrupt telemetry cannot command a
+/// spurious corridor manoeuvre.
+pub fn reentry_corridor_exceeded(
+    dynamic_pressure_pa: f64,
+    heat_flux_w_m2: f64,
+    g_load: f64,
+    config: &DescentGuidanceConfig,
+) -> bool {
+    if !dynamic_pressure_pa.is_finite()
+        || !heat_flux_w_m2.is_finite()
+        || !g_load.is_finite()
+        || !descent_limits_are_valid(config)
+    {
+        return false;
+    }
+    g_load > config.max_g_load
+        || dynamic_pressure_pa > config.max_dynamic_pressure_pa
+        || heat_flux_w_m2 > config.max_heat_flux_w_m2
+}
+
 /// Reentry corridor guidance: computes bank angle command to maintain
 /// trajectory within g-load, dynamic pressure, and heat flux limits.
 /// Uses a simple bang-bang controller with predictor-corrector logic.

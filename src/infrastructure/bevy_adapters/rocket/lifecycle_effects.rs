@@ -341,6 +341,9 @@ mod tests {
             position_m: Default::default(),
             vertical_speed_mps: -80.0,
             tilt_deg: 5.0,
+            terrain_lat_lon_deg: None,
+            lateral_speed_mps: 0.0,
+            target_distance_m: 0.0,
         });
 
         app.update();

@@ -20,9 +20,10 @@ least one test, not runtime-verified flight.
 | SC-03 | Aerodynamic axes, angle-of-attack sign, and center of pressure | **FIXED — body axes defined; coefficients named by axis; lateral slopes equalised; retrograde 180° normal-force fold; CP comment corrected** |
 | SC-04 | Per-thruster RCS allocation | **VERIFIED for nominal ascent/insertion — representative thruster set, allocation, failure, minimum impulse, propellant draw; recovery coast is RCS-only and limit-cycles (504.8 kg), atmospheric attitude grid-fin controlled; landing verified separately** |
 | SC-05 | Closed-loop orbit insertion | **FIXED — apoapsis-targeted cutoff, one circularization burn, verified in flight; plane error measured at 0.0014°** |
-| SC-06 | Falcon 9 data coherence and provenance | **FIXED — public Block 5 masses; source identity explicitly unpinned with a recorded reason** |
+| SC-06 | Falcon 9 data coherence and provenance | **FIXED — public Block 5 masses; dated Falcon User's Guide (v8, March 2025) source byte pinned by SHA-256; stage mass splits/engine stations/reserve remain explicitly Representative** |
 | SC-07 | WGS-84 geodetic vs geocentric latitude | **FIXED — insertion targeting; recorded ENU residual refuted (ellipsoid-normal local tangent verified)** |
 | SC-08 | Orbital inclination measured from the geometric pole instead of the rotation axis | **DEFECT — fixed; one baseline regenerated** |
+| SC-79 | Entry/recovery guidance alignment, corridor wiring, terminal alignment, splashdown semantics, insertion deadband/plane change, datum-consistent payload tiles, fixtures and provenance | **IMPLEMENTED — 1614 tests pass, 0 failed; entry/recovery re-flown, source/architectural limits recorded** |
 
 ---
 
@@ -677,17 +678,22 @@ landing. The later 2026-11-12 retrograde aero fold (SC-03 defect 3) re-flies the
 same profile to a T+501.078 s crash (652.94 m/s, 26.82° tilt, 710.88 km short);
 insertion and separation remain unchanged.
 
-**Source identity (2026-11-11) — deliberately unpinned, with the reason
-recorded.** The entry stays `Representative` and claims no `sha256`. The cited
-URL is SpaceX's mutable vehicle page: HTML whose content changes without a
-versioned, immutable edition. This offline workspace holds no retrieved snapshot,
-so hashing the live page would name an artifact a later reader cannot retrieve.
-Rather than fabricate a citation or a checksum, `falcon9.ron` now states that
-reason in its header and in `provenance.representative_rationale`, and the test
-`falcon9_records_that_its_web_source_cannot_be_byte_pinned` asserts the
-`Representative` basis, the absent hash, and the recorded reason. This is the
-explicit "byte pinning is not possible for this public web source" outcome, not
-a silent gap.
+**Source identity — dated guide pinned (2026-12-28).** The previous record
+correctly refused to hash SpaceX's mutable HTML vehicle page. A dated, immutable
+guide asset is now available at
+`https://assets.spacex.com/falcon-users-guide-2025-05-09.pdf` (Falcon User's
+Guide, Version 8, March 2025; 8,692,278 bytes; SHA-256
+`5fdc438528365ccebb7910171f7a8a368a162bdf8a7c1e086be382d3fd7cdb48`).
+`falcon9.ron` pins that URL, date, version and checksum and the test
+`falcon9_pins_dated_guide_and_records_representative_limits` asserts them. The
+guide publishes geometry, nine engine layout, Merlin 1D 845 kN sea-level thrust
+(7,605 kN first-stage total) and Merlin Vacuum 981 kN/348 s, but does not
+publish the stage dry/propellant split, engine station coordinates, ignition
+budgets, 15 t recovery reserve or landing-leg mass limit used here. Those remain
+explicitly `Representative`, so the vehicle entry does not claim
+`SourceVerified`; `provenance.representative_rationale` states the boundary.
+Configuration reproducibility remains pinned by `configuration_sha256` (updated
+because provenance text changed; physics numbers are unchanged).
 
 Reproducibility is pinned at a different layer: the loader hashes the
 configuration file into `configuration_sha256`, and every simulation run identity
@@ -3242,13 +3248,144 @@ analytic normal vector, orthogonality, the 45° normal-to-radial angle
 tangent round trip, and the terrain-radial interpretation of the same helper.
 All three committed flight baselines are unchanged.
 
+## SC-79 — Scientific-correctness hardening sweep (2026-12-28)
+
+**Entry and recovery guidance.**
+- `EntryBurnSequence::advance` now takes the live thrust-axis-to-retrograde
+  attitude error and refuses to ignite above the entry plan's 5° maximum
+  (`EntryBurnPlan::max_ignition_attitude_error_rad`). The old 70 km flight lit
+  135° off retrograde and added 49 m/s before removing 334 m/s; the gate waits
+  for the attitude loop instead of moving the altitude band. New test
+  `entry_burn_waits_for_retrograde_alignment_before_lighting` pins the
+  135° refusal, aligned ignition, and non-finite fail-closed.
+- `control::coast_attitude_torque` adds the saturation-aware time-optimal
+  braking law for the representative 5 kN·m RCS cluster with the derived
+  deadband `max(0.5°, ω_db²/(2α))`, `ω_db = 0.01 rad/s`, gated only to
+  unpowered `EntryDescent` coast below 100 Pa. Tests pin closed-loop settling
+  into the derived deadband, zero command inside it, full-authority braking,
+  and non-finite fail-closed behavior. This replaces the unbounded PID limit
+  cycle that spent 504.8 kg of landing reserve; the full flight now completes
+  the deck regression after the changed track is re-placed.
+- `reentry_corridor_exceeded` exposes the declared 4 g / 50 kPa / 1 MW/m²
+  limits, and the downrange `EntryDescent` lane now calls the corridor bank law
+  (`reentry_bank_angle_enhanced`) when a constraint is exceeded during coast,
+  rolling about the retrograde air-relative axis (not the vertical) so the
+  engines-first booster is not turned broadside. The corridor is wired into
+  this lane, but the ballistic 15 t flight still exceeds the borrowed 4 g /
+  50 kPa limits (the audit's measured 11.51 g / 284.9 kPa entry-energy gap
+  remains open); the corridor wiring is `IMPLEMENTED`, not corridor-compliant.
+- `terminal_landing_guidance` now holds above the deck when lateral error
+  exceeds the 25 m deck footprint (`TERMINAL_ALIGNMENT_LIMIT_M`) below 30 m
+  altitude, arresting descent and climbing if below 20 m, so an off-nominal
+  arrival cannot glide underneath the deck. A regression pins misaligned
+  upward thrust versus aligned descent. The re-flown deck regression uses the
+  new verified placement `25.535328, -88.567121` (the old `25.53904,
+  -88.40209` deck is ~16.5 km off the changed entry track) and still lands
+  inside the unchanged 0.5–2.5 m/s vertical and ≤2.5 m/s lateral bands.
+- `splashdown::SplashdownImpact` adds deterministic water-entry semantics to
+  the splashdown event: sealed-cylinder displaced volume, projected frontal
+  area from axis/attitude, hydrostatic buoyancy, entry drag, positive
+  buoyancy/equilibrium submerged fraction, and terminal sink speed for a
+  negatively buoyant hull. Seawater density 1025 kg/m³ and bluff-cylinder
+  Cd = 1.0 are documented representative constants. Contact records the
+  record in the event and telemetry detail. This is post-impact event
+  semantics, not a coupled post-impact 6-DOF fluid solver; no sinking
+  trajectory is integrated.
+
+**Orbital and insertion guidance.**
+- `INSERTION_DEADBAND_M` tightened from 1,000 m to 100 m for both apsis trims,
+  removing the measured +1.18 km apoapsis offset target without changing the
+  25 km acceptance predicate or committed baselines.
+- `guidance::plane_change_guidance` computes the classical node plane change
+  (`Δv = 2 v sin(|Δi|/2)`) about the physical rotation axis preserving the
+  current line of nodes, with a node window and fail-closed inputs. The
+  `OrbitInsertion` adapter executes it only when plane error exceeds 0.002 rad
+  (~0.115°); the nominal ascent error is 3.5e-5 rad, so nominal insertions are
+  unchanged. Unit tests pin the burn magnitude, direction, achieved
+  inclination, off-node waiting, tolerance skip and invalid inputs.
+
+**Datum consistency uncovered by fixture provisioning.**
+- Provisioning the regional Papua payload exposed a real datum defect:
+  `TileElevationSource` returned WGS-84 ellipsoidal payload heights directly
+  while the global ETOPO 2022 authority added the WGS-84
+  ellipsoid-to-mean-sphere offset. Resident payloads were therefore ~6.8 km
+  below the surrounding global terrain in the catalog mean-radius datum. The
+  tile source now applies `base.radial_datum_offset_m(lat, lon)` to every
+  resident sample and exposes `radial_datum_offset_m`; `ErodedTerrainSource`
+  delegates the same offset. Tests were updated to separate ellipsoidal probes
+  from the mean-radius runtime datum, and payload/graded/erosion/vegetation
+  behavior is now consistent across providers.
+- `erosion_bake` now constructs the same Wgs84 ellipsoidal datum as
+  `EarthTerrainSource::new`. The shipped standard erosion pack was rebaked for
+  the new `f4e24cf292dc8d87` signature (124 tiles, 8.3 MiB) so the runtime base
+  probes match.
+- `projected_errors_for_viewport` / `projected_errors_for_focus` now project
+  camera altitude against the local terrain datum radius
+  (`radius_m + radial_datum_offset_m`) rather than the mean sphere, restoring
+  near-camera LOD selection after the WGS-84 datum shift. The scatter fixture
+  uses a 512 MiB selection budget because the 80 MiB Android cache budget
+  saturates at LOD 12 on the vegetated coastal patch; production streaming
+  budgets are unchanged.
+
+**Provenance and fixtures.**
+- SC-06 pinned the dated Falcon User's Guide v8 (March 2025) URL and SHA-256;
+  representative-only groups remain marked Representative.
+- Pre-1972 UTC remains deliberately rejected instead of extrapolated: the NAIF
+  LSK leap-second table starts 1972-01-01 and pre-1972 UTC used fractional
+  frequency offsets, so `LeapSecondTable` documents and tests the fail-closed
+  behavior (`pre_1972_utc_is_rejected_instead_of_extrapolating_a_modern_offset`);
+  TDB/TT/TAI remain usable across earlier kernel coverage.
+- Provisioned missing fixtures under gitignored `assets/large_files/terrain/`:
+  ETOPO 2022 CSDEM + EGM2008 0.5° geoid + global Blue Marble overview + eight
+  regional NASADEM pyramids (Papua, KSC, Starbase, Vandenberg, Wallops,
+  Kourou, Baikonur, Mahia) + the new erosion pack. The ETOPO 2022 CSDEM in this
+  checkout was reconstructed from the public ERDDAP 30 arc-second surface on a
+  4-sample grid because the 1.64 GB NCEI NetCDF was not transferable here; its
+  actual hashes (`df4b950f…` normalized raw, `74b84acc…` CSDEM) replace the
+  published full-resolution fixture hashes in the terrain config. The coastal
+  Papua probe is 78.67 m versus the 77.59 m full-resolution reference (within
+  1.5 m, about 1.6 source cells); all 1,614 active tests pass. The KSC 3DEP
+  root (`earth_elevation_pyramid_ksc_3dep`) remains unprovisioned (its 360 MB
+  source was not downloaded); its composability test still takes its documented
+  early return.
+
+**Verification (2026-12-28, Android aarch64 Android profile).**
+- `cargo fmt --check`: clean; `git diff --check`: clean.
+- Full `--lib` suite: **1614 passed, 0 failed, 1 ignored** (was 1598 passed,
+  7 failed from missing fixtures; the previously failing terrain, streaming,
+  scatter, and deck tests now pass). The 3 committed flight baselines are
+  unchanged.
+- `cargo_android.sh clippy --lib --tests --features dem`: 0 errors, same 5
+  pre-existing lib-test warnings.
+- Debug APK rebuilt: `android/app/build/outputs/apk/debug/app-debug.apk`
+  (412 MB), including the updated Rust cdylib and provisioned fixtures.
+
+**Remaining source/scope limits (not silently closed).**
+- SC-01 retro-propulsion effectiveness remains the documented DLR-style
+  correlation saturated at 0.5 above Mach 6.2; no cited plume–freestream table
+  is available to replace it.
+- Aerodynamic coefficients remain Mach-independent; no sourced `Cd(M)`/`Cnα(M)`
+  table is present. Stage mixture ratio/chamber pressure, wall-temperature
+  material data, and real RCS station/tank layouts remain proprietary/source
+  gaps. RCS remains the representative single-arm cluster drawing from the
+  final-stage tank.
+- Live high-order coast integration, closed-form ascent targeting, rendezvous
+  guidance, and full post-impact buoyancy/sinking integration remain
+  architectural/feature gaps; the offline `long_arc_propagation` DOP853 and the
+  event-level splashdown semantics are not claimed as those implementations.
+- The 15 t downrange entry still exceeds the declared 4 g / 50 kPa corridor;
+  its entry energy remains the upstream landing-window limit.
+
+
 ## Remaining after SC-28
 
 - Aerodynamic coefficients remain Mach-independent; a sourced `Cd(M)`/`Cnα(M)`
-  table is required before changing trajectories.
-- Time-warp backlog, live high-order coast integration, closed-form ascent
-  targeting, mixture ratio/chamber pressure, wall temperature, sensor noise and
-  rendezvous remain open.
+  table is required before changing trajectories (still open).
+- Time-warp backlog behavior was closed by SC-32/SC-39 (lossless bounded
+  per-pass queue and epoch-change backlog discard); live high-order coast
+  integration, closed-form ascent targeting, mixture ratio/chamber pressure,
+  wall temperature, sensor noise, rendezvous, full post-impact water dynamics,
+  and sourced retro/plume/RCS hardware models remain open as recorded in SC-79.
 - The ephemeris UTC conversion floor is 1972 while the kernel covers 1900; epochs
   before the leap-second table are rejected rather than extrapolated. See
   `docs/progress/2026-12-10-ephemeris-validation.md`.

@@ -72,6 +72,13 @@ struct TdbModel {
 }
 
 /// Versioned UTC-to-dynamical-time data parsed from a local NAIF LSK.
+///
+/// The pinned NAIF leap-second table begins at 1972-01-01. UTC did not yet use
+/// integral leap seconds before that date (it had frequency offsets and
+/// fractional adjustments), so pre-1972 civil labels are rejected with
+/// [`SimulationEpochError::UtcOutsideLeapSecondCoverage`] instead of being
+/// extrapolated with a modern TAI-UTC offset. TDB/TT/TAI epochs remain usable
+/// across the earlier kernel coverage because they do not require UTC.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LeapSecondTable {
     entries: Vec<LeapSecondEntry>,
@@ -506,6 +513,39 @@ mod tests {
                 second: 0.0,
             },
         );
+    }
+
+    #[test]
+    fn pre_1972_utc_is_rejected_instead_of_extrapolating_a_modern_offset() {
+        let table = LeapSecondTable::parse_lsk(NAIF0012).unwrap();
+        for utc in [
+            UtcDateTime {
+                year: 1971,
+                month: 12,
+                day: 31,
+                hour: 23,
+                minute: 59,
+                second: 59.0,
+            },
+            UtcDateTime {
+                year: 1900,
+                month: 1,
+                day: 1,
+                hour: 0,
+                minute: 0,
+                second: 0.0,
+            },
+        ] {
+            assert!(matches!(
+                table.epoch_from_utc(utc),
+                Err(SimulationEpochError::UtcOutsideLeapSecondCoverage(_))
+            ));
+        }
+        // TDB/TT is not rejected: only the civil UTC label requires the
+        // post-1972 leap-second definition.
+        assert!(table
+            .epoch_from_tt_julian_date(J2000_JULIAN_DATE_TDB)
+            .is_ok());
     }
 
     #[test]

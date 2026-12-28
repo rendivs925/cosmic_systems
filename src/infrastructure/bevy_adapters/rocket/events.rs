@@ -25,6 +25,9 @@ pub struct SplashdownDetectedEvent {
     pub position_m: DVec3,
     /// Vertical speed at touchdown [m/s] (negative = descending).
     pub touchdown_vertical_speed_mps: f64,
+    /// Sealed-cylinder water-entry record (volume, buoyancy, drag, buoyancy
+    /// state, equilibrium submerged fraction, terminal sink speed).
+    pub impact: crate::domain::services::splashdown::SplashdownImpact,
 }
 
 /// A stage separated from a vehicle and became its own debris entity.
@@ -135,6 +138,14 @@ pub struct CrashEvent {
     pub vertical_speed_mps: f64,
     /// Tilt from the surface normal at impact [deg].
     pub tilt_deg: f64,
+    /// Terrain-radial latitude/longitude degrees at impact when the reporting
+    /// contact path has the body orientation (terrain/water contact); deck
+    /// contact records `None` because it resolves in the deck frame.
+    pub terrain_lat_lon_deg: Option<(f64, f64)>,
+    /// Tangential contact speed at impact, m/s.
+    pub lateral_speed_mps: f64,
+    /// Distance from the contact point to the commanded landing target, m.
+    pub target_distance_m: f64,
 }
 
 /// The authoritative mission phase advanced to a new state.

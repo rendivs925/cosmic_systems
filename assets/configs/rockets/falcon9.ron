@@ -24,13 +24,16 @@
 // Ignition budgets, the 15 t recovery reserve and the landing-leg mass limit
 // are conservative simulator assumptions, not asserted operational limits.
 //
-// Source identity is deliberately not byte-pinned. The cited URL is SpaceX's
-// mutable vehicle page (HTML whose content changes without a versioned,
-// immutable edition), and this offline workspace holds no retrieved snapshot.
-// Hashing a live page would pin an artifact a later reader cannot retrieve, so
-// no SHA-256 is claimed and the entry stays Representative. Trajectory
-// reproducibility is pinned separately by the loaded configuration's SHA-256,
-// which every simulation run identity records.
+// Source identity: the public vehicle envelope (geometry, nine-engine layout,
+// Merlin/Merlin Vacuum thrust and Isp) is pinned to SpaceX's dated Falcon
+// User's Guide, Version 8 (March 2025), fetched from the immutable dated
+// asset URL below with SHA-256
+// 5fdc438528365ccebb7910171f7a8a368a162bdf8a7c1e086be382d3fd7cdb48.
+// Stage propellant/dry mass splits, engine stations, ignition budgets, the
+// 15 t recovery reserve and landing-leg limits are NOT stated in that guide;
+// they remain Representative simulator values, so each affected group keeps
+// basis Representative. Trajectory reproducibility is also pinned by the
+// loaded configuration's SHA-256, which every simulation run identity records.
 
 (
     vehicles: [
@@ -40,10 +43,13 @@
             provenance: (
                 manufacturer: "SpaceX",
                 primary_source: (
-                    title: "Falcon 9 Payload User's Guide",
-                    source_url: "https://www.spacex.com/vehicles/falcon-9/",
+                    title: "Falcon User's Guide",
+                    version: "Version 8 (March 2025)",
+                    publication_date: "2025-03",
+                    source_url: "https://assets.spacex.com/falcon-users-guide-2025-05-09.pdf",
+                    sha256: "5fdc438528365ccebb7910171f7a8a368a162bdf8a7c1e086be382d3fd7cdb48",
                 ),
-                representative_rationale: "Public Block 5 masses, propellant loads, and Merlin/Merlin Vacuum thrust and ISP; engine stations, ignition budgets, recovery reserve, and landing-gear limits are simulator-representative. The source byte is not byte-pinned: the cited page is mutable vendor HTML with no dated immutable edition and no retrieved snapshot, so no checksum is claimed.",
+                representative_rationale: "The dated guide pins public vehicle geometry, nine Merlin 1D engine layout, Merlin/Merlin Vacuum thrust (845 kN/engine, 7,605 kN stage 1 liftoff; 981 kN vacuum stage 2) and Isp. The guide does not publish the stage dry/propellant mass split, engine station coordinates, ignition budgets, 15 t recovery reserve or landing-leg mass limit used by this configuration; those values remain simulator-representative, so the vehicle and groups retain Representative basis.",
             ),
             diameter_m: 3.7,
             height_m: 70.0,
