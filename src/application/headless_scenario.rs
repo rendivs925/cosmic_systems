@@ -445,8 +445,19 @@ pub fn run_headless_scenario_artifact(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::services::guidance::{AutopilotMode, EntryBurnPlan, LandingBurnSequence};
+    use crate::domain::services::reference_frames::{
+        body_fixed_to_terrain_lat_lon, planet_inertial_to_body_fixed,
+    };
+    use crate::domain::services::rocket_propulsion::STANDARD_GRAVITY_MPS2;
     use crate::domain::services::simulation_artifact::SimulationEventType;
-    use crate::infrastructure::bevy_adapters::rocket::components::RocketTelemetry;
+    use crate::infrastructure::bevy_adapters::rocket::components::{
+        AerodynamicForces, EntryBurnState, RocketAutopilot, RocketFlightConditions, RocketGeometry,
+        RocketTelemetry, SpecificForceAcceleration, ThermalState,
+    };
+    use bevy::ecs::query::QueryData;
+    use bevy::math::DQuat;
+    use std::fmt::Write as _;
 
     #[test]
     fn rcs_summary_attributes_each_vehicle_separately() {
@@ -702,5 +713,645 @@ mod tests {
             lateral <= 2.5,
             "touchdown lateral speed {lateral:.3} m/s left the verified band"
         );
+    }
+
+    #[derive(QueryData)]
+    struct RecoverySweepAccess {
+        physics: &'static RocketPhysicsState,
+        propulsion: &'static RocketPropulsion,
+        mission: &'static RocketMissionState,
+        autopilot: &'static RocketAutopilot,
+        conditions: &'static RocketFlightConditions,
+        specific_force: &'static SpecificForceAcceleration,
+        aero: &'static AerodynamicForces,
+        thermal: &'static ThermalState,
+        rcs: &'static RocketRcs,
+        entry_burn: &'static EntryBurnState,
+        geometry: &'static RocketGeometry,
+        scorecard: &'static LandingScorecard,
+    }
+
+    #[derive(Clone, Copy)]
+    struct RecoveryTickSnapshot {
+        position_m: DVec3,
+        orientation: DQuat,
+        angular_rate_radps: f64,
+        mass_kg: f64,
+        propellant_kg: f64,
+        mission: RocketMissionState,
+        mode: AutopilotMode,
+        target_landing_position_m: DVec3,
+        conditions: RocketFlightConditions,
+        specific_force_g: f64,
+        aero_force_n: f64,
+        heat_flux_w_m2: f64,
+        rcs_used_kg: f64,
+        entry_started: bool,
+        entry_complete: bool,
+        entry_plan: EntryBurnPlan,
+        landing_sequence: LandingBurnSequence,
+        lower_extent_y_m: f64,
+        scorecard_recorded: bool,
+        scorecard_vertical_mps: f64,
+        scorecard_lateral_mps: f64,
+        scorecard_tilt_deg: f64,
+        scorecard_distance_m: f64,
+        scorecard_over_water: bool,
+    }
+
+    #[derive(Clone, Copy)]
+    struct EntryBurnSample {
+        time_s: f64,
+        altitude_km: f64,
+        airspeed_mps: f64,
+        alignment_deg: f64,
+        propellant_kg: f64,
+    }
+
+    struct RecoverySweepMeasurement {
+        scenario_id: String,
+        steps: u64,
+        deck_lat_deg: f64,
+        deck_lon_deg: f64,
+        separation_time_s: Option<f64>,
+        initial_propellant_kg: f64,
+        initial_rcs_used_kg: f64,
+        final_time_s: f64,
+        outcome: &'static str,
+        final_mission_code: u8,
+        contact_time_s: Option<f64>,
+        touchdown_vertical_speed_mps: f64,
+        touchdown_lateral_speed_mps: f64,
+        touchdown_tilt_deg: f64,
+        touchdown_angular_rate_radps: f64,
+        target_distance_m: f64,
+        touchdown_latitude_deg: Option<f64>,
+        touchdown_longitude_deg: Option<f64>,
+        final_propellant_kg: f64,
+        final_mass_kg: f64,
+        final_rcs_used_kg: f64,
+        rcs_at_entry_ignition_kg: Option<f64>,
+        rcs_at_entry_cutoff_kg: Option<f64>,
+        rcs_at_powered_descent_kg: Option<f64>,
+        rcs_at_landing_kg: Option<f64>,
+        coast_rcs_kg: Option<f64>,
+        entry_burn_ignition: Option<EntryBurnSample>,
+        entry_burn_cutoff: Option<EntryBurnSample>,
+        entry_burn_dv_mps: Option<f64>,
+        entry_burn_propellant_kg: Option<f64>,
+        entry_gate_eligible_time_s: Option<f64>,
+        alignment_wait_s: Option<f64>,
+        peak_q_pa: f64,
+        peak_q_time_s: Option<f64>,
+        peak_q_altitude_km: f64,
+        peak_q_mach: f64,
+        peak_g: f64,
+        peak_g_time_s: Option<f64>,
+        peak_g_altitude_km: f64,
+        peak_aero_g: f64,
+        peak_heat_w_m2: f64,
+        peak_heat_time_s: Option<f64>,
+        peak_heat_altitude_km: f64,
+        max_altitude_km: f64,
+        alignment_hold_seen: bool,
+        alignment_hold_duration_s: f64,
+        alignment_hold_propellant_kg: f64,
+        alignment_hold_max_lateral_error_m: f64,
+        alignment_hold_min_altitude_m: Option<f64>,
+        lateral_error_at_30m_m: Option<f64>,
+        propellant_at_30m_kg: Option<f64>,
+    }
+
+    impl RecoverySweepMeasurement {
+        fn new(scenario_id: String, steps: u64, deck_lat_deg: f64, deck_lon_deg: f64) -> Self {
+            Self {
+                scenario_id,
+                steps,
+                deck_lat_deg,
+                deck_lon_deg,
+                separation_time_s: None,
+                initial_propellant_kg: 0.0,
+                initial_rcs_used_kg: 0.0,
+                final_time_s: 0.0,
+                outcome: "no_contact",
+                final_mission_code: 0,
+                contact_time_s: None,
+                touchdown_vertical_speed_mps: 0.0,
+                touchdown_lateral_speed_mps: 0.0,
+                touchdown_tilt_deg: 0.0,
+                touchdown_angular_rate_radps: 0.0,
+                target_distance_m: 0.0,
+                touchdown_latitude_deg: None,
+                touchdown_longitude_deg: None,
+                final_propellant_kg: 0.0,
+                final_mass_kg: 0.0,
+                final_rcs_used_kg: 0.0,
+                rcs_at_entry_ignition_kg: None,
+                rcs_at_entry_cutoff_kg: None,
+                rcs_at_powered_descent_kg: None,
+                rcs_at_landing_kg: None,
+                coast_rcs_kg: None,
+                entry_burn_ignition: None,
+                entry_burn_cutoff: None,
+                entry_burn_dv_mps: None,
+                entry_burn_propellant_kg: None,
+                entry_gate_eligible_time_s: None,
+                alignment_wait_s: None,
+                peak_q_pa: 0.0,
+                peak_q_time_s: None,
+                peak_q_altitude_km: 0.0,
+                peak_q_mach: 0.0,
+                peak_g: 0.0,
+                peak_g_time_s: None,
+                peak_g_altitude_km: 0.0,
+                peak_aero_g: 0.0,
+                peak_heat_w_m2: 0.0,
+                peak_heat_time_s: None,
+                peak_heat_altitude_km: 0.0,
+                max_altitude_km: 0.0,
+                alignment_hold_seen: false,
+                alignment_hold_duration_s: 0.0,
+                alignment_hold_propellant_kg: 0.0,
+                alignment_hold_max_lateral_error_m: 0.0,
+                alignment_hold_min_altitude_m: None,
+                lateral_error_at_30m_m: None,
+                propellant_at_30m_kg: None,
+            }
+        }
+
+        fn format_line(&self) -> String {
+            fn opt(value: Option<f64>) -> String {
+                value.map_or_else(|| "none".to_string(), |value| format!("{value:.6}"))
+            }
+            let ignition = self.entry_burn_ignition;
+            let cutoff = self.entry_burn_cutoff;
+            let mut line = String::from("CAPTURE_RESULT");
+            let _ = write!(
+                line,
+                " scenario={} steps={} deck_lat_deg={:.9} deck_lon_deg={:.9}",
+                self.scenario_id, self.steps, self.deck_lat_deg, self.deck_lon_deg
+            );
+            let _ = write!(
+                line,
+                " outcome={} final_mission_code={} separation_t_s={} final_t_s={:.6}",
+                self.outcome,
+                self.final_mission_code,
+                opt(self.separation_time_s),
+                self.final_time_s
+            );
+            let _ = write!(
+                line,
+                " initial_propellant_kg={:.6} final_propellant_kg={:.6} final_mass_kg={:.6}",
+                self.initial_propellant_kg, self.final_propellant_kg, self.final_mass_kg
+            );
+            let _ = write!(
+                line,
+                " contact_t_s={} touchdown_vertical_mps={:.6} touchdown_lateral_mps={:.6} touchdown_tilt_deg={:.6} touchdown_angular_rate_radps={:.6} target_distance_m={:.6} touchdown_lat_deg={} touchdown_lon_deg={}",
+                opt(self.contact_time_s),
+                self.touchdown_vertical_speed_mps,
+                self.touchdown_lateral_speed_mps,
+                self.touchdown_tilt_deg,
+                self.touchdown_angular_rate_radps,
+                self.target_distance_m,
+                opt(self.touchdown_latitude_deg),
+                opt(self.touchdown_longitude_deg),
+            );
+            let _ = write!(
+                line,
+                " rcs_used_kg={:.6} rcs_at_entry_ignition_kg={} rcs_at_entry_cutoff_kg={} rcs_at_powered_descent_kg={} rcs_at_landing_kg={} coast_rcs_kg={}",
+                self.final_rcs_used_kg,
+                opt(self.rcs_at_entry_ignition_kg),
+                opt(self.rcs_at_entry_cutoff_kg),
+                opt(self.rcs_at_powered_descent_kg),
+                opt(self.rcs_at_landing_kg),
+                opt(self.coast_rcs_kg),
+            );
+            let _ = write!(
+                line,
+                " entry_ignition_t_s={} entry_ignition_altitude_km={} entry_ignition_airspeed_mps={} entry_ignition_alignment_deg={} entry_ignition_propellant_kg={}",
+                opt(ignition.map(|sample| sample.time_s)),
+                opt(ignition.map(|sample| sample.altitude_km)),
+                opt(ignition.map(|sample| sample.airspeed_mps)),
+                opt(ignition.map(|sample| sample.alignment_deg)),
+                opt(ignition.map(|sample| sample.propellant_kg)),
+            );
+            let _ = write!(
+                line,
+                " entry_cutoff_t_s={} entry_cutoff_altitude_km={} entry_cutoff_airspeed_mps={} entry_cutoff_alignment_deg={} entry_cutoff_propellant_kg={} entry_burn_dv_mps={} entry_burn_propellant_kg={}",
+                opt(cutoff.map(|sample| sample.time_s)),
+                opt(cutoff.map(|sample| sample.altitude_km)),
+                opt(cutoff.map(|sample| sample.airspeed_mps)),
+                opt(cutoff.map(|sample| sample.alignment_deg)),
+                opt(cutoff.map(|sample| sample.propellant_kg)),
+                opt(self.entry_burn_dv_mps),
+                opt(self.entry_burn_propellant_kg),
+            );
+            let _ = write!(
+                line,
+                " entry_gate_eligible_t_s={} alignment_wait_s={} peak_q_pa={:.6} peak_q_t_s={} peak_q_altitude_km={:.6} peak_q_mach={:.6} peak_g={:.6} peak_g_t_s={} peak_g_altitude_km={:.6} peak_aero_g={:.6} peak_heat_w_m2={:.6} peak_heat_t_s={} peak_heat_altitude_km={:.6} max_altitude_km={:.6}",
+                opt(self.entry_gate_eligible_time_s),
+                opt(self.alignment_wait_s),
+                self.peak_q_pa,
+                opt(self.peak_q_time_s),
+                self.peak_q_altitude_km,
+                self.peak_q_mach,
+                self.peak_g,
+                opt(self.peak_g_time_s),
+                self.peak_g_altitude_km,
+                self.peak_aero_g,
+                self.peak_heat_w_m2,
+                opt(self.peak_heat_time_s),
+                self.peak_heat_altitude_km,
+                self.max_altitude_km,
+            );
+            let _ = write!(
+                line,
+                " alignment_hold_seen={} alignment_hold_duration_s={:.6} alignment_hold_propellant_kg={:.6} alignment_hold_max_lateral_error_m={:.6} alignment_hold_min_altitude_m={} lateral_error_at_30m_m={} propellant_at_30m_kg={}",
+                self.alignment_hold_seen,
+                self.alignment_hold_duration_s,
+                self.alignment_hold_propellant_kg,
+                self.alignment_hold_max_lateral_error_m,
+                opt(self.alignment_hold_min_altitude_m),
+                opt(self.lateral_error_at_30m_m),
+                opt(self.propellant_at_30m_kg),
+            );
+            line
+        }
+    }
+
+    fn retrograde_alignment_deg(orientation: DQuat, air_relative_velocity_mps: DVec3) -> f64 {
+        if !air_relative_velocity_mps.is_finite() || air_relative_velocity_mps.length() <= 1.0 {
+            return 180.0;
+        }
+        let direction = -air_relative_velocity_mps.normalize();
+        let thrust_axis = orientation * DVec3::Y;
+        if thrust_axis.is_finite() && thrust_axis.length_squared() > 1.0e-24 {
+            thrust_axis
+                .normalize()
+                .angle_between(direction)
+                .to_degrees()
+        } else {
+            180.0
+        }
+    }
+
+    fn terrain_lat_lon_of_inertial_position(
+        world: &World,
+        position_m: DVec3,
+    ) -> Option<(f64, f64)> {
+        let snapshot = world.get_resource::<EphemerisSnapshot>()?;
+        let orientation = snapshot.orientation_for_catalog_body("Earth")?;
+        let body_fixed = planet_inertial_to_body_fixed(position_m, orientation);
+        Some(body_fixed_to_terrain_lat_lon(body_fixed))
+    }
+
+    fn run_recovery_sweep_node(
+        scenario: HeadlessScenario,
+    ) -> Result<RecoverySweepMeasurement, String> {
+        let deck = scenario
+            .recovery_deck
+            .ok_or_else(|| "capture sweep requires a recovery deck".to_string())?;
+        let (mut app, _) = build_headless_app(&scenario)?;
+        let earth_radius_m =
+            crate::domain::services::planet_factory::PlanetFactory::create_by_name("Earth")
+                .ok_or_else(|| "Earth must exist in the celestial catalog".to_string())?
+                .radius_km as f64
+                * 1_000.0;
+        let mut measurement = RecoverySweepMeasurement::new(
+            scenario.scenario_id.clone(),
+            scenario.fixed_steps,
+            deck.latitude_deg,
+            deck.longitude_deg,
+        );
+        let mut previous_entry_started = false;
+        let mut previous_entry_complete = false;
+        let mut previous_mode: Option<AutopilotMode> = None;
+        let mut contact_captured = false;
+        let mut alignment_hold_active = false;
+        let mut alignment_hold_start_t = 0.0;
+        let mut alignment_hold_start_propellant_kg = 0.0;
+        let mut crossing_30m_captured = false;
+        let mut last_time_s = 0.0;
+        let mut last_propellant_kg = 0.0;
+        let mut recovery_query = app
+            .world_mut()
+            .query_filtered::<RecoverySweepAccess, With<RecoveringStage>>();
+
+        for _ in 0..scenario.fixed_steps {
+            app.world_mut().run_schedule(FixedUpdate);
+            let time_s = app.world().resource::<SimulationTime>().sim_time_s;
+            let snapshot =
+                recovery_query
+                    .iter(app.world())
+                    .next()
+                    .map(|access| RecoveryTickSnapshot {
+                        position_m: access.physics.dynamics.position_m,
+                        orientation: access.physics.dynamics.orientation,
+                        angular_rate_radps: access.physics.dynamics.angular_velocity_radps.length(),
+                        mass_kg: access.physics.dynamics.mass_kg,
+                        propellant_kg: access.propulsion.propellant_remaining_kg.iter().sum(),
+                        mission: *access.mission,
+                        mode: access.autopilot.mode,
+                        target_landing_position_m: access.autopilot.target_landing_position_m,
+                        conditions: *access.conditions,
+                        specific_force_g: access.specific_force.value.length()
+                            / STANDARD_GRAVITY_MPS2,
+                        aero_force_n: access.aero.force_body.length(),
+                        heat_flux_w_m2: access.thermal.total_heat_flux_w_m2,
+                        rcs_used_kg: access.rcs.propellant_used_kg,
+                        entry_started: access.entry_burn.sequence.started,
+                        entry_complete: access.entry_burn.sequence.complete,
+                        entry_plan: access.entry_burn.plan,
+                        landing_sequence: access.autopilot.landing_burn_sequence,
+                        lower_extent_y_m: f64::from(access.geometry.lower_extent_y_m),
+                        scorecard_recorded: access.scorecard.recorded,
+                        scorecard_vertical_mps: access.scorecard.touchdown_vertical_speed_mps,
+                        scorecard_lateral_mps: access.scorecard.touchdown_lateral_speed_mps,
+                        scorecard_tilt_deg: access.scorecard.touchdown_tilt_deg,
+                        scorecard_distance_m: access.scorecard.distance_to_target_m,
+                        scorecard_over_water: access.scorecard.over_water,
+                    });
+            let Some(snapshot) = snapshot else {
+                continue;
+            };
+            last_time_s = time_s;
+            last_propellant_kg = snapshot.propellant_kg;
+            let radius_m = snapshot.position_m.length();
+            let up_dir = if radius_m > 1.0 {
+                snapshot.position_m / radius_m
+            } else {
+                DVec3::ZERO
+            };
+            let altitude_m = (radius_m - earth_radius_m).max(0.0);
+            let altitude_km = altitude_m / 1_000.0;
+            let air_velocity_mps = snapshot.conditions.atmosphere_relative_velocity_mps;
+            let airspeed_mps = snapshot.conditions.airspeed_mps;
+            let alignment_deg = retrograde_alignment_deg(snapshot.orientation, air_velocity_mps);
+            let entry_mode = matches!(
+                snapshot.mode,
+                AutopilotMode::EntryDescent | AutopilotMode::Reentry
+            );
+
+            if measurement.separation_time_s.is_none() {
+                measurement.separation_time_s = Some(time_s);
+                measurement.initial_propellant_kg = snapshot.propellant_kg;
+                measurement.initial_rcs_used_kg = snapshot.rcs_used_kg;
+            }
+            measurement.max_altitude_km = measurement.max_altitude_km.max(altitude_km);
+            let after_separation_tick = measurement
+                .separation_time_s
+                .is_some_and(|separation_time_s| time_s > separation_time_s);
+
+            if entry_mode && after_separation_tick {
+                if snapshot.conditions.dynamic_pressure_pa > measurement.peak_q_pa {
+                    measurement.peak_q_pa = snapshot.conditions.dynamic_pressure_pa;
+                    measurement.peak_q_time_s = Some(time_s);
+                    measurement.peak_q_altitude_km = altitude_km;
+                    measurement.peak_q_mach = snapshot.conditions.mach_number;
+                }
+                if snapshot.specific_force_g > measurement.peak_g {
+                    measurement.peak_g = snapshot.specific_force_g;
+                    measurement.peak_g_time_s = Some(time_s);
+                    measurement.peak_g_altitude_km = altitude_km;
+                }
+                let aero_g = if snapshot.mass_kg > 0.0 {
+                    snapshot.aero_force_n / (snapshot.mass_kg * STANDARD_GRAVITY_MPS2)
+                } else {
+                    0.0
+                };
+                measurement.peak_aero_g = measurement.peak_aero_g.max(aero_g);
+                if snapshot.heat_flux_w_m2 > measurement.peak_heat_w_m2 {
+                    measurement.peak_heat_w_m2 = snapshot.heat_flux_w_m2;
+                    measurement.peak_heat_time_s = Some(time_s);
+                    measurement.peak_heat_altitude_km = altitude_km;
+                }
+            }
+
+            if entry_mode
+                && !snapshot.entry_started
+                && !snapshot.entry_complete
+                && measurement.entry_gate_eligible_time_s.is_none()
+            {
+                let radial_speed_mps = air_velocity_mps.dot(up_dir);
+                if altitude_m <= snapshot.entry_plan.start_altitude_m
+                    && radial_speed_mps < 0.0
+                    && airspeed_mps >= snapshot.entry_plan.min_speed_mps
+                {
+                    measurement.entry_gate_eligible_time_s = Some(time_s);
+                }
+            }
+            if snapshot.entry_started && !previous_entry_started {
+                let sample = EntryBurnSample {
+                    time_s,
+                    altitude_km,
+                    airspeed_mps,
+                    alignment_deg,
+                    propellant_kg: snapshot.propellant_kg,
+                };
+                measurement.entry_burn_ignition = Some(sample);
+                measurement.rcs_at_entry_ignition_kg = Some(snapshot.rcs_used_kg);
+                measurement.coast_rcs_kg =
+                    Some((snapshot.rcs_used_kg - measurement.initial_rcs_used_kg).max(0.0));
+                if let Some(eligible_time_s) = measurement.entry_gate_eligible_time_s {
+                    measurement.alignment_wait_s = Some((time_s - eligible_time_s).max(0.0));
+                }
+            }
+            if snapshot.entry_complete && !previous_entry_complete {
+                let sample = EntryBurnSample {
+                    time_s,
+                    altitude_km,
+                    airspeed_mps,
+                    alignment_deg,
+                    propellant_kg: snapshot.propellant_kg,
+                };
+                measurement.entry_burn_cutoff = Some(sample);
+                measurement.rcs_at_entry_cutoff_kg = Some(snapshot.rcs_used_kg);
+                if let Some(ignition) = measurement.entry_burn_ignition {
+                    measurement.entry_burn_dv_mps =
+                        Some((ignition.airspeed_mps - sample.airspeed_mps).max(0.0));
+                    measurement.entry_burn_propellant_kg =
+                        Some((ignition.propellant_kg - sample.propellant_kg).max(0.0));
+                }
+            }
+
+            if snapshot.mode == AutopilotMode::PoweredDescent
+                && previous_mode != Some(AutopilotMode::PoweredDescent)
+            {
+                measurement.rcs_at_powered_descent_kg = Some(snapshot.rcs_used_kg);
+            }
+            if snapshot.mode == AutopilotMode::Landing
+                && previous_mode != Some(AutopilotMode::Landing)
+            {
+                measurement.rcs_at_landing_kg = Some(snapshot.rcs_used_kg);
+            }
+
+            let terminal_mode = matches!(
+                snapshot.mode,
+                AutopilotMode::PoweredDescent | AutopilotMode::Landing
+            );
+            let has_target = snapshot.target_landing_position_m.length_squared() > 1.0;
+            let deck_altitude_m = if has_target {
+                let target = snapshot.target_landing_position_m;
+                let contact_position_m = snapshot.position_m
+                    + snapshot.orientation * DVec3::Y * snapshot.lower_extent_y_m;
+                (contact_position_m - target)
+                    .dot(target.normalize())
+                    .max(0.0)
+            } else {
+                0.0
+            };
+            let lateral_error_m = if has_target && up_dir.length_squared() > 0.5 {
+                let offset = snapshot.target_landing_position_m - snapshot.position_m;
+                (offset - up_dir * offset.dot(up_dir)).length()
+            } else {
+                0.0
+            };
+            let terminal_gate_active = terminal_mode
+                && !snapshot.scorecard_recorded
+                && snapshot.landing_sequence == LandingBurnSequence::Terminal;
+            if terminal_gate_active && !crossing_30m_captured && deck_altitude_m <= 30.0 {
+                crossing_30m_captured = true;
+                measurement.lateral_error_at_30m_m = Some(lateral_error_m);
+                measurement.propellant_at_30m_kg = Some(snapshot.propellant_kg);
+            }
+            let alignment_hold_now =
+                terminal_gate_active && lateral_error_m > 25.0 && deck_altitude_m < 30.0;
+            if alignment_hold_now {
+                measurement.alignment_hold_seen = true;
+                measurement.alignment_hold_max_lateral_error_m = measurement
+                    .alignment_hold_max_lateral_error_m
+                    .max(lateral_error_m);
+                measurement.alignment_hold_min_altitude_m = Some(
+                    measurement
+                        .alignment_hold_min_altitude_m
+                        .map_or(deck_altitude_m, |minimum| minimum.min(deck_altitude_m)),
+                );
+            }
+            if alignment_hold_now && !alignment_hold_active {
+                alignment_hold_active = true;
+                alignment_hold_start_t = time_s;
+                alignment_hold_start_propellant_kg = snapshot.propellant_kg;
+            } else if !alignment_hold_now && alignment_hold_active {
+                alignment_hold_active = false;
+                measurement.alignment_hold_duration_s += (time_s - alignment_hold_start_t).max(0.0);
+                measurement.alignment_hold_propellant_kg +=
+                    (alignment_hold_start_propellant_kg - snapshot.propellant_kg).max(0.0);
+            }
+
+            if snapshot.scorecard_recorded && !contact_captured {
+                contact_captured = true;
+                measurement.contact_time_s = Some(time_s);
+                measurement.touchdown_vertical_speed_mps = snapshot.scorecard_vertical_mps;
+                measurement.touchdown_lateral_speed_mps = snapshot.scorecard_lateral_mps;
+                measurement.touchdown_tilt_deg = snapshot.scorecard_tilt_deg;
+                measurement.touchdown_angular_rate_radps = snapshot.angular_rate_radps;
+                measurement.target_distance_m = snapshot.scorecard_distance_m;
+                measurement.outcome = if matches!(snapshot.mission, RocketMissionState::Landed) {
+                    "landed"
+                } else if snapshot.scorecard_over_water {
+                    "water_crash"
+                } else {
+                    "crash"
+                };
+                if let Some((latitude_deg, longitude_deg)) =
+                    terrain_lat_lon_of_inertial_position(app.world(), snapshot.position_m)
+                {
+                    measurement.touchdown_latitude_deg = Some(latitude_deg);
+                    measurement.touchdown_longitude_deg = Some(longitude_deg);
+                }
+            }
+
+            previous_entry_started = snapshot.entry_started;
+            previous_entry_complete = snapshot.entry_complete;
+            previous_mode = Some(snapshot.mode);
+        }
+
+        if alignment_hold_active {
+            measurement.alignment_hold_duration_s +=
+                (last_time_s - alignment_hold_start_t).max(0.0);
+            measurement.alignment_hold_propellant_kg +=
+                (alignment_hold_start_propellant_kg - last_propellant_kg).max(0.0);
+        }
+        measurement.final_time_s = last_time_s;
+
+        let final_snapshot = recovery_query.iter(app.world()).next().map(|access| {
+            (
+                access.mission.0.code(),
+                *access.mission == RocketMissionState::Landed,
+                access
+                    .propulsion
+                    .propellant_remaining_kg
+                    .iter()
+                    .sum::<f64>(),
+                access.physics.dynamics.mass_kg,
+                access.rcs.propellant_used_kg,
+                access.scorecard.recorded,
+                access.scorecard.over_water,
+            )
+        });
+        if let Some((
+            mission_code,
+            mission_landed,
+            propellant_kg,
+            mass_kg,
+            rcs_used_kg,
+            recorded,
+            over_water,
+        )) = final_snapshot
+        {
+            measurement.final_mission_code = mission_code;
+            measurement.final_propellant_kg = propellant_kg;
+            measurement.final_mass_kg = mass_kg;
+            measurement.final_rcs_used_kg = rcs_used_kg;
+            if !contact_captured && recorded {
+                measurement.outcome = if mission_landed {
+                    "landed"
+                } else if over_water {
+                    "water_crash"
+                } else {
+                    "crash"
+                };
+            }
+        }
+        Ok(measurement)
+    }
+
+    #[test]
+    #[ignore = "manual capture-envelope sweep; set CAPTURE_SWEEP_DECK_LAT and CAPTURE_SWEEP_DECK_LON"]
+    fn measure_recovery_capture_node() {
+        if !cfg!(feature = "dem") {
+            panic!("capture sweep requires --features dem and the Earth terrain payload");
+        }
+        let latitude_deg = std::env::var("CAPTURE_SWEEP_DECK_LAT")
+            .expect("set CAPTURE_SWEEP_DECK_LAT")
+            .parse::<f64>()
+            .expect("CAPTURE_SWEEP_DECK_LAT must be degrees");
+        let longitude_deg = std::env::var("CAPTURE_SWEEP_DECK_LON")
+            .expect("set CAPTURE_SWEEP_DECK_LON")
+            .parse::<f64>()
+            .expect("CAPTURE_SWEEP_DECK_LON must be degrees");
+        let scenario_id = std::env::var("CAPTURE_SWEEP_SCENARIO")
+            .unwrap_or_else(|_| "capture-envelope".to_string());
+        let fixed_steps = std::env::var("CAPTURE_SWEEP_STEPS")
+            .ok()
+            .map(|value| {
+                value
+                    .parse::<u64>()
+                    .expect("CAPTURE_SWEEP_STEPS must be an unsigned integer")
+            })
+            .unwrap_or(42_000);
+        let scenario = HeadlessScenario {
+            scenario_id,
+            launch_site: PredefinedLaunchSite::Starbase,
+            recovery_deck: Some(
+                RecoveryDeckCoordinates::try_new(latitude_deg, longitude_deg)
+                    .expect("capture sweep deck coordinate"),
+            ),
+            fixed_steps,
+            ..HeadlessScenario::default()
+        };
+        let measurement =
+            run_recovery_sweep_node(scenario).expect("capture sweep node flight completes");
+        println!("{}", measurement.format_line());
     }
 }
