@@ -22,6 +22,13 @@ mkdir -p "$DST"
 # and symlinks are not guaranteed to be followed by aapt2.
 cp -R "$SRC/." "$DST/"
 
+# Offline acquisition sources are not runtime assets: raw DEM/imagery downloads
+# live under terrain/raw and the KSC 3DEP source TIFF sits at terrain/ root.
+# Staging them would add ~1.7 GB to the APK and overflow Gradle's asset
+# compressor heap.
+rm -rf "$DST/large_files/terrain/raw"
+find "$DST/large_files/terrain" -maxdepth 1 -type f \( -name '*.tif' -o -name '*.tiff' -o -name '*.zip' \) -delete
+
 # Replace the oversized albedos with mobile-sized copies (breaks the hardlink,
 # leaving the originals untouched).
 for file in \
