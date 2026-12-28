@@ -25,7 +25,7 @@ ETOPO 2022 authority and does not replace the global source.
   `assets/large_files/terrain/earth_elevation_pyramid_wallops`.
 - Payload: 413 tiles plus `manifest.ron`, 7,032,109 bytes (6.7 MiB).
 - Aggregate runtime SHA-256:
-  `26bf28e26b617ec80be5ab1be570905c628276d88b74e34259528aa86fa5a71a`.
+  `c8cef7eb077e81be84a20189d8272cf67aceb89741abdcfff3fe65ce1ca4dc39`.
 - Site probe `37.9402,-75.4665`: `-24.436 m` ellipsoidal, approximately `3 m`
   above the EGM2008 sea surface at Wallops.
 

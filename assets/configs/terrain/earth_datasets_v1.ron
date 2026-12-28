@@ -75,7 +75,7 @@
             attribution: "NASA MEaSUREs NASADEM; OpenTopography public mirror",
             source_sha256: "1d353269f0710334541f4404eafc4c3d7531f242bcd45873bef9fd7779455625",
             runtime_asset: "assets/large_files/terrain/earth_elevation_pyramid",
-            runtime_sha256: "c61f777af9c761b0199f57ff22bcdca32efea3c560f55943a0725221c3498bb7",
+            runtime_sha256: "2a2abc20e5971068f4b4593b8bdb37209c4ccc754499cb998c4be882a01168ae",
             auxiliary_assets: [
                 (
                     path: "assets/large_files/terrain/earth_egm2008_geoid_0p5deg_i16cm.raw",
@@ -107,7 +107,7 @@
             attribution: "NASA MEaSUREs NASADEM; OpenTopography public mirror",
             source_sha256: "62c3819f9ace4c785add8bbea485e3b031644087b62eaf5e951e3147c4573c09",
             runtime_asset: "assets/large_files/terrain/earth_elevation_pyramid_ksc",
-            runtime_sha256: "7c0aba71a6e844535cfa557d6a3132e4f7f3f8314e7ff4d292e40954a62ff157",
+            runtime_sha256: "be21c1fb63295d2795f114723905fb55b1a7ef8cc94ce839c8712222752138e8",
             auxiliary_assets: [
                 (
                     path: "assets/large_files/terrain/earth_egm2008_geoid_0p5deg_i16cm.raw",
@@ -164,7 +164,7 @@
             attribution: "NASA MEaSUREs NASADEM; OpenTopography public mirror",
             source_sha256: "2b0d248e76634623e77add69b577898f3ed1ff6d3aa922b4a60b2179199de3c4",
             runtime_asset: "assets/large_files/terrain/earth_elevation_pyramid_starbase",
-            runtime_sha256: "e43bbebc700860541101216b4d835af9d2bdef87915263a139abbc69cc3c95da",
+            runtime_sha256: "00a70e3c4d74a0b4f2215520d11103811fc519bf6142e64aa35bc368ebe9769c",
             auxiliary_assets: [
                 (
                     path: "assets/large_files/terrain/earth_egm2008_geoid_0p5deg_i16cm.raw",
@@ -196,7 +196,7 @@
             attribution: "NASA MEaSUREs NASADEM; OpenTopography public mirror",
             source_sha256: "be9c3388c9ed196c23f6fcf473cf5ec7c978da569f79b60046590ee640e79e7e",
             runtime_asset: "assets/large_files/terrain/earth_elevation_pyramid_vandenberg",
-            runtime_sha256: "0c38088b229ece21dd06c298584138c54ac9a0520cac4047a9898124e757659c",
+            runtime_sha256: "1aaf7b6d327e1cfe49aa70380b2c5c824bdeade5f028c8794b768287f40ca14a",
             auxiliary_assets: [
                 (
                     path: "assets/large_files/terrain/earth_egm2008_geoid_0p5deg_i16cm.raw",
@@ -228,7 +228,7 @@
             attribution: "NASA MEaSUREs NASADEM; OpenTopography public mirror",
             source_sha256: "9c4c90cf4c47bfb8f07e2a28279a501b90f952f5dcaa99891117d3a5a59a0cb5",
             runtime_asset: "assets/large_files/terrain/earth_elevation_pyramid_wallops",
-            runtime_sha256: "26bf28e26b617ec80be5ab1be570905c628276d88b74e34259528aa86fa5a71a",
+            runtime_sha256: "c8cef7eb077e81be84a20189d8272cf67aceb89741abdcfff3fe65ce1ca4dc39",
             auxiliary_assets: [
                 (
                     path: "assets/large_files/terrain/earth_egm2008_geoid_0p5deg_i16cm.raw",
@@ -260,7 +260,7 @@
             attribution: "NASA MEaSUREs NASADEM; OpenTopography public mirror",
             source_sha256: "f2709cb4365681f45695153775512033cc394440b1da5545f5c4083c5f7842e0",
             runtime_asset: "assets/large_files/terrain/earth_elevation_pyramid_kourou",
-            runtime_sha256: "50da7f64dcb15bf8e8ccd845446fd20a1e2c70181b80c5f8c4ed17785ab51bcc",
+            runtime_sha256: "6361f45068cac3be170af1c0b7b0017b3f37396ff5f762dcff610420f562a836",
             auxiliary_assets: [
                 (
                     path: "assets/large_files/terrain/earth_egm2008_geoid_0p5deg_i16cm.raw",
@@ -324,7 +324,7 @@
             attribution: "NASA MEaSUREs NASADEM; OpenTopography public mirror",
             source_sha256: "318ba7635087d7ff585c0b53ee7f183d08d63e147697fa5284522afb0ee37772",
             runtime_asset: "assets/large_files/terrain/earth_elevation_pyramid_mahia",
-            runtime_sha256: "6199e03b1cae1a5c58a97d6f10329f32c3cfad36aa495c2e4aa54db2cc9b2acf",
+            runtime_sha256: "56f51c9dad925b37e044905bc185026f4bd913963e5c40439e310f839f140fac",
             auxiliary_assets: [
                 (
                     path: "assets/large_files/terrain/earth_egm2008_geoid_0p5deg_i16cm.raw",

@@ -25,7 +25,7 @@ ETOPO 2022 authority and does not replace the global source.
   `assets/large_files/terrain/earth_elevation_pyramid_vandenberg`.
 - Payload: 452 tiles plus `manifest.ron`, 7,697,147 bytes (7.3 MiB).
 - Aggregate runtime SHA-256:
-  `0c38088b229ece21dd06c298584138c54ac9a0520cac4047a9898124e757659c`.
+  `1aaf7b6d327e1cfe49aa70380b2c5c824bdeade5f028c8794b768287f40ca14a`.
 - Site probe `34.7420,-120.5720`: `68.098 m` ellipsoidal.
 
 ## Ingest and bake

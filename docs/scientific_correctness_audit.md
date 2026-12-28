@@ -18,12 +18,12 @@ least one test, not runtime-verified flight.
 | SC-01 | Retro-propulsion effectiveness is applied during a powered ascent | **DEFECT — fixed, IMPLEMENTED** |
 | SC-02 | Frame handedness across the ICRF / solar / IAU / terrain boundaries | **AUDITED — no defect; residual risk recorded** |
 | SC-03 | Aerodynamic axes, angle-of-attack sign, and center of pressure | **FIXED — body axes defined; coefficients named by axis; lateral slopes equalised; retrograde 180° normal-force fold; CP comment corrected** |
-| SC-04 | Per-thruster RCS allocation | **VERIFIED for nominal ascent/insertion — representative thruster set, allocation, failure, minimum impulse, propellant draw; recovery coast RCS-only, saturation-aware coast law cut draw to 352.1 kg, atmospheric attitude grid-fin controlled; landing verified separately** |
-| SC-05 | Closed-loop orbit insertion | **FIXED — apoapsis-targeted cutoff, one circularization burn, verified in flight; plane error measured at 0.0014°** |
+| SC-04 | Per-thruster RCS allocation | **VERIFIED for nominal ascent/insertion — representative thruster set, allocation, failure, minimum impulse, propellant draw; recovery coast RCS-only, saturation-aware coast law draws ~360 kg on the current profile, atmospheric attitude grid-fin controlled; landing verified separately** |
+| SC-05 | Closed-loop orbit insertion | **FIXED — apoapsis-targeted cutoff, one circularization burn, verified in flight; nominal plane error 0.0014°; off-nominal node plane trim now runs before completion and a 100 m deadband trim is measured** |
 | SC-06 | Falcon 9 data coherence and provenance | **FIXED — public Block 5 masses; dated Falcon User's Guide (v8, March 2025) source byte pinned by SHA-256; stage mass splits/engine stations/reserve remain explicitly Representative** |
 | SC-07 | WGS-84 geodetic vs geocentric latitude | **FIXED — insertion targeting; recorded ENU residual refuted (ellipsoid-normal local tangent verified)** |
 | SC-08 | Orbital inclination measured from the geometric pole instead of the rotation axis | **DEFECT — fixed; one baseline regenerated** |
-| SC-79 | Entry/recovery guidance alignment, corridor wiring, terminal alignment, splashdown semantics, insertion deadband/plane change, datum-consistent payload tiles, fixtures and provenance | **IMPLEMENTED — 1614 passed, 0 failed, 2 ignored; post-change sweep recorded (nominal reserve 58.4 kg, peaks 10.05 g / 241.8 kPa); source/architectural limits recorded** |
+| SC-79 | Entry/recovery guidance alignment, corridor wiring, terminal alignment, splashdown semantics, insertion deadband/plane change, datum-consistent payload tiles, fixtures and provenance | **IMPLEMENTED — 1617 passed, 0 failed, 2 ignored; current sweep 7/25 Landed with 505.2 kg centre reserve, peaks 10.07 g / 251.2 kPa; off-nominal plane regression and datasets complete; source/architectural limits recorded** |
 
 ---
 
@@ -837,33 +837,37 @@ Record the choice in the consumer's doc comment.
 These are known remaining gaps. None is called VERIFIED; each stays IMPLEMENTED
 or GAP in the scope where it is untested or unflown.
 
-1. **Insertion trims apsides only, and the plane needs no trim.** The
-   circularization law raises the periapsis to the target radius; it never
-   commands a plane change. The 2026-11-11 flight measured the achieved
-   inclination at acceptance as 25.84445° against the 25.84579° geocentric
-   target, an error of 0.00135° (2.4e-5 rad), so the ±2° acceptance band is
-   tolerance rather than observed error. The trim leaves a +1.18 km / −0.02 km
-   apsis offset from the 200 km target, which is a control deadband. A
-   plane-change burn remains a capability gap for off-nominal insertion, not a
-   correction this trajectory needs.
+1. **Insertion plane correction is now wired and regression-tested; full
+   launch-to-orbit off-nominal flight is still not flown.** The nominal flight
+   measured 25.84445° against 25.84579° (0.00135° error), inside the 0.002 rad
+   plane-trim tolerance, so nominal insertion still needs no plane burn. A
+   completion-predicate defect had skipped the trim for errors inside the ±2°
+   acceptance band; the completion check now requires
+   `plane_change_guidance(...).is_none()`. A full fixed-pipeline synthetic
+   regression started 0.5° off nominal at a node and trimmed to 0.106732°
+   (0.001863 rad) with apsides 6,570.999 × 6,570.901 km. The 100 m apsides
+   deadband was re-measured from a 200 × 160 km orbit: final 6,570.998 ×
+   6,570.913 km, −2.175 m apoapsis / −87.009 m periapsis error. A real ascent
+   launched with an off-nominal inclination target has not been re-flown.
 2. **Solar captures.** Offscreen solar screenshots are black. Windowed F12 frames
    are the current evidence path; this is a presentation/capture limitation, not
    a simulation result. It must not be cited as visual verification of anything
    else.
-3. **Recovery is verified only for a narrow, measured window.** The current
-   verified deck placement `25.535328, -88.567121` lands with 1.386946 m/s
-   vertical, 0.676612 m/s lateral, 0.312172° tilt and 58.385 kg reserve. A
-   post-change 5 × 5 grid around it (25 m spacing, 25 flights) records 3/25
-   `Landed`; only the centre has positive reserve and a soft touchdown. Two
-   up-track neighbours land with 0 kg and 3.43–3.74 m/s vertical; 21/25 nodes
-   trigger the terminal alignment hold (4.20–10.59 s, 557–1,061 kg) and end
-   non-landed with 0 kg after propellant exhaustion. The legacy three-deck
-   ~50 m capture window is superseded. The committed reserve stays 15 t; the
-   deck is a mission input on the natural ballistic track and entry lift is not
-   commanded. Entry energy, the SC-01 high-Mach thrust correlation, and the
-   corridor overshoot below remain upstream limits. See **Deck touchdown
-   verification — 2026-11-14**, **Measured capture envelope**, and the
-   **Post-change flight sweep — 2026-12-28** under SC-79.
+3. **Recovery is verified only for a bounded, measured window.** After moving
+   the entry-burn band to 45→30 km and re-placing the deck at
+   `25.532071, -88.534745`, the centre lands with 1.312 m/s vertical,
+   0.948 m/s lateral, 0.346° tilt and **505.243 kg** reserve. A fresh 5 × 5
+   grid (25 m spacing, 25 flights) records **7/25 Landed, all seven with
+   positive reserve and a soft touchdown** (18.0–631.5 kg reserve, 1.312–1.366
+   m/s vertical, 0.478–0.948 m/s lateral). The landed nodes span cross-track
+   −25..+25 m over along-track −25..0 m plus (−50,+25). Twenty nodes trigger the
+   terminal alignment hold (3.17–20.50 s, 450–1,976 kg); two held nodes still
+   land with 153.9 kg and 18.0 kg, while the other 18 exhaust propellant and end
+   non-landed with 0 kg (16 deck crashes, two water crashes). The legacy 3/25
+   and ~50 m three-deck records are superseded. The committed reserve stays
+   15 t, no entry lift is commanded, and the peaks still exceed the declared
+   corridor. See `docs/progress/2026-12-28-recovery-margin-and-datasets.md` and
+   the follow-up under SC-79.
 
 4. **Water is a surface, not a fluid.** A water contact now resolves at the
    sea-level geoid rather than the seabed, and is always a crash with a splashdown
@@ -872,19 +876,20 @@ or GAP in the scope where it is untested or unflown.
    **Water-surface impact — 2026-11-14**.
 
 5. **The booster entry exceeds the corridor it declares.** `DescentGuidanceConfig`
-   states 4 g and 50 kPa; the post-change flight peaks at **10.05 g and
-   241.75 kPa**, still above the declaration, while heat flux (252.3 kW/m²) is
-   inside 1 MW/m². The corridor bank law is now called from the downrange
-   `EntryDescent` lane during coast, but the ballistic 15 t trajectory still
-   violates the borrowed limits; this is a modelling/energy gap, not a tuned
-   number. See **Entry energy is the upstream limit — 2026-11-14** and the
-   post-change sweep under SC-79.
+   states 4 g and 50 kPa; the lower 45→30 km entry-burn band peaks at
+   **10.07 g and 251.17 kPa** (266.8 kW/m² heat, inside 1 MW/m²), still above
+   the declaration. The rises over the 70→55 km band are +0.2 % g, +3.9 % q and
+   +5.7 % heat for +446.9 kg nominal landing reserve. The corridor bank law is
+   wired into the downrange `EntryDescent` lane, but the ballistic 15 t
+   trajectory still violates the borrowed limits; this is a modelling/energy
+   gap, not a tuned number. See **Entry energy is the upstream limit —
+   2026-11-14** and the follow-up under SC-79.
 
 ## Next steps, in order of physical impact
 
 1. **Replace the SC-01 correlation with a real retro-propulsion model.** It is the
    upstream cause of the hot entry: the Earth configuration holds effectiveness at
-   exactly 0.5 above Mach 6.2, so the 70→55 km burn recovers far less velocity than
+   exactly 0.5 above Mach 6.2, so the 45→30 km burn recovers far less velocity than
    the real vehicle. Removing it would need a cited plume–freestream model, not a
    coefficient chosen to improve the landing, so it stays a documented limit.
 2. **Entry lift / flight-path law.** Measured lateral authority at peak dynamic
@@ -896,47 +901,54 @@ or GAP in the scope where it is untested or unflown.
    with structural and thermal limits that describe this vehicle, so the corridor
    check is meaningful for the ballistic lane.
 4. **RCS station/tank fidelity.** Replace the representative single-arm cluster and
-   final-stage tank draw with a catalogued layout. Reporting is now per vehicle
-   (primary 42.483 kg, recovering stage 15.887 kg).
+   final-stage tank draw with a catalogued layout. Reporting is per vehicle; the
+   current recovery profile draws 360.3 kg from the final-stage tank on the
+   booster, separate from the primary vehicle.
 5. **SC-06 source promotion.** Requires a dated, immutable Falcon 9 document or an
    archived snapshot with a checksum; the current mutable vendor page cannot be
    pinned honestly.
-6. **Insertion deadband (optional, low impact).** The plane error is measured at
-   0.00135°, so a plane-change burn is not justified by this flight. The visible
-   insertion offset is the altitude deadband (+1.18 km apoapsis).
+6. **Off-nominal launch-to-orbit plane change (optional, low impact).** The
+   synthetic full-pipeline regression now proves the node burn and completion
+   ordering; a real launch flown with an off-nominal inclination target has not
+   been recorded. The 100 m apsides deadband is measured at −2.2 m / −87.0 m in
+   the regression fixture.
+7. **Full-resolution ETOPO 2022 fixture.** The provisioned global CSDEM is the
+   documented ERDDAP 4-sample-stride reconstruction, not the 1.64 GB NCEI
+   product; all DEM and imagery registry checks pass on the provisioned files.
 
 ## Recovery status — current
 
-This is the one-paragraph answer; the dated sections below are the detailed
-record, in the order the work was done. Nothing below is deleted, but where an
-older section says a landing is not verified or cites the earlier 50 m capture
-window, this summary and the 2026-12-28 post-change sweep supersede it.
+This is the current answer; dated sections below are detail. Where an older
+section cites the 70→55 km band, the old `25.535328, -88.567121` deck, the 3/25
+grid or the ~50 m capture window, the 2026-12-28 follow-up supersedes it.
 
-**Verified (2026-12-28 re-flight):** the current 15 t downrange deck placement
-`25.535328, -88.567121` (terrain-radial) lands at T+531.453 s with
-**1.386946 m/s vertical, 0.676612 m/s lateral, 0.312172° tilt**, 2.676944 m
-from the target, and **58.385 kg** reserve; independent processes reproduce the
-same summary identically at the reported precision. Collision stops at the sea-level geoid; the primary
-ascent, insertion and RTLS crash reproduce on the committed configuration. The
-legacy three-deck, ~50 m capture-window record predates the hardening changes
-and is superseded by the 25-node sweep below.
+**Verified:** the 15 t downrange profile with a **45→30 km** entry burn and deck
+`25.532071, -88.534745` (terrain-radial) lands at T+532.922 s with **1.312 m/s
+vertical, 0.948 m/s lateral, 0.346° tilt, 6.534 m target offset and 505.243 kg
+reserve**. A 5 × 5, 25 m grid around it records **7/25 Landed**, all seven with
+positive reserve and soft touchdown. Deck contact uses the local sea-level
+tangent plane, not the geocentric radial plane. Primary ascent, insertion and
+the RTLS crash reproduce on the committed configuration. A full fixed-pipeline
+off-nominal insertion regression trims a 0.5° plane error to 0.1067° and the
+100 m apsides deadband measures −2.2 m / −87.0 m in its fixture.
 
-**Implemented and tested, not flight-verified:** off-nominal plane change is
-unit-tested and adapter-wired but has no full-flight regression.
+**Implemented and tested, not flight-verified:** a real launch flown with an
+off-nominal inclination target; the synthetic fixed-pipeline insertion test and
+the current deck landing are verified.
 
 **Open, with measured mechanisms:**
 
 | gap | mechanism | where |
 | --- | --- | --- |
-| Entry energy | post-change peak 241.75 kPa at 16.64 km / Mach 4.76, 10.05 g; SC-01 holds thrust at 0.5 above Mach 6.2 | Post-change flight sweep; Entry energy |
-| Declared corridor | flown 10.05 g vs 4 g and 241.75 kPa vs 50 kPa; corridor law is wired into `EntryDescent` but the ballistic track still exceeds it; heat 252.3 kW/m² inside 1 MW/m² | Post-change flight sweep |
-| Capture window | 5 × 5 sweep: 3/25 `Landed`, only nominal centre has positive reserve (58.4 kg); two 25 m neighbours land at 0 kg with 3.43–3.74 m/s vertical; 21/25 trigger terminal alignment hold and exhaust propellant | Post-change flight sweep |
-| Coast attitude | saturation-aware coast law cut RCS draw 504.803 → 352.089 kg, but the aligned altitude-gated entry burn spends 11,239 kg (legacy 10,255 kg), leaving 58.4 kg nominal | Post-change flight sweep |
-| Reserve trade | legacy 25 t experiment shifts the track ~92 km and fails on lateral speed; not re-flown after hardening | Reserve trade |
-| Alignment vs fuel | terminal alignment hold engaged on 21/25 off-nominal nodes, 4.20–10.59 s and 557–1,061 kg; all 21 non-landed with 0 kg | Post-change flight sweep |
+| Entry energy | current peak **251.17 kPa** at 16.622 km / Mach 4.845 and **10.071 g**; SC-01 holds thrust at 0.5 above Mach 6.2 | Follow-up sweep; Entry energy |
+| Declared corridor | flown 10.07 g vs 4 g and 251.17 kPa vs 50 kPa; heat 266.8 kW/m² inside 1 MW/m² | Follow-up sweep |
+| Capture window | 5 × 5 grid: 7/25 Landed, all positive-soft (18.0–631.5 kg); 20/25 trigger terminal alignment hold, 18 exhaust propellant | Follow-up sweep |
+| Reserve | 45→30 km entry burn uses 10,149.99 kg (down 1.09 t) and leaves 505.243 kg nominal reserve; coast RCS draw is 360.333 kg | Follow-up sweep |
+| Alignment vs fuel | terminal hold costs 450–1,976 kg; two held nodes land with 153.9 / 18.0 kg, 18 end with 0 kg | Follow-up sweep |
 | Water model | event-level splashdown semantics only; no coupled post-impact buoyancy/sinking integration | `splashdown.rs`; Water-surface impact |
 | RCS fidelity | representative cluster drawing from the final-stage tank | Recorded residuals |
 | SC-06 source | dated Falcon User's Guide v8 pinned by SHA-256; stage mass splits, stations, reserve and gear limits remain Representative | SC-06 |
+| Global DEM fixture | ETOPO 2022 CSDEM is the documented 4-sample reconstruction, not the full NCEI file | `docs/datasets/earth_etopo2022_30s_v1.md` |
 
 ## Recovery deck and downrange entry profile
 
@@ -3286,12 +3298,12 @@ All three committed flight baselines are unchanged.
   exceeds the 25 m deck footprint (`TERMINAL_ALIGNMENT_LIMIT_M`) below 30 m
   altitude, arresting descent and climbing if below 20 m, so an off-nominal
   arrival cannot glide underneath the deck. A regression pins misaligned
-  upward thrust versus aligned descent. The re-flown deck regression uses the
-  new verified placement `25.535328, -88.567121` (the old `25.53904,
+  upward thrust versus aligned descent. At this step the deck regression had been re-placed at
+  `25.535328, -88.567121` (the old `25.53904,
   -88.40209` deck is ~16.5 km off the changed entry track) and still lands
-  inside the unchanged 0.5–2.5 m/s vertical and ≤2.5 m/s lateral bands. The
-  post-change 5 × 5 sweep shows the hold triggering on 21/25 off-nominal nodes
-  (4.20–10.59 s, 557–1,061 kg), all ending non-landed with 0 kg propellant.
+  inside the unchanged 0.5–2.5 m/s vertical and ≤2.5 m/s lateral bands. That earlier 5 × 5 sweep showed the hold triggering on 21/25 off-nominal
+  nodes (4.20–10.59 s, 557–1,061 kg), all ending non-landed with 0 kg
+  propellant; the follow-up below supersedes it.
 - `splashdown::SplashdownImpact` adds deterministic water-entry semantics to
   the splashdown event: sealed-cylinder displaced volume, projected frontal
   area from axis/attitude, hydrostatic buoyancy, entry drag, positive
@@ -3354,13 +3366,13 @@ All three committed flight baselines are unchanged.
   actual hashes (`df4b950f…` normalized raw, `74b84acc…` CSDEM) replace the
   published full-resolution fixture hashes in the terrain config. The coastal
   Papua probe is 78.67 m versus the 77.59 m full-resolution reference (within
-  1.5 m, about 1.6 source cells); all 1,614 active tests pass. The KSC 3DEP
-  root (`earth_elevation_pyramid_ksc_3dep`) remains unprovisioned (its 360 MB
-  source was not downloaded); its composability test still takes its documented
-  early return.
+  1.5 m, about 1.6 source cells). Follow-up provisioning completed the KSC 3DEP
+  root (`earth_elevation_pyramid_ksc_3dep`, 162 tiles) and the Papua Sentinel-2
+  hierarchy (5,009 tiles); all DEM and imagery registry entries verify fresh.
+  See `docs/progress/2026-12-28-recovery-margin-and-datasets.md`.
 
-**Post-change flight sweep — 2026-12-28 (measured, no laws changed).**
-An ignored per-tick harness (`measure_recovery_capture_node` in
+**Post-change flight sweep — 2026-12-28 (measured; superseded by the follow-up
+sweep below).** An ignored per-tick harness (`measure_recovery_capture_node` in
 `src/application/headless_scenario.rs`) sampled the recovering stage itself
 for 42,000 fixed steps per node. The 5 × 5 grid (25 m spacing) is centred on
 `25.535328, -88.567121`, `+along` down-track from Starbase (bearing ≈ 94.16°),
@@ -3399,15 +3411,62 @@ for 42,000 fixed steps per node. The 5 × 5 grid (25 m spacing) is centred on
   4.203–10.593 s and costing 557.1–1,061.2 kg. All 21 ended non-landed with
   0 kg. With 58.4 kg nominal reserve, any hold exhausts the landing budget.
 
+**Follow-up hardening — recovery margin, deck datum plane, insertion completion,
+datasets (2026-12-28).** Full method and tables are in
+`docs/progress/2026-12-28-recovery-margin-and-datasets.md`.
+
+- **Entry burn:** `FALCON9_DOWNRANGE` moved from 70→55 km to **45→30 km**
+  (representative). Nominal reserve rises from 58.385 kg to **505.243 kg**;
+  burn propellant falls from 11,239.02 kg to **10,149.99 kg** (11.313 s, net
+  airspeed reduction 526.32 m/s, ignition 44.969 km at 0.118° alignment, cutoff
+  29.981 km at 0.059°). Entry peaks change from 241.75 kPa / 10.054 g /
+  252.31 kW/m² to **251.17 kPa / 10.071 g / 266.78 kW/m²** (+3.9 % / +0.2 % /
+  +5.7 %) and still exceed 4 g / 50 kPa. Coast RCS draw is 360.333 kg through
+  entry ignition (total 362.649 kg).
+- **Deck plane datum defect:** the old radial deck plane put one edge of the
+  25 m footprint below the latitude-varying WGS-84 sea surface by up to a few
+  centimetres. `terrain_surface_normal_body_fixed` now derives the local
+  sea-level normal from the radial height gradient; `RecoveryDeckAnchor` stores
+  body-fixed/inertial normals and deck contact uses that plane (radial fallback
+  for unanchored test decks). This fixes the measured `(0, −25)` failure where
+  the ocean surface won by ~3 cm while 53.7 kg remained. Unit test:
+  `terrain_surface_normal_tilts_with_the_radial_height_gradient`.
+- **Insertion plane completion defect:** the ±2° acceptance predicate switched
+  `OrbitInsertion` off before the 0.002 rad plane trim could run for off-nominal
+  errors inside 2°. Completion now also requires
+  `plane_change_guidance(...).is_none()`. New fixed-pipeline regression
+  `off_nominal_insertion_plane_burn_reaches_target_inclination` trims 0.5° to
+  0.106732° (0.001863 rad) with apsides 6,570.999 × 6,570.901 km and final mass
+  538,065.414 kg. New
+  `trimmed_insertion_apsides_preserve_the_100m_target_deadband` measures final
+  apsides 6,570.998 × 6,570.913 km, i.e. −2.175 m / −87.009 m from the 200 km
+  target radius.
+- **Current 5 × 5 capture grid** around `25.532071, -88.534745`: **7/25
+  Landed**, all positive-reserve soft touchdowns (18.0–631.5 kg); 20/25 trigger
+  the terminal hold (3.17–20.50 s, 450–1,976 kg), of which two still land and
+  18 exhaust propellant (16 deck crashes, 2 water crashes). Exact per-node table
+  is in the progress note.
+- **Datasets:** provisioned KSC 3DEP (162 tiles; source and normalized hashes
+  pinned) and Papua Sentinel-2 (5,009 tiles; aggregate source/runtime hashes
+  pinned). Verified all regional DEM payloads against manifests and refreshed
+  seven stale aggregate registry hashes; `preprocess --layer dem --check` now
+  passes 11/11 and imagery 2/2. KSC/Sentinel gaps are closed; the ETOPO 2022
+  CSDEM remains the documented reconstructed fixture. Full `--check` also notes
+  that presentation-only landcover/soil/surface-field/climate packages are
+  absent from this checkout; they are not flight inputs and remain outside this
+  scope.
+
 **Verification (2026-12-28, Android aarch64 Android profile).**
 - `cargo fmt --check`: clean; `git diff --check`: clean.
-- Full `--lib` suite: **1614 passed, 0 failed, 2 ignored** (the second ignored
+- Full `--lib` suite: **1617 passed, 0 failed, 2 ignored** (the second ignored
   test is the manual capture-sweep harness; the first is the existing manual
   release benchmark). The 3 committed flight baselines are unchanged.
 - `cargo_android.sh clippy --lib --tests --features dem`: 0 errors, same 5
   pre-existing lib-test warnings.
 - Debug APK rebuilt: `android/app/build/outputs/apk/debug/app-debug.apk`
-  (412 MB), including the updated Rust cdylib and provisioned fixtures.
+  (438 MB, SHA-256 `5c23f2fb...db7f4c7`), including the updated Rust cdylib and
+  the provisioned KSC 3DEP / Sentinel-2 runtime tiles; offline raw downloads
+  are excluded from `assets-android/` by `prepare_android_assets.sh`.
 
 **Remaining source/scope limits (not silently closed).**
 - SC-01 retro-propulsion effectiveness remains the documented DLR-style
@@ -3423,9 +3482,10 @@ for 42,000 fixed steps per node. The 5 × 5 grid (25 m spacing) is centred on
   architectural/feature gaps; the offline `long_arc_propagation` DOP853 and the
   event-level splashdown semantics are not claimed as those implementations.
 - The 15 t downrange entry still exceeds the declared 4 g / 50 kPa corridor
-  (post-change 10.05 g / 241.75 kPa); its entry energy remains the upstream
-  landing-window limit, and the aligned altitude-gated entry burn spends
-  11,239 kg, leaving only 58.4 kg nominal reserve.
+  (current 10.07 g / 251.17 kPa); its entry energy remains the upstream
+  landing-window limit. The 45→30 km entry burn spends 10,149.99 kg and leaves
+  505.243 kg nominal reserve; 18/25 grid nodes still fail after terminal-hold
+  propellant exhaustion.
 
 
 ## Remaining after SC-28

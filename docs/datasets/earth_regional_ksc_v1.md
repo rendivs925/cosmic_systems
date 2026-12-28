@@ -30,7 +30,7 @@ control exists.
   `assets/large_files/terrain/earth_elevation_pyramid_ksc`.
 - Payload: 455 tiles plus `manifest.ron`, 7,745,233 bytes (7.4 MiB).
 - Aggregate runtime SHA-256:
-  `7c0aba71a6e844535cfa557d6a3132e4f7f3f8314e7ff4d292e40954a62ff157`.
+  `be21c1fb63295d2795f114723905fb55b1a7ef8cc94ce839c8712222752138e8`.
 - Coastal probe `28.5721,-80.6480`: `-26.672 m` ellipsoidal, approximately
   `3 m` above the EGM2008 sea surface.
 - LC-39A probe `28.6084,-80.6043`: `-22.565 m` ellipsoidal.

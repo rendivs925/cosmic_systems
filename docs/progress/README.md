@@ -2,7 +2,7 @@
 
 Current as of `c43e98d` (2026-12-01, version 0.3.19).
 
-**2026-12-28 scientific-correctness hardening and flight sweep:** entry-burn
+**2026-12-28 earlier scientific-correctness hardening and flight sweep (superseded below):** entry-burn
 ignition now waits for 5° retrograde alignment, coast attitude uses saturation-aware
 braking, the 4 g / 50 kPa corridor law is wired into `EntryDescent`, terminal
 alignment holds above the deck, splashdown records water-entry semantics,
@@ -14,6 +14,21 @@ fall to 10.05 g / 241.8 kPa (still above the declared corridor) and coast RCS
 falls to 352.1 kg. Full method and tables are in
 [`2026-12-28-scientific-hardening.md`](2026-12-28-scientific-hardening.md);
 the audit entry is SC-79.
+
+**2026-12-28 recovery-margin, insertion and dataset follow-up:** moved the
+downrange entry burn to the representative 45→30 km band and re-placed the deck
+at `25.532071, -88.534745`, raising nominal reserve from 58.4 kg to **505.2 kg**
+while entry peaks stayed close (10.07 g / 251.2 kPa vs 10.05 g / 241.8 kPa).
+The new 5 × 5 sweep lands **7/25**, all with positive reserve and a soft
+touchdown (18.0–631.5 kg); 18 nodes still fail after terminal-hold propellant
+exhaustion. Fixed the deck's sea-level tangent-plane normal (the ~3 cm datum
+mismatch that stole the old `(0,−25)` deck touchdown) and the insertion
+completion predicate that skipped off-nominal plane trims; added a
+full-pipeline off-nominal plane regression (0.5°→0.1067°) and measured the
+100 m apsides deadband (−2.2 m / −87.0 m). Provisioned KSC 3DEP and Papua
+Sentinel-2 and refreshed seven stale regional DEM hashes; all DEM and imagery
+registry checks verify fresh. Method and measurements:
+[`2026-12-28-recovery-margin-and-datasets.md`](2026-12-28-recovery-margin-and-datasets.md).
 
 **2026-12-02 telemetry correctness pass:** pad G-load, speed frames, staged
 delta-v, open-orbit periapsis, MSL/AGL datums, flow angles and the blackout

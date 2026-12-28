@@ -1,5 +1,15 @@
 # 2026-12-28 — Scientific-correctness hardening sweep
 
+> **Superseded for current recovery metrics (same day):** the later follow-up
+> moved the entry burn to 45→30 km, re-placed the deck at
+> `25.532071, -88.534745`, fixed the deck sea-level tangent plane and insertion
+> plane completion, and completed KSC 3DEP / Sentinel-2 provision. The current
+> 5 × 5 sweep is **7/25 Landed, all positive-soft**, centre reserve **505.2 kg**,
+> peaks **10.07 g / 251.2 kPa**. See
+> [`2026-12-28-recovery-margin-and-datasets.md`](2026-12-28-recovery-margin-and-datasets.md).
+> The tables below remain the record of the first hardening sweep.
+
+
 Scope: entry/recovery guidance, terminal alignment, splashdown semantics,
 orbital insertion deadband/plane-change capability, terrain datum consistency,
 provenance, pre-1972 UTC handling, and missing fixtures. Planetary-realism and
@@ -57,8 +67,9 @@ game-MVP OpenSpec lanes were not touched.
   (reconstructed from public ERDDAP 30s surface on a 4-sample grid; hashes
   `df4b950f…` normalized/`74b84acc…` CSDEM, documented deviation), eight
   regional NASADEM pyramids (Papua, KSC, Starbase, Vandenberg, Wallops, Kourou,
-  Baikonur, Mahia), and the updated erosion pack. KSC 3DEP remains
-  unprovisioned (360 MB source not downloaded); its test keeps its early return.
+  Baikonur, Mahia), and the updated erosion pack. At this step KSC 3DEP
+  remained unprovisioned (360 MB source not downloaded) and its test took the
+  early return; it was provisioned in the same-day follow-up note above.
 
 ## Verification
 

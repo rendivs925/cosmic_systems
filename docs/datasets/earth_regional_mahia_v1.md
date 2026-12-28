@@ -25,7 +25,7 @@ authority and does not replace the global source.
   `assets/large_files/terrain/earth_elevation_pyramid_mahia`.
 - Payload: 326 tiles plus `manifest.ron`, 5,550,284 bytes (5.3 MiB).
 - Aggregate runtime SHA-256:
-  `6199e03b1cae1a5c58a97d6f10329f32c3cfad36aa495c2e4aa54db2cc9b2acf`.
+  `56f51c9dad925b37e044905bc185026f4bd913963e5c40439e310f839f140fac`.
 - Site probe `39.2600S,177.8640E`: `58.317 m` ellipsoidal.
 
 ## Ingest and bake

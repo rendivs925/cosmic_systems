@@ -25,7 +25,7 @@ ETOPO 2022 authority and does not replace the global source.
   `assets/large_files/terrain/earth_elevation_pyramid_kourou`.
 - Payload: 801 tiles plus `manifest.ron`, 13,641,094 bytes (13.0 MiB).
 - Aggregate runtime SHA-256:
-  `50da7f64dcb15bf8e8ccd845446fd20a1e2c70181b80c5f8c4ed17785ab51bcc`.
+  `6361f45068cac3be170af1c0b7b0017b3f37396ff5f762dcff610420f562a836`.
 - Site probe `5.1590,-52.6490`: `-38.213 m` ellipsoidal, approximately `3 m`
   above the EGM2008 sea surface at Kourou.
 

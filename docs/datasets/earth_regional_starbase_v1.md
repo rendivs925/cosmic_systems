@@ -25,7 +25,7 @@ authority and does not replace the global source.
   `assets/large_files/terrain/earth_elevation_pyramid_starbase`.
 - Payload: 226 tiles plus `manifest.ron`, 3,849,082 bytes (3.7 MiB).
 - Aggregate runtime SHA-256:
-  `e43bbebc700860541101216b4d835af9d2bdef87915263a139abbc69cc3c95da`.
+  `00a70e3c4d74a0b4f2215520d11103811fc519bf6142e64aa35bc368ebe9769c`.
 - Site probe `25.9971,-97.1553`: `-22.485 m` ellipsoidal, approximately `3 m`
   above the EGM2008 sea surface at Boca Chica.
 
