@@ -292,8 +292,9 @@ pub fn deorbit_burn_targeting(
 /// One off-nominal plane-change burn command.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlaneChangeCommand {
-    /// Unit body +Y attitude target for the burn. Zero when no direction is
-    /// defined; callers must check `at_node` and `delta_v_mps`.
+    /// Unit body +Y attitude target for the burn. Defined at every point in
+    /// the orbit so guidance can slew before reaching a node; ignition is
+    /// gated separately by [`Self::at_node`].
     pub burn_direction: DVec3,
     /// Minimum two-impulse-equivalent plane-change delta-v still required at
     /// the node, m/s: `2 v sin(|Δi|/2)`.
@@ -316,8 +317,8 @@ pub struct PlaneChangeCommand {
 ///
 /// Returns `None` when the inputs are unusable or the current plane is already
 /// within `tolerance_rad` of the target; a valid state away from a node
-/// returns `Some` with `at_node = false` and a zero thrust direction so the
-/// caller waits for the node.
+/// returns `Some` with `at_node = false` and a defined attitude target so the
+/// caller can pre-slew while ignition waits for the node.
 pub fn plane_change_guidance(
     position_m: DVec3,
     velocity_mps: DVec3,
@@ -408,11 +409,7 @@ pub fn plane_change_guidance(
     let node_sine = (position_m.normalize().dot(node)).abs().min(1.0);
     let at_node = node_sine >= node_half_width_rad.cos();
     Some(PlaneChangeCommand {
-        burn_direction: if at_node {
-            delta_v / delta_v_mps
-        } else {
-            DVec3::ZERO
-        },
+        burn_direction: delta_v / delta_v_mps,
         delta_v_mps,
         inclination_error_rad,
         at_node,

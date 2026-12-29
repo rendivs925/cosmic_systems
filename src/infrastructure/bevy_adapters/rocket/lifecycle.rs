@@ -307,6 +307,8 @@ pub fn apply_relaunch_requests(
         }
         autopilot.integral = DVec3::ZERO;
         autopilot.time_since_liftoff_s = 0.0;
+        autopilot.insertion_plane_burn_active = false;
+        autopilot.insertion_apsides_trimmed = false;
         *flight_conditions = RocketFlightConditions::default();
         *terrain_collision = TerrainCollisionState::default();
         *thermal = ThermalState::default();
@@ -395,6 +397,9 @@ pub fn handle_rocket_launch_input(
                 // latched pitch-over into a relaunch would command an immediate
                 // turn while the vehicle is still on the ground.
                 autopilot.ascent_pitch_over_engaged = false;
+                autopilot.insertion_plane_burn_active = false;
+                autopilot.insertion_apsides_trimmed = false;
+                autopilot.insertion_apsides_trimmed = false;
                 *mission = RocketMissionState::Launch;
             }
         }

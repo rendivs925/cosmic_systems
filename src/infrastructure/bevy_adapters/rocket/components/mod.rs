@@ -706,6 +706,16 @@ pub struct RocketAutopilot {
     /// the ascent, so a natural reduction in vertical speed cannot command a
     /// return to a vertical attitude at high altitude.
     pub ascent_pitch_over_engaged: bool,
+    /// True while an orbit-insertion plane-change burn or its throttle-down
+    /// tail owns the active engine. Prevents the apsis circularization latch
+    /// from misreading a plane burn's running engine as a prograde burn.
+    pub insertion_plane_burn_active: bool,
+    /// Latched once the insertion orbit's osculating apsides are within the
+    /// trim deadband. J2 causes the osculating periapsis to drift by hundreds
+    /// of metres around the orbit; without this latch a later drift below the
+    /// 100 m deadband relights the main engine for a negligible touch-up and
+    /// consumes the final ignition budget needed for a plane trim.
+    pub insertion_apsides_trimmed: bool,
     /// Target circular-orbit radius for [`crate::domain::services::guidance::
     /// AutopilotMode::Transfer`] (planet-centered, meters). Zero disables the
     /// mode (no configured target).

@@ -1616,9 +1616,9 @@ mod tests {
         let (final_inclination_rad, final_apoapsis_m, final_periapsis_m, final_mode, final_mass_kg) = {
             let world = app.world_mut();
             let elements = *world
-                .query::<&OrbitalElements>()
+                .query_filtered::<&OrbitalElements, PrimaryVehicle>()
                 .single(world)
-                .expect("orbital elements");
+                .expect("primary orbital elements");
             let final_mode = world
                 .query::<&RocketAutopilot>()
                 .single(world)
@@ -1709,9 +1709,9 @@ mod tests {
         let (final_apoapsis_m, final_periapsis_m, final_plane_error_rad) = {
             let world = app.world_mut();
             let elements = *world
-                .query::<&OrbitalElements>()
+                .query_filtered::<&OrbitalElements, PrimaryVehicle>()
                 .single(world)
-                .expect("orbital elements");
+                .expect("primary orbital elements");
             (
                 elements.apoapsis_m,
                 elements.periapsis_m,
@@ -1737,6 +1737,287 @@ mod tests {
             apoapsis_error_m,
             periapsis_error_m,
             final_plane_error_rad.to_degrees()
+        );
+    }
+    /// Manual flight verification for a launch that targets a different orbital
+    /// plane than the minimum-inclination due-east track. It runs the real
+    /// fixed pipeline from launch through separation, ascent cutoff, coast,
+    /// circularization, and insertion completion, then reports the achieved
+    /// inclination and apsides. Kept ignored because a full launch-to-orbit
+    /// flight is several thousand seconds of fixed simulation.
+    #[test]
+    #[ignore = "manual full launch-to-orbit verification; set OFF_NOMINAL_TARGET_INCLINATION_DEG"]
+    fn measure_off_nominal_launch_to_orbit() {
+        if !cfg!(feature = "dem") {
+            panic!("launch-to-orbit verification requires --features dem and the Earth terrain payload");
+        }
+        let target_inclination_deg = std::env::var("OFF_NOMINAL_TARGET_INCLINATION_DEG")
+            .ok()
+            .map(|value| {
+                value
+                    .parse::<f64>()
+                    .expect("OFF_NOMINAL_TARGET_INCLINATION_DEG must be degrees")
+            })
+            .unwrap_or(28.5);
+        let max_steps = std::env::var("OFF_NOMINAL_MAX_STEPS")
+            .ok()
+            .map(|value| {
+                value
+                    .parse::<u64>()
+                    .expect("OFF_NOMINAL_MAX_STEPS must be an unsigned integer")
+            })
+            .unwrap_or(64 * 2_500);
+        let scenario_id = std::env::var("OFF_NOMINAL_SCENARIO")
+            .unwrap_or_else(|_| "off-nominal-launch-to-orbit".to_string());
+        let trace_enabled = std::env::var("OFF_NOMINAL_TRACE").ok().as_deref() == Some("1");
+        let target_inclination_rad = target_inclination_deg.to_radians();
+        let scenario = HeadlessScenario {
+            scenario_id: scenario_id.clone(),
+            launch_site: PredefinedLaunchSite::Starbase,
+            fixed_steps: 0,
+            ..HeadlessScenario::default()
+        };
+        let (mut app, _) = build_headless_app(&scenario).expect("headless scenario builds");
+        {
+            let world = app.world_mut();
+            let mut autopilot_query =
+                world.query_filtered::<&mut RocketAutopilot, PrimaryVehicle>();
+            let mut autopilot = autopilot_query
+                .single_mut(world)
+                .expect("one primary autopilot");
+            autopilot.target_orbit.target_inclination_rad = target_inclination_rad;
+            autopilot.target_orbit.target_apoapsis_altitude_m = 200_000.0;
+            autopilot.target_orbit.target_periapsis_altitude_m = 200_000.0;
+        }
+
+        const STANDARD_GRAVITY_MPS2: f64 = 9.80665;
+        let mut insertion_entry: Option<(u64, f64, f64, f64)> = None;
+        let mut peak_q_pa = 0.0_f64;
+        let mut peak_g = 0.0_f64;
+        let mut peak_heat_w_m2 = 0.0_f64;
+        let mut final_step = 0_u64;
+        let mut final_time_s = 0.0_f64;
+        let mut final_autopilot_mode = AutopilotMode::Off;
+        let mut final_mission = RocketMissionState::PreLaunch;
+        let mut final_elements = OrbitalElements::default();
+        let mut final_mass_kg = 0.0_f64;
+        let mut final_propellant_kg = 0.0_f64;
+        let mut completed = false;
+
+        for step in 1..=max_steps {
+            app.world_mut().run_schedule(FixedUpdate);
+            let world = app.world_mut();
+            let elements = *world
+                .query_filtered::<&OrbitalElements, PrimaryVehicle>()
+                .single(world)
+                .expect("primary orbital elements");
+            let (autopilot_mode, plane_burn_active) = {
+                let autopilot = world
+                    .query_filtered::<&RocketAutopilot, PrimaryVehicle>()
+                    .single(world)
+                    .expect("primary autopilot");
+                (autopilot.mode, autopilot.insertion_plane_burn_active)
+            };
+            let (mass_kg, position_m, velocity_mps, orientation) = {
+                let physics = world
+                    .query_filtered::<&RocketPhysicsState, PrimaryVehicle>()
+                    .single(world)
+                    .expect("primary rocket physics");
+                (
+                    physics.dynamics.mass_kg,
+                    physics.dynamics.position_m,
+                    physics.dynamics.velocity_mps,
+                    physics.dynamics.orientation,
+                )
+            };
+            let (
+                propellant_kg,
+                core_burning,
+                throttle,
+                active_stage,
+                time_since_separation_s,
+                ullage_settle_time_s,
+                engine_status,
+            ) = {
+                let propulsion = world
+                    .query_filtered::<&RocketPropulsion, PrimaryVehicle>()
+                    .single(world)
+                    .expect("primary propulsion");
+                let engine_status = if trace_enabled {
+                    propulsion.active_core_stage().map_or_else(
+                        || "none".to_string(),
+                        |stage| {
+                            stage
+                                .stage()
+                                .engines
+                                .iter()
+                                .map(|engine| {
+                                    format!(
+                                        "{:?}:{}/{}",
+                                        engine.state, engine.ignition_count, engine.max_ignitions
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .join(",")
+                        },
+                    )
+                } else {
+                    String::new()
+                };
+                (
+                    propulsion.propellant_remaining_kg.iter().sum::<f64>(),
+                    propulsion
+                        .active_core_stage()
+                        .is_some_and(|stage| stage.has_running_engines()),
+                    propulsion.throttle,
+                    propulsion.active_stage,
+                    propulsion.time_since_separation_s,
+                    propulsion.ullage_settle_time_s,
+                    engine_status,
+                )
+            };
+            let mission = *world
+                .query_filtered::<&RocketMissionState, PrimaryVehicle>()
+                .single(world)
+                .expect("primary mission");
+            let dynamic_pressure_pa = world
+                .query_filtered::<&RocketFlightConditions, PrimaryVehicle>()
+                .single(world)
+                .expect("primary flight conditions")
+                .dynamic_pressure_pa;
+            let g_load = world
+                .query_filtered::<&SpecificForceAcceleration, PrimaryVehicle>()
+                .single(world)
+                .expect("primary specific force")
+                .value
+                .length()
+                / STANDARD_GRAVITY_MPS2;
+            let heat_w_m2 = world
+                .query_filtered::<&ThermalState, PrimaryVehicle>()
+                .single(world)
+                .expect("primary thermal state")
+                .total_heat_flux_w_m2;
+            let time_s = world.resource::<SimulationTime>().sim_time_s;
+            peak_q_pa = peak_q_pa.max(dynamic_pressure_pa);
+            peak_g = peak_g.max(g_load);
+            peak_heat_w_m2 = peak_heat_w_m2.max(heat_w_m2);
+            if insertion_entry.is_none() && autopilot_mode == AutopilotMode::OrbitInsertion {
+                insertion_entry = Some((
+                    step,
+                    time_s,
+                    elements.inclination_rad.to_degrees(),
+                    elements.apoapsis_m / 1_000.0,
+                ));
+            }
+            final_step = step;
+            final_time_s = time_s;
+            final_autopilot_mode = autopilot_mode;
+            final_mission = mission;
+            final_elements = elements;
+            final_mass_kg = mass_kg;
+            final_propellant_kg = propellant_kg;
+            if trace_enabled && insertion_entry.is_some() && step % 64 == 0 {
+                let plane = world
+                    .resource::<EphemerisSnapshot>()
+                    .orientation_for_catalog_body("Earth")
+                    .and_then(|orientation_snapshot| {
+                        let rotation_axis = planet_inertial_rotation_axis(orientation_snapshot);
+                        let reference_x_axis =
+                            inertial_equatorial_reference_x_axis(orientation_snapshot);
+                        plane_change_guidance(
+                            position_m,
+                            velocity_mps,
+                            rotation_axis,
+                            reference_x_axis,
+                            target_inclination_rad,
+                            0.002,
+                            0.05,
+                        )
+                    });
+                let alignment_deg = plane.map(|command| {
+                    (orientation * DVec3::Y)
+                        .angle_between(command.burn_direction)
+                        .to_degrees()
+                });
+                println!(
+                    "OFF_TRACE t={:.3} mode={:?} alt_km={:.1} speed={:.1} apo_km={:.3} peri_km={:.3} ecc={:.5} inc={:.5} prop={:.1} throttle={:.3} core={} stage={} tsep={:.3} ullage={:.3} engines={} plane_active={} plane_at_node={} plane_dv={:.1} align_deg={}",
+                    time_s,
+                    autopilot_mode,
+                    (position_m.length() - 6_371_000.0) / 1_000.0,
+                    velocity_mps.length(),
+                    elements.apoapsis_m / 1_000.0,
+                    elements.periapsis_m / 1_000.0,
+                    elements.eccentricity,
+                    elements.inclination_rad.to_degrees(),
+                    propellant_kg,
+                    throttle,
+                    core_burning,
+                    active_stage,
+                    time_since_separation_s,
+                    ullage_settle_time_s,
+                    engine_status,
+                    plane_burn_active,
+                    plane.is_some_and(|command| command.at_node),
+                    plane.map_or(0.0, |command| command.delta_v_mps),
+                    alignment_deg.map_or_else(
+                        || "none".to_string(),
+                        |value| format!("{:.3}", value)
+                    ),
+                );
+            }
+            if insertion_entry.is_some()
+                && autopilot_mode == AutopilotMode::Off
+                && mission == RocketMissionState::Orbit
+                && !core_burning
+            {
+                completed = true;
+                break;
+            }
+        }
+
+        let inclination_error_rad = (final_elements.inclination_rad - target_inclination_rad).abs();
+        let (insertion_step, insertion_time_s, insertion_inclination_deg, insertion_apoapsis_km) =
+            insertion_entry.expect("ascent must enter orbit insertion");
+        println!(
+            "OFF_NOMINAL_LAUNCH_TO_ORBIT scenario={} target_inclination_deg={:.6} insertion_step={} insertion_t_s={:.6} insertion_inclination_deg={:.6} insertion_apoapsis_km={:.3} completed={} final_step={} final_time_s={:.6} final_autopilot_mode={:?} final_mission={:?} final_inclination_deg={:.6} inclination_error_deg={:.6} inclination_error_rad={:.9} apoapsis_km={:.3} periapsis_km={:.3} eccentricity={:.9} final_mass_kg={:.3} final_propellant_kg={:.3} peak_q_pa={:.1} peak_g={:.3} peak_heat_w_m2={:.1}",
+            scenario_id,
+            target_inclination_deg,
+            insertion_step,
+            insertion_time_s,
+            insertion_inclination_deg,
+            insertion_apoapsis_km,
+            completed,
+            final_step,
+            final_time_s,
+            final_autopilot_mode,
+            final_mission,
+            final_elements.inclination_rad.to_degrees(),
+            inclination_error_rad.to_degrees(),
+            inclination_error_rad,
+            final_elements.apoapsis_m / 1_000.0,
+            final_elements.periapsis_m / 1_000.0,
+            final_elements.eccentricity,
+            final_mass_kg,
+            final_propellant_kg,
+            peak_q_pa,
+            peak_g,
+            peak_heat_w_m2
+        );
+        assert!(completed, "launch-to-orbit insertion did not complete");
+        assert_eq!(final_autopilot_mode, AutopilotMode::Off);
+        assert_eq!(final_mission, RocketMissionState::Orbit);
+        assert!(
+            inclination_error_rad <= 0.0025,
+            "insertion ended {:.4} deg from target inclination",
+            inclination_error_rad.to_degrees()
+        );
+        let target_radius_m = 6_371_000.0 + 200_000.0;
+        assert!(
+            (final_elements.apoapsis_m - target_radius_m).abs() <= 25_000.0
+                && (final_elements.periapsis_m - target_radius_m).abs() <= 25_000.0,
+            "insertion ended at {:.1} x {:.1} km",
+            final_elements.apoapsis_m / 1_000.0,
+            final_elements.periapsis_m / 1_000.0
         );
     }
 }

@@ -1726,7 +1726,10 @@ mod tests {
         )
         .expect("valid state needs a plane change");
         assert!(!waiting.at_node);
-        assert_eq!(waiting.burn_direction, DVec3::ZERO);
+        assert!(
+            (waiting.burn_direction.length() - 1.0).abs() < 1e-9,
+            "burn direction stays available for attitude pre-slew while ignition waits"
+        );
 
         for bad in [f64::NAN, f64::INFINITY] {
             assert!(plane_change_guidance(

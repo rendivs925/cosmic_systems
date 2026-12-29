@@ -173,6 +173,8 @@ fn run_capture_warm_start(world: &mut World, steps: u32) {
             *render = RocketRenderState::new(rocket.dynamics);
             if let Some(mut autopilot) = autopilot {
                 autopilot.ascent_pitch_over_engaged = false;
+                autopilot.insertion_plane_burn_active = false;
+                autopilot.insertion_apsides_trimmed = false;
             }
             *mission = RocketMissionState::Launch;
         }
