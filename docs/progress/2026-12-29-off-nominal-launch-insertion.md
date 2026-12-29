@@ -1,5 +1,10 @@
 # 2026-12-29 — Off-nominal launch-to-orbit verification and insertion plane-burn fixes
 
+> Follow-up: [`2026-12-29-ascent-plane-steering.md`](2026-12-29-ascent-plane-steering.md)
+> cancels the 0.7086° inherited cross-plane velocity during ascent. The
+> 28.5° launch now enters insertion at 28.486919° and completes at 28.486932°
+> with no plane burn; the flight result below is the insertion-trim baseline.
+
 Follow-up to `2026-12-28-recovery-margin-and-datasets.md`. Scope: fly the
 previously documented residual full launch-to-orbit off-nominal inclination
 scenario through the real fixed pipeline and fix the insertion-plane defects it

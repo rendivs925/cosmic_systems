@@ -2,6 +2,16 @@
 
 Current as of `c43e98d` (2026-12-01, version 0.3.19).
 
+**2026-12-29 ascent plane steering:** off-nominal ascent guidance now cancels
+the rotating surface velocity's out-of-plane component during the ascent burn
+instead of leaving it for insertion trim. The gated 28.5° Starbase launch
+enters insertion at **28.486919°** and finishes at **28.486932°** (0.013068° =
+0.000228 rad error, 9× inside the 0.002 rad tolerance) with apsides **6,572.065
+× 6,571.266 km** in **23,809.280 kg** at T+1,798.03 s, with no plane-change
+burn. Nominal due-east launches and the verified recovery deck track are
+unchanged (gate threshold 0.25° above site geocentric latitude). Details:
+[`2026-12-29-ascent-plane-steering.md`](2026-12-29-ascent-plane-steering.md).
+
 **2026-12-29 off-nominal launch-to-orbit and insertion fixes:** the previously
 unflown full off-nominal launch residual was executed through the fixed
 pipeline (Starbase, 28.5° target). It exposed and fixed four insertion-plane
