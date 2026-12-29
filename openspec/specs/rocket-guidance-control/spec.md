@@ -176,3 +176,34 @@ the flown ascent plane matches the site the vehicle launches from.
   landing phase
 - **THEN** control gimbal allocation and its delivered-torque residual use the
   same effective thrust multiplier as the propulsion force path
+
+### Requirement: Ascent plane steering cancels inherited out-of-plane velocity
+
+For an off-nominal target inclination above the launch site's geocentric
+latitude, ascent horizontal steering SHALL track the target launch plane and
+remove out-of-plane velocity already carried into flight, so the rotating
+surface velocity's cross-plane component does not remain uncorrected until
+orbit insertion.
+
+#### Scenario: Off-nominal inclination target
+
+- **WHEN** the target orbital inclination exceeds the launch site's geocentric
+  latitude by more than the configured steering threshold and the vehicle
+  carries horizontal velocity out of the target plane
+- **THEN** ascending guidance biases its horizontal thrust direction opposite
+  the out-of-plane velocity, bounded in angle, while preserving the target
+  plane's prograde along-track direction
+
+#### Scenario: Nominal due-east launch unchanged
+
+- **WHEN** a launch targets the site's latitude-equal minimum-inclination
+  due-east plane
+- **THEN** the existing geometric launch heading is used unchanged, preserving
+  the committed nominal/recovery trajectory
+
+#### Scenario: Invalid steering geometry fails closed to the prior heading
+
+- **WHEN** position, velocity, or heading is non-finite, horizontal, or
+  has no forward component
+- **THEN** plane steering returns no replacement direction and the caller keeps
+  its existing finite heading/attitude

@@ -156,6 +156,65 @@ pub fn prograde_ascending_node_launch_heading(
     })
 }
 
+/// Maximum lateral bias of ascent plane steering, radians (~10°). The
+/// inherited-rotation plane error is largest while horizontal speed is still
+/// low; bounding the steering angle keeps the ascent from turning sharply
+/// cross-range on the pad while the propellant and thrust budget is tight.
+const ASCENT_PLANE_STEERING_MAX_BIAS_RAD: f64 = 10.0_f64.to_radians();
+
+/// Out-of-plane horizontal velocity below which ascent plane steering leaves
+/// the ordinary launch heading untouched, m/s. A nominal due-east launch has
+/// no inherited out-of-plane component; this deadband keeps numerical noise
+/// from perturbing the committed exact-heading trajectory.
+const ASCENT_PLANE_STEERING_DEADBAND_MPS: f64 = 1.0;
+
+/// Horizontal thrust direction for ascent plane steering that removes
+/// out-of-plane velocity already carried into flight.
+///
+/// The geometric launch heading defines the target plane through the current
+/// position and spin axis. Thrusting strictly in that plane preserves any
+/// out-of-plane angular momentum already present (for example the eastward
+/// component of the rotating surface velocity for a target inclination above
+/// the launch site's latitude), so the orbit enters insertion with a residual
+/// plane error proportional to that momentum divided by final speed.
+///
+/// This returns a horizontal direction biased opposite the out-of-plane
+/// velocity by `-gain * v_out / v_along` along the target-plane normal. With
+/// unit gain the out-of-plane velocity then decays as the along-track velocity
+/// grows during the ascent burn. The bias is capped at
+/// [`ASCENT_PLANE_STEERING_MAX_BIAS_RAD`]. Returns `None` when the geometry is
+/// invalid, the vehicle has no forward horizontal component, or the
+/// out-of-plane component is inside [`ASCENT_PLANE_STEERING_DEADBAND_MPS`];
+/// callers keep their existing heading in that case.
+pub fn ascent_plane_steering_heading(
+    position_m: DVec3,
+    velocity_mps: DVec3,
+    target_heading_direction: DVec3,
+) -> Option<DVec3> {
+    if !position_m.is_finite() || !velocity_mps.is_finite() || !target_heading_direction.is_finite()
+    {
+        return None;
+    }
+    let up = position_m.try_normalize()?;
+    let target_heading =
+        (target_heading_direction - up * target_heading_direction.dot(up)).try_normalize()?;
+    let target_normal = up.cross(target_heading).try_normalize()?;
+    let horizontal_velocity = velocity_mps - up * velocity_mps.dot(up);
+    let along = horizontal_velocity.dot(target_heading);
+    let out_of_plane = horizontal_velocity.dot(target_normal);
+    if !along.is_finite()
+        || !out_of_plane.is_finite()
+        || along <= 1.0
+        || out_of_plane.abs() <= ASCENT_PLANE_STEERING_DEADBAND_MPS
+    {
+        return None;
+    }
+    let max_bias = ASCENT_PLANE_STEERING_MAX_BIAS_RAD.tan();
+    let bias = (out_of_plane / along).clamp(-max_bias, max_bias);
+    let direction = (target_heading - target_normal * bias).try_normalize()?;
+    direction.is_finite().then_some(direction)
+}
+
 /// Pitch angle (radians from the local vertical) for the gravity turn at an
 /// altitude, ramping from 0 at [`AscentGuidanceProfile::turn_start_altitude_m`]
 /// to [`AscentGuidanceProfile::max_turn_angle_rad`] at
@@ -414,5 +473,92 @@ pub fn target_attitude_for_phase(
         }
         RocketMissionState::Landing => attitude_from_direction(up_dir),
         _ => attitude_from_direction(up_dir),
+    }
+}
+
+#[cfg(test)]
+mod plane_steering_tests {
+    use super::*;
+
+    #[test]
+    fn nominal_due_east_heading_has_no_plane_steering_bias() {
+        use crate::domain::services::reference_frames::planet_inertial_enu_basis;
+
+        let spin_axis = DVec3::Z;
+        let latitude_rad = 28.5_f64.to_radians();
+        let position_m = DVec3::X * latitude_rad.cos() + spin_axis * latitude_rad.sin();
+        let heading =
+            prograde_ascending_node_launch_heading(position_m, spin_axis, latitude_rad).unwrap();
+        // A due-east site rotation velocity lies in the target plane.
+        let east = planet_inertial_enu_basis(position_m, spin_axis)
+            .unwrap()
+            .east;
+        let velocity_mps = east * 400.0;
+        assert_eq!(
+            ascent_plane_steering_heading(position_m, velocity_mps * 100.0, heading.direction_pci),
+            None
+        );
+        assert_eq!(
+            ascent_plane_steering_heading(position_m, velocity_mps, heading.direction_pci),
+            None
+        );
+    }
+
+    #[test]
+    fn off_nominal_target_steers_opposite_the_inherited_out_of_plane_velocity() {
+        use crate::domain::services::reference_frames::planet_inertial_enu_basis;
+
+        let spin_axis = DVec3::Z;
+        let latitude_rad = 25.84579_f64.to_radians();
+        let position_m = DVec3::X * latitude_rad.cos() + spin_axis * latitude_rad.sin();
+        let target_rad = 28.5_f64.to_radians();
+        let heading =
+            prograde_ascending_node_launch_heading(position_m, spin_axis, target_rad).unwrap();
+        let up = position_m.normalize();
+        let east = planet_inertial_enu_basis(position_m, spin_axis)
+            .unwrap()
+            .east;
+        let target_normal = up.cross(heading.direction_pci).normalize();
+        let out_of_plane = (east * 400.0).dot(target_normal);
+        assert!(
+            out_of_plane.abs() > 1.0,
+            "the off-nominal target must carry an out-of-plane rotation component"
+        );
+
+        let steered =
+            ascent_plane_steering_heading(position_m, east * 400.0, heading.direction_pci)
+                .expect("off-nominal rotation must request plane steering");
+        assert!(steered.dot(up).abs() < 1e-12);
+        let lateral = steered.dot(target_normal);
+        assert!(
+            lateral * out_of_plane < 0.0,
+            "steering bias must oppose the out-of-plane velocity"
+        );
+        assert!(lateral.abs() <= ASCENT_PLANE_STEERING_MAX_BIAS_RAD.tan() + 1e-12);
+        assert!(steered.dot(heading.direction_pci) > 0.98);
+    }
+
+    #[test]
+    fn plane_steering_fails_closed_on_invalid_geometry() {
+        let position_m = DVec3::X * 6_378_137.0;
+        let heading = DVec3::Y;
+        assert_eq!(
+            ascent_plane_steering_heading(
+                DVec3::new(f64::NAN, 0.0, 0.0),
+                DVec3::Y * 400.0,
+                heading
+            ),
+            None
+        );
+        assert_eq!(
+            ascent_plane_steering_heading(position_m, DVec3::Z * 400.0, heading),
+            None,
+            "parallel velocity and heading have no out-of-plane signal"
+        );
+        assert_eq!(
+            ascent_plane_steering_heading(position_m, DVec3::Y * 400.0, DVec3::X),
+            None,
+            "a radial target heading has no horizontal direction"
+        );
     }
 }

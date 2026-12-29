@@ -1,10 +1,10 @@
 use super::components::*;
 use crate::domain::services::guidance::{
     advance_ascent_phase, advance_descent_phase, ascent_pitch_gate_engaged,
-    attitude_from_direction, banked_attitude_from_direction, boostback_guidance,
-    default_surface_landing_target, gravity_turn_direction_engaged, pitch_axis_from_reference,
-    plane_change_guidance, prograde_ascending_node_launch_heading, prograde_attitude,
-    reentry_bank_angle, reentry_bank_angle_enhanced, reentry_corridor_exceeded,
+    ascent_plane_steering_heading, attitude_from_direction, banked_attitude_from_direction,
+    boostback_guidance, default_surface_landing_target, gravity_turn_direction_engaged,
+    pitch_axis_from_reference, plane_change_guidance, prograde_ascending_node_launch_heading,
+    prograde_attitude, reentry_bank_angle, reentry_bank_angle_enhanced, reentry_corridor_exceeded,
     roll_preserving_attitude_from_direction, target_surface_range_errors_m,
     terminal_landing_guidance, transfer_burn_phase, AutopilotMode, DescentGuidanceConfig,
     EntryBurnCommand, TransferBurnPhase,
@@ -57,6 +57,14 @@ const PLANE_BURN_ALIGNMENT_TOLERANCE_RAD: f64 = 2.0_f64.to_radians();
 /// budget is finite, and a premature cutoff would mark the final allowed
 /// start depleted before the plane error is removed.
 const PLANE_BURN_HOLD_ALIGNMENT_TOLERANCE_RAD: f64 = 10.0_f64.to_radians();
+
+/// Minimum target-inclination offset above the launch site's geocentric
+/// latitude for ascent plane steering, radians. A minimum-inclination due-east
+/// launch has no inherited cross-plane rotation component and keeps the
+/// committed geometric heading exactly; an off-nominal target above this
+/// threshold uses cross-plane steering. The threshold also keeps small
+/// latitude conversions from perturbing nominal recovery flights.
+const ASCENT_PLANE_STEERING_MIN_TARGET_OFFSET_RAD: f64 = 0.25_f64.to_radians();
 
 /// Minimum altitude for the ascent cutoff. The cutoff is targeted at the
 /// osculating apoapsis, which would otherwise be a meaningless few kilometres
@@ -351,6 +359,29 @@ pub fn guidance_system(
         let reference_normal = planet_inertial_spin_axis(orientation);
         let rotation_axis = planet_inertial_rotation_axis(orientation);
         let reference_x_axis = inertial_equatorial_reference_x_axis(orientation);
+        // The minimum-inclination due-east ascent is the committed nominal
+        // recovery profile; only off-nominal targets above the site's
+        // geocentric latitude need cross-plane steering to cancel inherited
+        // surface-rotation angular momentum.
+        let launch_site_geocentric_latitude_rad = launch_site.and_then(|site| {
+            let site_body_fixed = terrain_site_to_body_fixed(site, &planet.domain_planet);
+            let site_inertial = body_fixed_to_planet_inertial(site_body_fixed, orientation);
+            let site_radius = site_inertial.length();
+            if !site_radius.is_finite() || site_radius <= 0.0 {
+                return None;
+            }
+            let sine_latitude =
+                (site_inertial.dot(reference_normal) / site_radius).clamp(-1.0, 1.0);
+            let latitude = sine_latitude.asin();
+            latitude.is_finite().then_some(latitude.abs())
+        });
+        let ascent_plane_steering_enabled =
+            launch_site_geocentric_latitude_rad.is_some_and(|site_latitude| {
+                let target_inclination = autopilot.target_orbit.target_inclination_rad;
+                target_inclination.is_finite()
+                    && target_inclination - site_latitude
+                        > ASCENT_PLANE_STEERING_MIN_TARGET_OFFSET_RAD
+            });
         let state_elements = orbital_elements_from_state_in_reflected_frame(
             position_m,
             inertial_velocity_mps,
@@ -492,15 +523,32 @@ pub fn guidance_system(
                     altitude_m,
                     vertical_speed_mps,
                 );
-                commands.target_attitude = match prograde_ascending_node_launch_heading(
+                let launch_heading = prograde_ascending_node_launch_heading(
                     position_m,
                     reference_normal,
                     autopilot.target_orbit.target_inclination_rad,
-                ) {
+                );
+                commands.target_attitude = match launch_heading {
                     Ok(heading) => {
+                        // The geometric heading defines the target orbital
+                        // plane. Bias it off-plane to cancel out-of-plane
+                        // velocity already carried into flight (the inherited
+                        // surface-rotation component for an off-nominal
+                        // inclination target). Below the deadband this keeps
+                        // the exact geometric heading.
+                        let ascent_heading = if ascent_plane_steering_enabled {
+                            ascent_plane_steering_heading(
+                                position_m,
+                                inertial_velocity_mps,
+                                heading.direction_pci,
+                            )
+                            .unwrap_or(heading.direction_pci)
+                        } else {
+                            heading.direction_pci
+                        };
                         // The heading is horizontal by construction, so its
                         // perpendicular pitch axis is always defined.
-                        let pitch_axis = pitch_axis_from_reference(up_dir, heading.direction_pci)
+                        let pitch_axis = pitch_axis_from_reference(up_dir, ascent_heading)
                             .expect("a horizontal ascent heading has a pitch axis");
                         roll_preserving_attitude_from_direction(
                             gravity_turn_direction_engaged(
@@ -544,6 +592,20 @@ pub fn guidance_system(
                             .clamp(-RADIAL_TILT_LIMIT, RADIAL_TILT_LIMIT);
                         let horizontal_dir =
                             (inertial_velocity_mps - up_dir * radial_mps).normalize();
+                        let horizontal_dir = if ascent_plane_steering_enabled {
+                            launch_heading
+                                .ok()
+                                .and_then(|heading| {
+                                    ascent_plane_steering_heading(
+                                        position_m,
+                                        inertial_velocity_mps,
+                                        heading.direction_pci,
+                                    )
+                                })
+                                .unwrap_or(horizontal_dir)
+                        } else {
+                            horizontal_dir
+                        };
                         commands.target_attitude = roll_preserving_attitude_from_direction(
                             (horizontal_dir + up_dir * tilt).normalize(),
                             rocket.dynamics.orientation,
@@ -2337,6 +2399,72 @@ mod tests {
             low_heading.dot(high_heading) < 0.9,
             "distinct inclination targets must not share an ascent heading"
         );
+    }
+
+    /// Cross-plane ascent steering is for off-nominal inclination targets; a
+    /// minimum-inclination due-east launch keeps its committed nominal
+    /// behavior even if a transient velocity perturbation exists. This keeps
+    /// the verified recovery deck track unchanged.
+    #[test]
+    fn ascent_plane_steering_only_runs_for_off_nominal_targets() {
+        use crate::domain::services::reference_frames::planet_inertial_enu_basis;
+
+        let orientation = earth_orientation();
+        let earth = PlanetFactory::create_by_name("Earth").expect("Earth exists");
+        let mut app = insertion_app();
+        let site = LaunchSiteCoordinates::default();
+        let site_body_fixed = terrain_site_to_body_fixed(&site, &earth);
+        let site_inertial = body_fixed_to_planet_inertial(site_body_fixed, &orientation);
+        let spin_axis = planet_inertial_spin_axis(&orientation);
+        let site_latitude_rad = (site_inertial.normalize().dot(spin_axis))
+            .clamp(-1.0, 1.0)
+            .asin()
+            .abs();
+        let radius_m = earth.radius_km as f64 * 1_000.0 + 90_000.0;
+        let position_m = site_inertial.normalize() * radius_m;
+        let basis = planet_inertial_enu_basis(position_m, spin_axis).unwrap();
+        let velocity_mps = basis.east * 400.0 + basis.north * 100.0;
+        let mut spawn = |target_inclination_rad: f64| {
+            let entity = spawn_descent_rocket(
+                &mut app,
+                position_m,
+                velocity_mps,
+                DVec3::ZERO,
+                RocketMissionState::Ascent,
+                AutopilotMode::Ascent,
+                90_000.0,
+            );
+            app.world_mut().entity_mut(entity).insert(site.clone());
+            let mut autopilot = app.world_mut().get_mut::<RocketAutopilot>(entity).unwrap();
+            autopilot.ascent_pitch_over_engaged = true;
+            autopilot.time_since_liftoff_s = 200.0;
+            autopilot.target_orbit.target_inclination_rad = target_inclination_rad;
+            entity
+        };
+        let nominal = spawn(site_latitude_rad);
+        let off_nominal = spawn(site_latitude_rad + 2.0_f64.to_radians());
+        app.update();
+
+        let horizontal_heading = |entity: Entity| {
+            let direction = app
+                .world()
+                .get::<RocketCommands>(entity)
+                .unwrap()
+                .target_attitude
+                * DVec3::Y;
+            (direction - basis.up * direction.dot(basis.up)).normalize()
+        };
+        let velocity_heading = (velocity_mps - basis.up * velocity_mps.dot(basis.up)).normalize();
+        assert!(
+            (horizontal_heading(nominal) - velocity_heading).length() < 1e-9,
+            "nominal due-east ascent must keep its existing horizontal steering"
+        );
+        let off_heading = horizontal_heading(off_nominal);
+        assert!(
+            off_heading.dot(velocity_heading) < 0.9995,
+            "off-nominal ascent must apply cross-plane steering"
+        );
+        assert!(off_heading.dot(basis.up).abs() < 1e-9);
     }
 
     #[test]

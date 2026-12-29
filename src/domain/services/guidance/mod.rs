@@ -36,11 +36,12 @@ mod transfer;
 
 pub use ascent::{
     advance_ascent_phase, ascent_pitch_gate_clear, ascent_pitch_gate_engaged,
-    gravity_turn_direction, gravity_turn_direction_engaged, gravity_turn_direction_gated,
-    gravity_turn_pitch_angle, gravity_turn_pitch_angle_combined, gravity_turn_pitch_angle_engaged,
-    gravity_turn_pitch_angle_gated, gravity_turn_pitch_angle_time,
-    prograde_ascending_node_launch_heading, target_attitude_for_phase, AscendingNodeLaunchHeading,
-    AscendingNodeLaunchHeadingError, AscentGuidanceProfile,
+    ascent_plane_steering_heading, gravity_turn_direction, gravity_turn_direction_engaged,
+    gravity_turn_direction_gated, gravity_turn_pitch_angle, gravity_turn_pitch_angle_combined,
+    gravity_turn_pitch_angle_engaged, gravity_turn_pitch_angle_gated,
+    gravity_turn_pitch_angle_time, prograde_ascending_node_launch_heading,
+    target_attitude_for_phase, AscendingNodeLaunchHeading, AscendingNodeLaunchHeadingError,
+    AscentGuidanceProfile,
 };
 pub use attitude::{
     attitude_from_direction, banked_attitude_from_direction, pitch_axis_from_reference,
