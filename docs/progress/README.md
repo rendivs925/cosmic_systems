@@ -2,6 +2,14 @@
 
 Current as of `c43e98d` (2026-12-01, version 0.3.19).
 
+**2026-12-29 Android shipped-asset manifest:** the device startup log showed
+staging reporting 6 missing raw acquisition rasters and never writing its
+completion marker. `build.rs` now derives the Android manifest from the packaged
+`assets-android/` tree (14,064 shipped files + 37 preload textures, 0 missing)
+instead of the source `assets/` tree, so staging completes and is not repeated
+on every launch. Details:
+[`2026-12-29-android-shipped-asset-manifest.md`](2026-12-29-android-shipped-asset-manifest.md).
+
 **2026-12-29 ascent plane steering:** off-nominal ascent guidance now cancels
 the rotating surface velocity's out-of-plane component during the ascent burn
 instead of leaving it for insertion trim. The gated 28.5° Starbase launch
