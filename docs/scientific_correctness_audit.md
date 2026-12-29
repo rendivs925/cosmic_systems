@@ -3579,7 +3579,10 @@ profile).**
   (438 MB, SHA-256 `74afc53704d446308e93c59b38381ca9f9f468bb60df9173b88cd537257976c1`),
   copied/scanned to
   `/storage/emulated/0/Download/cosmic_systems_v0.3.42_ascent_plane.apk`.
-  Host has no adb/display, so install/run verification remains device-only.
+- User installed and launched the APK (device log 2026-12-29 13:53 +0800):
+  14,070 shipped assets staged, Samsung Xclipse 550 Vulkan backend selected,
+  Rocket mode entered twice, no panic/fatal/error lines, app alive. Startup and
+  mode-entry evidence only; no in-app flight or visual frame is claimed.
 
 **Remaining source/scope limits (not silently closed).**
 - SC-01 retro-propulsion effectiveness remains the documented DLR-style

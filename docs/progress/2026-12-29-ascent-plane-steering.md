@@ -96,3 +96,11 @@ committed flight baselines                             pass unchanged
 debug APK rebuilt                                      438 MB, SHA-256 74afc537...257976c1
 APK copied/scanned                                     /storage/emulated/0/Download/cosmic_systems_v0.3.42_ascent_plane.apk
 ```
+
+**Device startup observation (2026-12-29 13:53 +0800).** The installed
+`cosmic_systems_v0.3.42_ascent_plane.apk` launched (log header reports build
+base `4a334c9`, the checkout HEAD when the APK was built), staged 14,070 shipped
+assets, selected the Samsung Xclipse 550 Vulkan backend, entered Rocket mode
+twice, and remained alive with no panic/fatal/error lines. The log covers
+startup and mode entry only; no in-app flight result or visual frame is claimed.
+
