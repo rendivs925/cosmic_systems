@@ -19,11 +19,11 @@ least one test, not runtime-verified flight.
 | SC-02 | Frame handedness across the ICRF / solar / IAU / terrain boundaries | **AUDITED — no defect; residual risk recorded** |
 | SC-03 | Aerodynamic axes, angle-of-attack sign, and center of pressure | **FIXED — body axes defined; coefficients named by axis; lateral slopes equalised; retrograde 180° normal-force fold; CP comment corrected** |
 | SC-04 | Per-thruster RCS allocation | **VERIFIED for nominal ascent/insertion — representative thruster set, allocation, failure, minimum impulse, propellant draw; recovery coast RCS-only, saturation-aware coast law draws ~360 kg on the current profile, atmospheric attitude grid-fin controlled; landing verified separately** |
-| SC-05 | Closed-loop orbit insertion | **FIXED — apoapsis-targeted cutoff, one circularization burn, verified in flight; nominal plane error 0.0014°; ascent plane steering closes a full 28.5° off-nominal launch at 0.0131° error with no plane burn; insertion plane trim pre-slew/hold/latch remains the fallback; 100 m deadband latch measured** |
+| SC-05 | Closed-loop orbit insertion | **FIXED — apoapsis-targeted cutoff, one circularization burn, verified in flight; nominal plane error 0.0014°; square-law ascent plane steering closes full 28.5° and 60° off-nominal launches at 0.0013° / 0.0286° error with no plane burn; insertion plane trim pre-slew/hold/latch remains the fallback; 100 m deadband latch measured** |
 | SC-06 | Falcon 9 data coherence and provenance | **FIXED — public Block 5 masses; dated Falcon User's Guide (v8, March 2025) source byte pinned by SHA-256; stage mass splits/engine stations/reserve remain explicitly Representative** |
 | SC-07 | WGS-84 geodetic vs geocentric latitude | **FIXED — insertion targeting; recorded ENU residual refuted (ellipsoid-normal local tangent verified)** |
 | SC-08 | Orbital inclination measured from the geometric pole instead of the rotation axis | **DEFECT — fixed; one baseline regenerated** |
-| SC-79 | Entry/recovery guidance alignment, corridor wiring, terminal alignment, splashdown semantics, insertion deadband/plane change, ascent plane steering, datum-consistent payload tiles, fixtures and provenance | **IMPLEMENTED — 1625 passed, 0 failed, 3 ignored; current sweep 7/25 Landed with 505.2 kg centre reserve, peaks 10.07 g / 251.2 kPa; full off-nominal launch-to-orbit flown (28.486932° with ascent steering, no plane burn); datasets complete; source/architectural limits recorded** |
+| SC-79 | Entry/recovery guidance alignment, corridor wiring, terminal alignment, splashdown semantics, insertion deadband/plane change, ascent plane steering, datum-consistent payload tiles, fixtures and provenance | **IMPLEMENTED — 1625 passed, 0 failed, 3 ignored; current sweep 7/25 Landed with 505.2 kg centre reserve, peaks 10.07 g / 251.2 kPa; full off-nominal launches-to-orbit flown (28.498681° and 59.971447° with ascent steering, no plane burns); datasets complete; source/architectural limits recorded** |
 
 ---
 
@@ -850,7 +850,14 @@ or GAP in the scope where it is untested or unflown.
    ascent: the same launch enters insertion at **28.486919°** and completes at
    **28.486932°** (error **0.013068° = 0.000228 rad**, 9× inside tolerance),
    apsides **6,572.065 × 6,571.266 km**, e = 0.000060760, T+1,798.03 s, final
-   mass 23,809.280 kg, with no plane-change burn. Steering is gated to targets
+   mass 23,809.280 kg, with no plane-change burn. Raising the steering gain to 2
+   (square-law out-of-plane decay) tightens 28.5° to **28.498681°** (error
+   **0.001319° = 0.0000230 rad**, apsides 6,571.931 × 6,571.161 km, e =
+   0.000058638, T+1,796.88 s, final mass 23,795.714 kg) and carries a 60°
+   target to **59.971447°** (error **0.028553° = 0.000498 rad**, apsides
+   6,572.098 × 6,571.339 km, T+1,846.33 s, final mass 22,377.428 kg), both with
+   no plane-change burn; the unit-gain figures remain the initial baseline.
+   Steering is gated to targets
    more than 0.25° above the site's geocentric latitude, so nominal due-east
    launches and the verified recovery deck track are unchanged. The earlier
    off-nominal flight exposed and fixed insertion pre-slew/alignment gating,
@@ -919,13 +926,14 @@ or GAP in the scope where it is untested or unflown.
    archived snapshot with a checksum; the current mutable vendor page cannot be
    pinned honestly.
 6. **Off-nominal launch-to-orbit plane change — verified 2026-12-29.**
-   Ascent plane steering cancels the inherited out-of-plane rotation during the
-   ascent and the real fixed-pipeline 28.5° Starbase launch completes at
-   **28.486932°** (0.013068° error) with no insertion plane burn; the insertion
+   Square-law ascent plane steering cancels the inherited out-of-plane rotation
+   during ascent; real fixed-pipeline Starbase launches complete at
+   **28.498681°** against 28.5° (0.001319° error) and **59.971447°** against
+   60° (0.028553° error), both with no insertion plane burn. The insertion
    plane-trim path remains regression-tested as the fallback for residual errors
    above tolerance. The 100 m apsides deadband is measured at −2.2 m / −87.0 m
-   in the regression fixture; the earlier 28.385624° insertion-trim result is
-   superseded.
+   in the regression fixture; earlier 28.385624° and unit-gain 28.486932°
+   results are superseded.
 7. **Full-resolution ETOPO 2022 fixture.** The provisioned global CSDEM is the
    documented ERDDAP 4-sample-stride reconstruction, not the 1.64 GB NCEI
    product; all DEM and imagery registry checks pass on the provisioned files.
@@ -944,10 +952,12 @@ positive reserve and soft touchdown. Deck contact uses the local sea-level
 tangent plane, not the geocentric radial plane. Primary ascent, insertion and
 the RTLS crash reproduce on the committed configuration. A full fixed-pipeline
 synthetic insertion regression trims a 0.5° plane error to 0.1137°, and a real
-fixed-pipeline launch targeting 28.5° from Starbase completes with **ascent
-plane steering** at **28.486932°** (0.013068° error) with apsides 6,572.065 ×
-6,571.266 km and 23,809.280 kg at T+1,798.03 s, with no insertion plane burn.
-The 100 m apsides deadband measures −2.2 m / −87.0 m in its fixture.
+fixed-pipeline launches targeting 28.5° and 60° from Starbase complete with
+**ascent plane steering** at **28.498681°** (0.001319° error) and
+**59.971447°** (0.028553° error), apsides 6,571.931 × 6,571.161 km and
+6,572.098 × 6,571.339 km, final masses 23,795.714 and 22,377.428 kg, with no
+insertion plane burns. The 100 m apsides deadband measures −2.2 m / −87.0 m in
+its fixture.
 
 **Verification status:** nominal ascent/insertion, the synthetic insertion
 regression, and the full-launch off-nominal ascent-steered insertion are
@@ -3511,7 +3521,8 @@ active as the fallback for residual plane error.
   reports 0.113697° residual and apsides 6,570.999 × 6,570.662 km;
   `trimmed_insertion_apsides_preserve_the_100m_target_deadband` is unchanged.
 
-**Ascent plane steering — 2026-12-29.** Full method and measurements are in
+**Ascent plane steering (unit-gain initial result, superseded below) — 2026-12-29.**
+Full method and measurements are in
 `docs/progress/2026-12-29-ascent-plane-steering.md`.
 
 - **Defect:** the 28.5° launch inherited ~86 m/s of rotating-surface velocity
@@ -3533,6 +3544,26 @@ active as the fallback for residual plane error.
   `off_nominal_target_steers_opposite_the_inherited_out_of_plane_velocity`,
   `plane_steering_fails_closed_on_invalid_geometry`, and
   `ascent_plane_steering_only_runs_for_off_nominal_targets`.
+
+**Ascent plane steering gain and 60° flight — 2026-12-29.** Full method and
+measurements are in
+`docs/progress/2026-12-29-ascent-plane-steering-gain-and-60deg.md`.
+
+- **Defect observed:** unit gain left residual plane errors of 0.101° at 45°
+  and 0.171° at 60°, with 60° exceeding the 0.002 rad insertion tolerance.
+- **Fix:** `ASCENT_PLANE_STEERING_GAIN = 2.0` changes the lateral bias to
+  `-2·v_out/v_along`, so out-of-plane velocity decays as the inverse square of
+  along-track speed, keeping the same 10° cap, 1 m/s deadband, and off-nominal
+  gate. Nominal/recovery flight is unchanged.
+- **Measured 28.5°:** insertion at T+448.44 s / step 28,700, 28.498667°;
+  completion at T+1,796.88 s / step 115,000, mode `Off`, mission `Orbit`, final
+  inclination **28.498681°** (error **0.001319° = 0.0000230 rad**), apsides
+  **6,571.931 × 6,571.161 km**, e = 0.000058638, final mass **23,795.714 kg**,
+  no plane burn.
+- **Measured 60°:** insertion at T+453.41 s / step 29,018, 59.971439°;
+  completion at T+1,846.33 s / step 118,165, final inclination **59.971447°**
+  (error **0.028553° = 0.000498 rad**), apsides **6,572.098 × 6,571.339 km**,
+  e = 0.000057770, final mass **22,377.428 kg**, no plane burn.
 
 **Verification (2026-12-28, Android aarch64 Android profile).**
 - `cargo fmt --check`: clean; `git diff --check`: clean.
@@ -3583,6 +3614,22 @@ profile).**
   14,070 shipped assets staged, Samsung Xclipse 550 Vulkan backend selected,
   Rocket mode entered twice, no panic/fatal/error lines, app alive. Startup and
   mode-entry evidence only; no in-app flight or visual frame is claimed.
+
+**Verification (2026-12-29 ascent plane steering gain / 60°, Android aarch64
+Android profile).**
+- `cargo fmt --check` / `git diff --check`: clean.
+- Full `--lib` suite: **1625 passed, 0 failed, 3 ignored**; committed flight
+  baselines pass unchanged, including the verified recovery deck landing.
+- `cargo_android.sh clippy --lib --tests --features dem`: 0 errors, 5
+  pre-existing lib-test warnings.
+- Full fixed-pipeline off-nominal runs passed for 28.5° (final 28.498681°,
+  error 0.001319°) and 60° (final 59.971447°, error 0.028553°), both `completed=true`,
+  mode `Off`, mission `Orbit`, with no insertion plane burn.
+- Debug APK rebuilt: `android/app/build/outputs/apk/debug/app-debug.apk` (438 MB,
+  SHA-256 `b3872bea3e400e0755decf7ed6089e644d2bc87d477ae2a5ffa7941f59f5ae25`),
+  copied/scanned to
+  `/storage/emulated/0/Download/cosmic_systems_v0.3.42_ascent_plane_gain2.apk`.
+  Host has no display/adb; device install/run verification remains device-only.
 
 **Remaining source/scope limits (not silently closed).**
 - SC-01 retro-propulsion effectiveness remains the documented DLR-style

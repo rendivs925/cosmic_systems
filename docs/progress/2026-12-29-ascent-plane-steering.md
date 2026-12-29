@@ -1,5 +1,10 @@
 # 2026-12-29 — Ascent plane steering for off-nominal inclination targets
 
+> Superseded by
+> [`2026-12-29-ascent-plane-steering-gain-and-60deg.md`](2026-12-29-ascent-plane-steering-gain-and-60deg.md):
+> steering gain raised to 2 (square-law decay) and verified at 28.5° and 60°.
+> The unit-gain numbers below remain the historical baseline.
+
 Follow-up to `2026-12-29-off-nominal-launch-insertion.md`. Scope: remove the
 inherited out-of-plane velocity during ascent for targets above the launch
 site's minimum inclination, so the 28.5° Starbase target reaches insertion in

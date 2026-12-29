@@ -10,7 +10,15 @@ instead of the source `assets/` tree, so staging completes and is not repeated
 on every launch. Details:
 [`2026-12-29-android-shipped-asset-manifest.md`](2026-12-29-android-shipped-asset-manifest.md).
 
-**2026-12-29 ascent plane steering:** off-nominal ascent guidance now cancels
+**2026-12-29 ascent plane steering gain and 60° flight:** raising the
+cross-plane steering bias to square-law decay (`gain = 2`) brings a 28.5°
+Starbase launch to **28.498681°** (0.001319° = 0.0000230 rad error) and a 60°
+launch to **59.971447°** (0.028553° = 0.000498 rad error), both completing at
+6,571.9×6,571.2 km with no insertion plane burn. The earlier 28.5° unit-gain
+result is superseded. Details:
+[`2026-12-29-ascent-plane-steering-gain-and-60deg.md`](2026-12-29-ascent-plane-steering-gain-and-60deg.md).
+
+**2026-12-29 ascent plane steering (initial unit-gain result, superseded above):** off-nominal ascent guidance now cancels
 the rotating surface velocity's out-of-plane component during the ascent burn
 instead of leaving it for insertion trim. The gated 28.5° Starbase launch
 enters insertion at **28.486919°** and finishes at **28.486932°** (0.013068° =
