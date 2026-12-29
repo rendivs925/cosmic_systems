@@ -168,6 +168,14 @@ const ASCENT_PLANE_STEERING_MAX_BIAS_RAD: f64 = 10.0_f64.to_radians();
 /// from perturbing the committed exact-heading trajectory.
 const ASCENT_PLANE_STEERING_DEADBAND_MPS: f64 = 1.0;
 
+/// Cross-plane steering gain. With gain `k` the out-of-plane horizontal
+/// velocity decays as the along-track velocity to the `-k` power during the
+/// burn. Unit gain leaves a residual that grows with off-nominal inclination
+/// and only just clears the 0.002 rad insertion tolerance at 45°; a gain of 2
+/// gives square-law decay so higher-inclination targets finish inside the
+/// tolerance while the same 10° steering cap bounds early control effort.
+const ASCENT_PLANE_STEERING_GAIN: f64 = 2.0;
+
 /// Horizontal thrust direction for ascent plane steering that removes
 /// out-of-plane velocity already carried into flight.
 ///
@@ -180,8 +188,8 @@ const ASCENT_PLANE_STEERING_DEADBAND_MPS: f64 = 1.0;
 ///
 /// This returns a horizontal direction biased opposite the out-of-plane
 /// velocity by `-gain * v_out / v_along` along the target-plane normal. With
-/// unit gain the out-of-plane velocity then decays as the along-track velocity
-/// grows during the ascent burn. The bias is capped at
+/// [`ASCENT_PLANE_STEERING_GAIN`] = 2 the out-of-plane velocity decays as the
+/// inverse square of along-track velocity during the ascent burn. The bias is capped at
 /// [`ASCENT_PLANE_STEERING_MAX_BIAS_RAD`]. Returns `None` when the geometry is
 /// invalid, the vehicle has no forward horizontal component, or the
 /// out-of-plane component is inside [`ASCENT_PLANE_STEERING_DEADBAND_MPS`];
@@ -210,7 +218,7 @@ pub fn ascent_plane_steering_heading(
         return None;
     }
     let max_bias = ASCENT_PLANE_STEERING_MAX_BIAS_RAD.tan();
-    let bias = (out_of_plane / along).clamp(-max_bias, max_bias);
+    let bias = (ASCENT_PLANE_STEERING_GAIN * out_of_plane / along).clamp(-max_bias, max_bias);
     let direction = (target_heading - target_normal * bias).try_normalize()?;
     direction.is_finite().then_some(direction)
 }
