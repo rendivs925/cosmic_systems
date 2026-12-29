@@ -19,11 +19,11 @@ least one test, not runtime-verified flight.
 | SC-02 | Frame handedness across the ICRF / solar / IAU / terrain boundaries | **AUDITED — no defect; residual risk recorded** |
 | SC-03 | Aerodynamic axes, angle-of-attack sign, and center of pressure | **FIXED — body axes defined; coefficients named by axis; lateral slopes equalised; retrograde 180° normal-force fold; CP comment corrected** |
 | SC-04 | Per-thruster RCS allocation | **VERIFIED for nominal ascent/insertion — representative thruster set, allocation, failure, minimum impulse, propellant draw; recovery coast RCS-only, saturation-aware coast law draws ~360 kg on the current profile, atmospheric attitude grid-fin controlled; landing verified separately** |
-| SC-05 | Closed-loop orbit insertion | **FIXED — apoapsis-targeted cutoff, one circularization burn, verified in flight; nominal plane error 0.0014°; off-nominal node plane trim now runs before completion and a 100 m deadband trim is measured** |
+| SC-05 | Closed-loop orbit insertion | **FIXED — apoapsis-targeted cutoff, one circularization burn, verified in flight; nominal plane error 0.0014°; off-nominal plane trim pre-slews, holds through jitter, and closes a full off-nominal launch-to-orbit at 0.114° error; 100 m deadband latch measured** |
 | SC-06 | Falcon 9 data coherence and provenance | **FIXED — public Block 5 masses; dated Falcon User's Guide (v8, March 2025) source byte pinned by SHA-256; stage mass splits/engine stations/reserve remain explicitly Representative** |
 | SC-07 | WGS-84 geodetic vs geocentric latitude | **FIXED — insertion targeting; recorded ENU residual refuted (ellipsoid-normal local tangent verified)** |
 | SC-08 | Orbital inclination measured from the geometric pole instead of the rotation axis | **DEFECT — fixed; one baseline regenerated** |
-| SC-79 | Entry/recovery guidance alignment, corridor wiring, terminal alignment, splashdown semantics, insertion deadband/plane change, datum-consistent payload tiles, fixtures and provenance | **IMPLEMENTED — 1617 passed, 0 failed, 2 ignored; current sweep 7/25 Landed with 505.2 kg centre reserve, peaks 10.07 g / 251.2 kPa; off-nominal plane regression and datasets complete; source/architectural limits recorded** |
+| SC-79 | Entry/recovery guidance alignment, corridor wiring, terminal alignment, splashdown semantics, insertion deadband/plane change, datum-consistent payload tiles, fixtures and provenance | **IMPLEMENTED — 1621 passed, 0 failed, 3 ignored; current sweep 7/25 Landed with 505.2 kg centre reserve, peaks 10.07 g / 251.2 kPa; full off-nominal launch-to-orbit flown (28.385624°); datasets complete; source/architectural limits recorded** |
 
 ---
 
@@ -837,18 +837,23 @@ Record the choice in the consumer's doc comment.
 These are known remaining gaps. None is called VERIFIED; each stays IMPLEMENTED
 or GAP in the scope where it is untested or unflown.
 
-1. **Insertion plane correction is now wired and regression-tested; full
-   launch-to-orbit off-nominal flight is still not flown.** The nominal flight
+1. **Off-nominal launch-to-orbit is now flown and fixed.** The nominal flight
    measured 25.84445° against 25.84579° (0.00135° error), inside the 0.002 rad
-   plane-trim tolerance, so nominal insertion still needs no plane burn. A
+   plane-trim tolerance, so nominal insertion needs no plane burn. A
    completion-predicate defect had skipped the trim for errors inside the ±2°
-   acceptance band; the completion check now requires
-   `plane_change_guidance(...).is_none()`. A full fixed-pipeline synthetic
-   regression started 0.5° off nominal at a node and trimmed to 0.106732°
-   (0.001863 rad) with apsides 6,570.999 × 6,570.901 km. The 100 m apsides
-   deadband was re-measured from a 200 × 160 km orbit: final 6,570.998 ×
-   6,570.913 km, −2.175 m apoapsis / −87.009 m periapsis error. A real ascent
-   launched with an off-nominal inclination target has not been re-flown.
+   acceptance band; completion now requires `plane_change_guidance(...).is_none()`.
+   A real fixed-pipeline Starbase launch targeting **28.5°** enters insertion at
+   27.7914° (0.7086° residual because ascent heading does not cancel the
+   inherited Earth-rotation out-of-plane component) and completes at
+   **28.385624°** (0.114376° = 0.001996 rad), apsides 6,579.398 × 6,567.267 km,
+   e = 0.000923, T+1,849.25 s, final mass 23,222.217 kg. The off-nominal flight
+   exposed and fixed pre-slew/alignment gating, apsis-trim sequencing, a J2
+   osculating-drift touch-up that consumed the final upper-stage ignition, and
+   a plane-burn jitter cutoff. The existing synthetic 0.5° regression now trims
+   to 0.113697° (0.001984 rad), apsides 6,570.999 × 6,570.662 km. The 100 m
+   apsides deadband was re-measured from a 200 × 160 km orbit: final 6,570.998 ×
+   6,570.913 km, −2.175 m / −87.009 m. The open residual is the 0.7086° ascent
+   cross-plane offset itself; it is corrected by insertion trim at ~96 m/s.
 2. **Solar captures.** Offscreen solar screenshots are black. Windowed F12 frames
    are the current evidence path; this is a presentation/capture limitation, not
    a simulation result. It must not be cited as visual verification of anything
@@ -907,11 +912,13 @@ or GAP in the scope where it is untested or unflown.
 5. **SC-06 source promotion.** Requires a dated, immutable Falcon 9 document or an
    archived snapshot with a checksum; the current mutable vendor page cannot be
    pinned honestly.
-6. **Off-nominal launch-to-orbit plane change (optional, low impact).** The
-   synthetic full-pipeline regression now proves the node burn and completion
-   ordering; a real launch flown with an off-nominal inclination target has not
-   been recorded. The 100 m apsides deadband is measured at −2.2 m / −87.0 m in
-   the regression fixture.
+6. **Off-nominal launch-to-orbit plane change — verified 2026-12-29.** A real
+   fixed-pipeline launch targeting 28.5° from Starbase completes insertion at
+   28.385624° (0.114376° error) after correcting the 0.7086° launch plane
+   residual. The 100 m apsides deadband is measured at −2.2 m / −87.0 m in the
+   regression fixture. The residual ascent heading still misses the target
+   plane by the inherited-rotation cross-plane component; insertion trim handles
+   it at ~96 m/s.
 7. **Full-resolution ETOPO 2022 fixture.** The provisioned global CSDEM is the
    documented ERDDAP 4-sample-stride reconstruction, not the 1.64 GB NCEI
    product; all DEM and imagery registry checks pass on the provisioned files.
@@ -929,12 +936,16 @@ reserve**. A 5 × 5, 25 m grid around it records **7/25 Landed**, all seven with
 positive reserve and soft touchdown. Deck contact uses the local sea-level
 tangent plane, not the geocentric radial plane. Primary ascent, insertion and
 the RTLS crash reproduce on the committed configuration. A full fixed-pipeline
-off-nominal insertion regression trims a 0.5° plane error to 0.1067° and the
-100 m apsides deadband measures −2.2 m / −87.0 m in its fixture.
+synthetic insertion regression trims a 0.5° plane error to 0.1137°, and a real
+fixed-pipeline launch targeting 28.5° from Starbase enters insertion 0.7086°
+low and completes at **28.385624°** (0.114376° error) with apsides 6,579.398 ×
+6,567.267 km and 23,222.217 kg at T+1,849.25 s. The 100 m apsides deadband
+measures −2.2 m / −87.0 m in its fixture.
 
-**Implemented and tested, not flight-verified:** a real launch flown with an
-off-nominal inclination target; the synthetic fixed-pipeline insertion test and
-the current deck landing are verified.
+**Verification status:** nominal ascent/insertion and the synthetic and
+full-launch off-nominal insertion flights are verified; the current deck landing
+is verified separately. The ascent cross-plane residual remains documented
+above, not silently claimed as fixed.
 
 **Open, with measured mechanisms:**
 
@@ -3437,7 +3448,9 @@ datasets (2026-12-28).** Full method and tables are in
   `plane_change_guidance(...).is_none()`. New fixed-pipeline regression
   `off_nominal_insertion_plane_burn_reaches_target_inclination` trims 0.5° to
   0.106732° (0.001863 rad) with apsides 6,570.999 × 6,570.901 km and final mass
-  538,065.414 kg. New
+  538,065.414 kg. (Superseded 2026-12-29 by the alignment-gated plane burn:
+  same regression now reports 0.113697° residual, apsides 6,570.999 ×
+  6,570.662 km, mass 538,241.089 kg; see the 2026-12-29 section.) New
   `trimmed_insertion_apsides_preserve_the_100m_target_deadband` measures final
   apsides 6,570.998 × 6,570.913 km, i.e. −2.175 m / −87.009 m from the 200 km
   target radius.
@@ -3456,6 +3469,39 @@ datasets (2026-12-28).** Full method and tables are in
   absent from this checkout; they are not flight inputs and remain outside this
   scope.
 
+**Off-nominal launch-to-orbit flight and insertion fixes — 2026-12-29.** Full
+method, trace and measurements are in
+`docs/progress/2026-12-29-off-nominal-launch-insertion.md`.
+
+- **Ascent residual measured:** a Starbase launch targeting 28.5° enters
+  insertion at T+448.281 s with inclination **27.791395°** and apoapsis
+  6,572.125 km. The open-loop launch heading leaves 0.7086° due to the inherited
+  Earth-rotation out-of-plane velocity component; insertion trim corrects it.
+- **Plane-burn defects fixed:** `plane_change_guidance` now returns a defined
+  burn direction off-node so guidance pre-slews with the engine off; ignition
+  waits for a 2° thrust-axis gate at the node; a 10° hold gate keeps a running
+  burn lit through brief attitude jitter; circularization runs before plane
+  trim; a new `insertion_plane_burn_active` flag prevents a plane-burn tail
+  from triggering a prograde apsis burn; a new `insertion_apsides_trimmed`
+  latch suppresses J2 osculating touch-up ignitions that consumed the final
+  upper-stage start. Node window widened to 0.05 rad for pre-slew time.
+- **Full fixed-pipeline result:** `completed=true` at step 118,352
+  (T+1,849.25 s), mode `Off`, mission `Orbit`, final inclination
+  **28.385624°** (error **0.114376° = 0.001996 rad**, inside 0.002 rad trim
+  tolerance and ±2° acceptance), apsides **6,579.398 × 6,567.267 km**,
+  eccentricity **0.000923**, final mass **23,222.217 kg**, peak ascent
+  q/g/heat 39.779 kPa / 13.326 g / 17.532 kW/m². The off-node trim leaves a
+  small ±6 km apsis spread inside the ±25 km acceptance band; recorded, not
+  tuned away.
+- **Regression tests added:** `insertion_plane_burn_waits_for_thrust_axis_alignment`,
+  `insertion_plane_burn_continues_through_attitude_jitter`,
+  `insertion_circularizes_before_plane_trim`,
+  `insertion_does_not_relight_apsis_trim_for_osculating_drift`, plus the
+  updated `plane_change_guidance_matches_the_classical_normal_burn`. Existing
+  synthetic `off_nominal_insertion_plane_burn_reaches_target_inclination` now
+  reports 0.113697° residual and apsides 6,570.999 × 6,570.662 km;
+  `trimmed_insertion_apsides_preserve_the_100m_target_deadband` is unchanged.
+
 **Verification (2026-12-28, Android aarch64 Android profile).**
 - `cargo fmt --check`: clean; `git diff --check`: clean.
 - Full `--lib` suite: **1617 passed, 0 failed, 2 ignored** (the second ignored
@@ -3467,6 +3513,24 @@ datasets (2026-12-28).** Full method and tables are in
   (438 MB, SHA-256 `5c23f2fb...db7f4c7`), including the updated Rust cdylib and
   the provisioned KSC 3DEP / Sentinel-2 runtime tiles; offline raw downloads
   are excluded from `assets-android/` by `prepare_android_assets.sh`.
+
+**Verification (2026-12-29, Android aarch64 Android profile).**
+- `cargo fmt --check` / `git diff --check`: clean.
+- Full `--lib` suite: **1621 passed, 0 failed, 3 ignored** (the third ignored
+  test is the manual off-nominal launch-to-orbit harness; the first two are the
+  existing manual benchmark and capture sweep). Committed flight baselines
+  pass unchanged.
+- `cargo_android.sh clippy --lib --tests --features dem`: 0 errors, 5
+  pre-existing lib-test warnings after fixing the new guidance/test lints.
+- Manual full fixed-pipeline off-nominal launch-to-orbit run passed:
+  `completed=true` at T+1,849.25 s, final inclination 28.385624° against
+  28.5°, apsides 6,579.398 × 6,567.267 km, e = 0.000923, final mass
+  23,222.217 kg.
+- Debug APK rebuilt: `android/app/build/outputs/apk/debug/app-debug.apk`
+  (438 MB, SHA-256 `e88d613d0ba78389190386ae64ec41c65c03a411f5f589a0447116ef38b0017e`),
+  copied/scanned to
+  `/storage/emulated/0/Download/cosmic_systems_v0.3.42_off_nominal_insertion.apk`.
+  Host has no adb/display, so install/run verification remains device-only.
 
 **Remaining source/scope limits (not silently closed).**
 - SC-01 retro-propulsion effectiveness remains the documented DLR-style

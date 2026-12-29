@@ -2,6 +2,19 @@
 
 Current as of `c43e98d` (2026-12-01, version 0.3.19).
 
+**2026-12-29 off-nominal launch-to-orbit and insertion fixes:** the previously
+unflown full off-nominal launch residual was executed through the fixed
+pipeline (Starbase, 28.5° target). It exposed and fixed four insertion-plane
+defects: plane burn ignited from a prograde attitude before slewing; the plane
+branch preempted apoapsis circularization; J2 osculating drift relit the apsis
+trim and consumed the stage 2 ignition budget; and a running plane burn could
+cut on a brief attitude transient. The pass now completes insertion at
+**28.385624°** (0.114376° / 0.001996 rad error), apsides **6,579.398 ×
+6,567.267 km**, final mass 23,222.217 kg at T+1,849.25 s. The launch still
+enters insertion 0.7086° low and the plane trim corrects it in flight. Details,
+root causes and regression tests:
+[`2026-12-29-off-nominal-launch-insertion.md`](2026-12-29-off-nominal-launch-insertion.md).
+
 **2026-12-28 earlier scientific-correctness hardening and flight sweep (superseded below):** entry-burn
 ignition now waits for 5° retrograde alignment, coast attitude uses saturation-aware
 braking, the 4 g / 50 kPa corridor law is wired into `EntryDescent`, terminal

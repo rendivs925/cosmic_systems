@@ -118,6 +118,11 @@ headless fixed pipeline:
 - final mass 538,065.414 kg;
 - autopilot leaves `OrbitInsertion` after the burn.
 
+> Superseded 2026-12-29 by the alignment-gated plane burn: the same regression
+> now reports remaining error 0.113697°, apsides 6,570.999 × 6,570.662 km,
+> mass 538,241.089 kg. See
+> [`2026-12-29-off-nominal-launch-insertion.md`](2026-12-29-off-nominal-launch-insertion.md).
+
 **Trimmed-apsis measurement** (`trimmed_insertion_apsides_preserve_the_100m_target_deadband`)
 starts a 200 km apoapsis / 160 km periapsis orbit and lets the apsides trim run
 with the 100 m deadband: final apsides **6,570.998 × 6,570.913 km**, errors
