@@ -284,9 +284,13 @@ that one prefix and reconstructs it under internal storage.
 Android's `AAssetDir` enumerates **files, not subdirectories**, so walking the
 packaged tree cannot discover `configs/rockets/...`. `build.rs` therefore emits
 an explicit `SHIPPED_FILES` list of the files present under those two trees at
-build time, and the entry point copies each by exact path. A marker records the
-build and staging schema; it is written only after a complete copy, so a partial
-or failed copy is retried on the next launch. Textures, models and sounds are
+build time, and the entry point copies each by exact path. On Android it reads
+the prepared `assets-android/` tree that Gradle packages (not the source
+`assets/` tree), so excluded raw acquisition rasters are not listed as missing;
+it falls back to `assets/` when that prepared tree is absent. A marker records
+the build and staging schema; it is written only after a complete copy, so a
+partial or failed copy is retried on the next launch. Textures, models and
+sounds are
 **not** staged: `AssetServer` reads them straight from the APK through Bevy's
 `AndroidAssetReader`, whose asset paths are relative to the APK's `assets/`
 directory.

@@ -45,16 +45,31 @@ fn main() {
 
 /// Write `SHIPPED_FILES`, APK-asset paths (without the `assets/` prefix) for the
 /// trees that the Android entry point copies into internal storage.
+///
+/// `assets-android/` is the tree actually packaged into the APK: it excludes
+/// the offline raw acquisition rasters and carries mobile-sized textures. The
+/// shipped-file list must be derived from that tree on Android, not from the
+/// source `assets/`, or staging reports the excluded rasters as missing and
+/// never writes its completion marker. Non-Android builds and checkouts without
+/// a prepared Android asset tree fall back to `assets/`.
 fn emit_shipped_asset_manifest() {
     let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") else {
         return;
     };
-    let assets = Path::new(&manifest_dir).join("assets");
+    let source_assets = Path::new(&manifest_dir).join("assets");
+    let android_assets = Path::new(&manifest_dir).join("assets-android");
+    let assets = if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
+        && android_assets.is_dir()
+    {
+        android_assets
+    } else {
+        source_assets
+    };
 
     let mut entries = Vec::new();
     for tree in ["configs", "large_files"] {
         let root = assets.join(tree);
-        println!("cargo:rerun-if-changed=assets/{tree}");
+        println!("cargo:rerun-if-changed={}", root.display());
         // AssetManager paths are relative to the APK's `assets/` directory, so
         // the recorded path starts at the tree name.
         collect_files(&root, Path::new(tree), &mut entries);
@@ -62,12 +77,9 @@ fn emit_shipped_asset_manifest() {
     entries.sort();
 
     let mut textures = Vec::new();
-    println!("cargo:rerun-if-changed=assets/textures");
-    collect_files(
-        &assets.join("textures"),
-        Path::new("textures"),
-        &mut textures,
-    );
+    let texture_root = assets.join("textures");
+    println!("cargo:rerun-if-changed={}", texture_root.display());
+    collect_files(&texture_root, Path::new("textures"), &mut textures);
     textures.sort();
 
     let Ok(out_dir) = std::env::var("OUT_DIR") else {
