@@ -103,4 +103,3 @@ base `4a334c9`, the checkout HEAD when the APK was built), staged 14,070 shipped
 assets, selected the Samsung Xclipse 550 Vulkan backend, entered Rocket mode
 twice, and remained alive with no panic/fatal/error lines. The log covers
 startup and mode entry only; no in-app flight result or visual frame is claimed.
-
